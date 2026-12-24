@@ -265,10 +265,14 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
 
   describe('Ordering and timestamp edge cases', () => {
     it('rejects stream with same sequence number', async () => {
-      const events: any = makeEnvelope();
+      const event: ZyloEvent = {
+        ...makeEnvelope({ sequence: 0, turn: 1 }),
+        type: 'narration',
+        payload: { text: 'First beat' },
+      };
       const badStream: ZyloEvent[] = [
-        events,
-        { ...events, sequence: 0, event_id: 'evt_dup_seq' },
+        event,
+        { ...event, sequence: 0, event_id: 'evt_dup_seq' },
       ];
       const res = validateEventStream(badStream);
       assert.equal(res.ok, false);
@@ -279,10 +283,14 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
     });
 
     it('rejects stream with same turn number when next event has lower sequence', async () => {
-      const events: any = makeEnvelope();
+      const event: ZyloEvent = {
+        ...makeEnvelope({ sequence: 2, turn: 1 }),
+        type: 'narration',
+        payload: { text: 'First beat' },
+      };
       const badStream: ZyloEvent[] = [
-        events,
-        { ...events, sequence: 0, turn: 1, event_id: 'evt_seq_later' },
+        event,
+        { ...event, sequence: 1, turn: 1, event_id: 'evt_seq_later' },
       ];
       const res = validateEventStream(badStream);
       assert.equal(res.ok, false);
@@ -293,11 +301,15 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
     });
 
     it('accepts stream where next event has equal turn and greater sequence', async () => {
-      const events: any = makeEnvelope({ turn: 1, sequence: 0 });
+      const event: ZyloEvent = {
+        ...makeEnvelope({ turn: 1, sequence: 0 }),
+        type: 'narration',
+        payload: { text: 'First beat' },
+      };
       const futureStream: ZyloEvent[] = [
-        events,
+        event,
         {
-          ...events,
+          ...event,
           sequence: 1,
           turn: 1,
           event_id: 'evt_same_turn',
@@ -308,11 +320,15 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
     });
 
     it('accepts future timestamps if format is valid', async () => {
-      const events: any = makeEnvelope({ timestamp: '2026-12-24T12:00:00.000Z', turn: 1 });
+      const event: ZyloEvent = {
+        ...makeEnvelope({ timestamp: '2026-12-24T12:00:00.000Z', turn: 1 }),
+        type: 'narration',
+        payload: { text: 'First beat' },
+      };
       const futureStream: ZyloEvent[] = [
-        events,
+        event,
         {
-          ...events,
+          ...event,
           sequence: 1,
           turn: 2,
           timestamp: '2026-12-25T12:00:00.000Z',
@@ -321,6 +337,31 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
       ];
       const res = validateEventStream(futureStream);
       assert.equal(res.ok, true, 'Future timestamps with valid format should be acceptable');
+    });
+
+    it('handles leap years and rejects non-UTC offsets', async () => {
+      const leapOk = validateEvent({
+        ...makeEnvelope({ timestamp: '2024-02-29T00:00:00Z' }),
+        type: 'narration',
+        payload: { text: 'Leap day.' },
+      });
+      assert.equal(leapOk.ok, true);
+
+      const nonLeapBad = validateEvent({
+        ...makeEnvelope({ timestamp: '2026-02-29T00:00:00Z' }),
+        type: 'narration',
+        payload: { text: 'Not a leap day.' },
+      });
+      assert.equal(nonLeapBad.ok, false);
+      assert.ok(nonLeapBad.issues.some((i) => i.code === 'INVALID_TIMESTAMP'));
+
+      const offsetBad = validateEvent({
+        ...makeEnvelope({ timestamp: '2026-12-24T12:00:00+05:30' }),
+        type: 'narration',
+        payload: { text: 'Offset timestamp.' },
+      });
+      assert.equal(offsetBad.ok, false);
+      assert.ok(offsetBad.issues.some((i) => i.code === 'INVALID_TIMESTAMP'));
     });
   });
 
@@ -350,9 +391,10 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
     });
 
     it('handles zero sequence within valid ranges', async () => {
+      const shared = { session_id: 'sess_zero', project_id: 'proj_zero', episode_id: 'ep_zero' };
       const zeroEvents: ZyloEvent[] = [
-        makeEnvelope({ sequence: 0, turn: 0 }),
-        makeEnvelope({ sequence: 1, turn: 0 }),
+        makeEnvelope({ ...shared, event_id: 'evt_zero_0', sequence: 0, turn: 0 }),
+        makeEnvelope({ ...shared, event_id: 'evt_zero_1', sequence: 1, turn: 0 }),
       ].map((e) => ({
         ...e,
         type: 'narration' as const,
@@ -362,9 +404,13 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
       assert.equal(res.ok, true, 'Zero sequence at start of stream should be valid');
     });
 
-    it('handles extreme payload values (number bounds)', async () => {
+    it('rejects negative safe integer bounds (non-negative contract)', async () => {
       const minInt: any = {
-        ...makeEnvelope({ turn: Number.MIN_SAFE_INTEGER, sequence: Number.MIN_SAFE_INTEGER }),
+        ...makeEnvelope({
+          episode_id: 'ep_test',
+          turn: Number.MIN_SAFE_INTEGER,
+          sequence: Number.MIN_SAFE_INTEGER,
+        }),
         type: 'micro_checkpoint' as const,
         payload: {
           checkpoint_id: 'chk_min',
@@ -379,7 +425,27 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
         },
       };
       const res = validateEvent(minInt);
-      assert.equal(res.ok, true);
+      assert.equal(res.ok, false, 'Negative sequence/turn integers must be rejected');
+      assert.ok(res.issues.some((i) => i.path === 'sequence' && i.code === 'OUT_OF_RANGE'));
+      assert.ok(res.issues.some((i) => i.path === 'turn' && i.code === 'OUT_OF_RANGE'));
+      assert.ok(res.issues.some((i) => i.path === 'payload.turn_start' && i.code === 'OUT_OF_RANGE'));
+      assert.ok(res.issues.some((i) => i.path === 'payload.turn_end' && i.code === 'OUT_OF_RANGE'));
+    });
+
+    it('rejects empty and whitespace-only narration text (including silent beats)', async () => {
+      for (const badPayload of [
+        { text: '' },
+        { text: '   ' },
+        { text: '', is_beat_silent: true },
+      ]) {
+        const res = validateEvent({
+          ...makeEnvelope(),
+          type: 'narration',
+          payload: badPayload,
+        });
+        assert.equal(res.ok, false);
+        assert.ok(res.issues.some((i) => i.path === 'payload.text' && i.code === 'EMPTY_STRING'));
+      }
     });
   });
 
@@ -477,7 +543,7 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
     });
 
     it('scene change to_scene_id must be non-null string when location_id is passed', async () => {
-      const badScene = {
+      const validScene = {
         ...makeEnvelope(),
         type: 'scene_change' as const,
         payload: {
@@ -489,13 +555,24 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
           transition: 'fade',
         },
       };
-      const res = validateEvent(badScene);
-      assert.equal(res.ok, true, 'null to_scene_id is allowed when location_id is provided');
+      const okRes = validateEvent(validScene);
+      assert.equal(okRes.ok, true, 'non-null to_scene_id is valid');
+
+      const badScene = {
+        ...validScene,
+        payload: {
+          ...validScene.payload,
+          to_scene_id: null,
+        },
+      };
+      const badRes = validateEvent(badScene);
+      assert.equal(badRes.ok, false, 'null to_scene_id must be rejected');
+      assert.ok(badRes.issues.some((i) => i.path === 'payload.to_scene_id'));
     });
 
     it('episode closed with no next_episode_id allowed', async () => {
       const finale = {
-        ...makeEnvelope(),
+        ...makeEnvelope({ episode_id: 'ep_finale' }),
         type: 'episode_closed' as const,
         payload: {
           episode_id: 'ep_finale',
@@ -518,8 +595,8 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
   });
 
   describe('Field name collisions and pollution', () => {
-    it('rejects payload with __pyobject__ key', async () => {
-      const pollution = {
+    it('rejects payload with unknown __pyobject__ key and forbidden JS pollution keys', async () => {
+      const unknownDunder = {
         ...makeEnvelope(),
         type: 'dialogue' as const,
         payload: {
@@ -529,9 +606,34 @@ describe('ac_1 Adversarial Edge-Case Tests', () => {
           __pyobject__: { value: 'should_fail' },
         },
       };
-      const res = validateEvent(pollution);
+      const res = validateEvent(unknownDunder);
       assert.equal(res.ok, false);
-      assert.ok(res.issues.some((i) => i.code === 'FORBIDDEN_KEY'), 'Expected FORBIDDEN_KEY code');
+      assert.ok(res.issues.some((i) => i.code === 'UNKNOWN_FIELD'), 'Expected UNKNOWN_FIELD code');
+
+      for (const key of ['__proto__', 'constructor', 'prototype']) {
+        const polluted = JSON.parse(`{"${key}":{"polluted":true}}`) as Record<string, unknown>;
+        const badEvent = {
+          ...makeEnvelope({ metadata: polluted }),
+          type: 'narration' as const,
+          payload: { text: 'Hello' },
+        };
+        const pollRes = validateEvent(badEvent);
+        assert.equal(pollRes.ok, false, `Expected ${key} to be rejected`);
+        assert.ok(
+          pollRes.issues.some((i) => i.code === 'FORBIDDEN_KEY'),
+          `Expected FORBIDDEN_KEY code for ${key}`
+        );
+      }
+    });
+
+    it('accepts null-prototype plain objects when all fields are valid', async () => {
+      const nullProto = Object.assign(Object.create(null), {
+        ...makeEnvelope(),
+        type: 'narration' as const,
+        payload: { text: 'From null prototype' },
+      });
+      const res = validateEvent(nullProto);
+      assert.equal(res.ok, true);
     });
 
     it('rejects additionalTop-level reserved keys', async () => {

@@ -382,7 +382,15 @@ function requireEnum<T extends string>(
     return null;
   }
   const value = obj[key];
-  if (typeof value !== 'string' || !allowed.includes(value as T)) {
+  if (typeof value !== 'string') {
+    issues.push({
+      path,
+      code: 'INVALID_TYPE',
+      message: `Expected string`,
+    });
+    return null;
+  }
+  if (!allowed.includes(value as T)) {
     issues.push({
       path,
       code: 'INVALID_ENUM',
@@ -403,7 +411,15 @@ function optionalEnum<T extends string>(
   if (!hasOwn(obj, key)) return;
   const path = joinPath(basePath, key);
   const value = obj[key];
-  if (typeof value !== 'string' || !allowed.includes(value as T)) {
+  if (typeof value !== 'string') {
+    issues.push({
+      path,
+      code: 'INVALID_TYPE',
+      message: `Expected string`,
+    });
+    return;
+  }
+  if (!allowed.includes(value as T)) {
     issues.push({
       path,
       code: 'INVALID_ENUM',

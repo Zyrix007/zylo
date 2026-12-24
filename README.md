@@ -18,3 +18,7 @@ npm install
 npm run typecheck
 npm test
 ```
+
+## License
+
+Apache-2.0 — Copyright 2026 Zylo contributors. See [`LICENSE`](./LICENSE).

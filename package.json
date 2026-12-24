@@ -2,6 +2,7 @@
   "name": "zylo-core",
   "version": "0.1.0",
   "description": "Headless, renderer-agnostic narrative engine core for Zylo (BYOM stateful roleplay backed by ZyroG2i PCM via HTTP/MCP).",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

@@ -28,12 +28,23 @@ const styleModuleSchema = {
   },
 } as const;
 
+function deepFreeze<T>(value: T): T {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  Object.freeze(value);
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    deepFreeze((value as Record<string, unknown>)[key]);
+  }
+  return value;
+}
+
 /**
  * Canonical JSON Schema (Draft 2020-12) for the Zylo Ruleset Manifest v1.0.0.
  * Mirrors `validateRulesetManifest` 1:1 for cross-language tooling (Android,
- * Scenario Studio, VN/3D adapters).
+ * Scenario Studio, VN/3D adapters). Deeply frozen at runtime.
  */
-export const ZYLO_RULESET_MANIFEST_JSON_SCHEMA = {
+export const ZYLO_RULESET_MANIFEST_JSON_SCHEMA = deepFreeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'https://zylo.dev/schemas/ruleset-manifest-1.0.0.schema.json',
   title: 'Zylo Ruleset Manifest',
@@ -141,4 +152,4 @@ export const ZYLO_RULESET_MANIFEST_JSON_SCHEMA = {
       },
     },
   },
-} as const;
+} as const);

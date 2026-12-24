@@ -34,18 +34,22 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-function deepCloneJson<T>(value: T, seen = new WeakSet<object>()): T {
+function deepCloneJson<T>(
+  value: T,
+  basePath = '',
+  seen = new WeakSet<object>(),
+): T {
   if (value === null || typeof value !== 'object') {
     return value;
   }
   if (seen.has(value as object)) {
     throw new ZyloRulesetManifestValidationError([
-      { path: '', code: 'INVALID_JSON', message: 'Circular reference is not valid JSON' },
+      { path: basePath, code: 'INVALID_JSON', message: 'Circular reference is not valid JSON' },
     ]);
   }
   if (Array.isArray(value)) {
     seen.add(value);
-    const copy = value.map((item) => deepCloneJson(item, seen));
+    const copy = value.map((item, idx) => deepCloneJson(item, `${basePath}[${idx}]`, seen));
     seen.delete(value);
     return copy as unknown as T;
   }
@@ -55,12 +59,13 @@ function deepCloneJson<T>(value: T, seen = new WeakSet<object>()): T {
   seen.add(value);
   const copy: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
+    const childPath = basePath ? `${basePath}.${key}` : key;
     if (FORBIDDEN_MANIFEST_KEYS.has(key)) {
       throw new ZyloRulesetManifestValidationError([
-        { path: key, code: 'FORBIDDEN_KEY', message: `Forbidden object key "${key}"` },
+        { path: childPath, code: 'FORBIDDEN_KEY', message: `Forbidden object key "${key}"` },
       ]);
     }
-    copy[key] = deepCloneJson(value[key], seen);
+    copy[key] = deepCloneJson(value[key], childPath, seen);
   }
   seen.delete(value);
   return copy as T;
@@ -309,6 +314,14 @@ function assertSafePartialKeys(
     }
     const nestedAllowed = NESTED_ALLOWED_KEYS[key];
     const value = obj[key];
+    if (value === undefined) {
+      issues.push({
+        path,
+        code: 'INVALID_TYPE',
+        message: 'Expected defined value, got undefined',
+      });
+      continue;
+    }
     if (!basePath && nestedAllowed && value !== null && isPlainObject(value)) {
       assertSafePartialKeys(value, nestedAllowed, path, issues);
     }
@@ -346,7 +359,12 @@ function mergePartialInto(
     }
     const nextValue = patch[key];
     if (key === 'style_module') {
-      target[key] = nextValue === null ? null : isPlainObject(nextValue) ? deepCloneJson(nextValue) : nextValue;
+      target[key] =
+        nextValue === null
+          ? null
+          : isPlainObject(nextValue)
+            ? deepCloneJson(nextValue, 'style_module')
+            : nextValue;
       continue;
     }
     const isMergeableSection =
@@ -384,19 +402,44 @@ function isFullManifestCandidate(obj: Record<string, unknown>): boolean {
   return requiredTop.every((key) => hasOwn(obj, key));
 }
 
+function applyRequestedGravity(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+  issues: ManifestValidationIssue[],
+): void {
+  if (!hasOwn(source, 'gravity')) return;
+  const nextGravity = source['gravity'];
+  if (nextGravity === undefined) return;
+  if (isGravity(nextGravity)) {
+    if (nextGravity !== target['gravity']) {
+      applyGravityDefaults(target, nextGravity);
+    }
+    return;
+  }
+  issues.push({
+    path: 'gravity',
+    code: typeof nextGravity === 'string' ? 'INVALID_ENUM' : 'INVALID_TYPE',
+    message:
+      typeof nextGravity === 'string'
+        ? `Expected one of: ${ZYLO_GRAVITIES.join(', ')}`
+        : 'Expected string',
+  });
+}
+
 /**
  * Resolve a starter preset, partial manifest input, or full manifest into a
  * validated `ZyloRulesetManifest`.
  *
  * Resolution precedence (lowest -> highest):
  * 1. Stage starter preset (`RULESET_PRESETS[stage]`)
- * 2. Gravity defaults (`GRAVITY_DEFAULTS[gravity]`) whenever `gravity` is
- *    applied to a partial input or changed via `overrides`
+ * 2. `presetOrInput.gravity` defaults (for partial inputs changing gravity)
  * 3. Explicit fields on `presetOrInput`
- * 4. Explicit partial `overrides`
+ * 4. `overrides.gravity` defaults (when `overrides.gravity` differs from the
+ *    resolved base gravity)
+ * 5. Explicit partial `overrides`
  *
  * Always returns a fresh object without mutating frozen presets or inputs,
- * and rejects invalid/unknown/forbidden/contradictory configurations.
+ * and rejects invalid/unknown/forbidden/undefined/contradictory configurations.
  */
 export function resolveRulesetManifest(
   presetOrInput: ZyloStage | ZyloRulesetManifest | PartialRulesetManifestInput,
@@ -427,67 +470,26 @@ export function resolveRulesetManifest(
       throw new ZyloRulesetManifestValidationError(issues);
     }
     resolved = deepCloneJson(RULESET_PRESETS[presetOrInput]) as unknown as Record<string, unknown>;
-
-    if (safeOverrides && hasOwn(safeOverrides, 'gravity')) {
-      const nextGravity = safeOverrides['gravity'];
-      if (isGravity(nextGravity)) {
-        if (nextGravity !== resolved['gravity']) {
-          applyGravityDefaults(resolved, nextGravity);
-        }
-      } else {
-        issues.push({
-          path: 'gravity',
-          code: typeof nextGravity === 'string' ? 'INVALID_ENUM' : 'INVALID_TYPE',
-          message:
-            typeof nextGravity === 'string'
-              ? `Expected one of: ${ZYLO_GRAVITIES.join(', ')}`
-              : 'Expected string',
-        });
-      }
-    }
-    if (safeOverrides) {
-      mergePartialInto(resolved, safeOverrides);
-    }
   } else if (isPlainObject(presetOrInput)) {
     assertSafePartialKeys(presetOrInput, MANIFEST_TOP_LEVEL_KEYS, '', issues);
 
     if (isFullManifestCandidate(presetOrInput)) {
       resolved = deepCloneJson(presetOrInput);
-      if (safeOverrides && hasOwn(safeOverrides, 'gravity')) {
-        const nextGravity = safeOverrides['gravity'];
-        if (isGravity(nextGravity)) {
-          if (nextGravity !== resolved['gravity']) {
-            applyGravityDefaults(resolved, nextGravity);
-          }
-        } else {
-          issues.push({
-            path: 'gravity',
-            code: typeof nextGravity === 'string' ? 'INVALID_ENUM' : 'INVALID_TYPE',
-            message:
-              typeof nextGravity === 'string'
-                ? `Expected one of: ${ZYLO_GRAVITIES.join(', ')}`
-                : 'Expected string',
-          });
-        }
-      }
-      if (safeOverrides) {
-        mergePartialInto(resolved, safeOverrides);
-      }
     } else {
-      const requestedStage =
-        hasOwn(presetOrInput, 'stage') ? presetOrInput['stage'] : undefined;
+      const hasInputStage = hasOwn(presetOrInput, 'stage');
+      const requestedStage = hasInputStage ? presetOrInput['stage'] : undefined;
       const overrideStage =
         safeOverrides && hasOwn(safeOverrides, 'stage') ? safeOverrides['stage'] : undefined;
-      const effectiveStage = overrideStage !== undefined ? overrideStage : requestedStage;
+      const effectiveStage = hasInputStage ? requestedStage : overrideStage;
 
       if (!isStage(effectiveStage)) {
-        if (effectiveStage === undefined) {
+        if (!hasInputStage && !(safeOverrides && hasOwn(safeOverrides, 'stage'))) {
           issues.push({
             path: 'stage',
             code: 'MISSING_FIELD',
             message: 'Required field "stage" is missing',
           });
-        } else {
+        } else if (effectiveStage !== undefined) {
           issues.push({
             path: 'stage',
             code: typeof effectiveStage === 'string' ? 'INVALID_ENUM' : 'INVALID_TYPE',
@@ -501,33 +503,8 @@ export function resolveRulesetManifest(
       }
 
       resolved = deepCloneJson(RULESET_PRESETS[effectiveStage]) as unknown as Record<string, unknown>;
-
-      const baseGravity = hasOwn(presetOrInput, 'gravity') ? presetOrInput['gravity'] : undefined;
-      const overrideGravity =
-        safeOverrides && hasOwn(safeOverrides, 'gravity') ? safeOverrides['gravity'] : undefined;
-      const effectiveGravity = overrideGravity !== undefined ? overrideGravity : baseGravity;
-
-      if (effectiveGravity !== undefined) {
-        if (isGravity(effectiveGravity)) {
-          if (effectiveGravity !== resolved['gravity']) {
-            applyGravityDefaults(resolved, effectiveGravity);
-          }
-        } else {
-          issues.push({
-            path: 'gravity',
-            code: typeof effectiveGravity === 'string' ? 'INVALID_ENUM' : 'INVALID_TYPE',
-            message:
-              typeof effectiveGravity === 'string'
-                ? `Expected one of: ${ZYLO_GRAVITIES.join(', ')}`
-                : 'Expected string',
-          });
-        }
-      }
-
+      applyRequestedGravity(resolved, presetOrInput, issues);
       mergePartialInto(resolved, presetOrInput);
-      if (safeOverrides) {
-        mergePartialInto(resolved, safeOverrides);
-      }
     }
   } else {
     throw new ZyloRulesetManifestValidationError([
@@ -537,6 +514,11 @@ export function resolveRulesetManifest(
         message: 'Expected a stage preset name or plain manifest object',
       },
     ]);
+  }
+
+  if (safeOverrides) {
+    applyRequestedGravity(resolved, safeOverrides, issues);
+    mergePartialInto(resolved, safeOverrides);
   }
 
   if (issues.length > 0) {

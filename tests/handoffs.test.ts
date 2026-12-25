@@ -1066,6 +1066,149 @@ describe('ac_5 Working Note TTL, Automatic Handoff Triggers, Triage Executor & D
           err instanceof WorldValidationError &&
           err.issues.some((i) => i.code === 'SCOPE_MISMATCH'),
       );
+
+      // ProjectedHandoffWorkingNote permissive tier returns exact full_detail (no abstraction).
+      const projPerm = projectHandoffNoteForProvider(validNote, 'permissive');
+      assert.equal(projPerm.projection_mode, 'full');
+      assert.equal(projPerm.abstracted, false);
+      assert.equal(JSON.stringify(projPerm).includes(RAW_MATURE_MARKER), false);
+      // validNote has no dual_projection, so detail_value is undefined.
+      assert.equal(projPerm.detail_value, undefined);
+
+      // executeHandoffTrigger with target_provider_tier: 'permissive' projects full_detail through.
+      const dualPerm = createDualProjection({
+        full_detail: RAW_MATURE_MARKER,
+        clinical_summary: 'Abstracted for permissive too?',
+        sensitive: true,
+      });
+      const permTriggerRes = await executeHandoffTrigger({
+        pcmStore: orphanStore,
+        manifest,
+        trigger: { manual: true },
+        handoff_id: 'hf_perm_proj',
+        project_id: PROJECT_ID,
+        task_id: TASK_ID,
+        episode_id: EPISODE_ID,
+        current_turn: 6,
+        active_scene_id: 's1',
+        active_mood: 'calm',
+        subtext_summary: 'Permissive projection probe',
+        dual_projection: dualPerm,
+        target_provider_tier: 'permissive',
+        timestamp: '2026-12-25T13:05:00.000Z',
+      });
+      assert.equal(permTriggerRes.projected_note?.provider_tier, 'permissive');
+      assert.equal(permTriggerRes.projected_note?.projection_mode, 'full');
+      assert.equal(JSON.stringify(permTriggerRes.projected_note).includes(RAW_MATURE_MARKER), true);
+
+      // loadActiveHandoffNotes with include_expired:true returns archived+expired notes.
+      await store.createMemory({
+        content: JSON.stringify(createHandoffWorkingNote({
+          handoff_id: 'hf_exp_load',
+          project_id: PROJECT_ID,
+          task_id: TASK_ID,
+          episode_id: EPISODE_ID,
+          reason: 'manual',
+          created_turn: 1,
+          active_scene_id: 's1',
+          active_mood: 'calm',
+          subtext_summary: 'Expired for load test',
+          created_at: '2026-12-25T13:06:00.000Z',
+        }, manifest)),
+        type: 'working_note',
+        scope: 'task',
+        project_id: PROJECT_ID,
+        task_id: TASK_ID,
+        tags: ['zylo', ZYLO_HANDOFF_RECORD_TAG, 'reason:manual'],
+      });
+      const loadedExpired = await loadActiveHandoffNotes({
+        pcmStore: store,
+        project_id: PROJECT_ID,
+        task_id: TASK_ID,
+        include_expired: true,
+      });
+      assert.ok(loadedExpired.some((n) => n.note.handoff_id === 'hf_exp_load'));
+
+      // refreshHandoffWorkingNote same-turn boundary (current_turn === last_refreshed_turn) succeeds.
+      const sameTurnRefreshed = refreshHandoffWorkingNote(validNote, validNote.created_turn, 3);
+      assert.equal(sameTurnRefreshed.last_refreshed_turn, validNote.created_turn);
+      assert.equal(sameTurnRefreshed.expires_at_turn, validNote.created_turn + 3);
+
+      // vibe_shift intensity exactly at threshold (0.75 default) fires.
+      const boundaryVs = await executeHandoffTrigger({
+        pcmStore: orphanStore,
+        manifest,
+        trigger: { emotion_shift: makeEmotionShift({ intensity: 0.75 }) },
+        handoff_id: 'hf_vs_boundary',
+        project_id: PROJECT_ID,
+        task_id: TASK_ID,
+        episode_id: EPISODE_ID,
+        current_turn: 7,
+        active_scene_id: 's1',
+        active_mood: 'calm',
+        subtext_summary: 'Boundary intensity',
+        timestamp: '2026-12-25T13:07:00.000Z',
+      });
+      assert.equal(boundaryVs.decision.primary_reason, 'vibe_shift');
+
+      // vibe_shift intensity just below threshold (0.749) does NOT fire.
+      const belowVs = await executeHandoffTrigger({
+        pcmStore: orphanStore,
+        manifest,
+        trigger: { emotion_shift: makeEmotionShift({ intensity: 0.749 }) },
+        handoff_id: 'hf_vs_below',
+        project_id: PROJECT_ID,
+        task_id: TASK_ID,
+        episode_id: EPISODE_ID,
+        current_turn: 8,
+        active_scene_id: 's1',
+        active_mood: 'calm',
+        subtext_summary: 'Below threshold',
+        timestamp: '2026-12-25T13:08:00.000Z',
+      });
+      assert.equal(belowVs.decision.should_handoff, false);
+
+      // Sweep at exactly current_turn === expires_at_turn expires the note.
+      const boundaryStore = new InMemoryPcmStore({ now: () => '2026-12-25T13:09:00.000Z' });
+      const boundaryManifest = resolveRulesetManifest(RULESET_PRESETS.immersive_world, {
+        handoff_note_ttl_turns: 3,
+      });
+      const boundaryNote = await executeHandoffTrigger({
+        pcmStore: boundaryStore,
+        manifest: boundaryManifest,
+        trigger: { manual: true },
+        handoff_id: 'hf_boundary_sweep',
+        project_id: PROJECT_ID,
+        task_id: TASK_ID,
+        episode_id: EPISODE_ID,
+        current_turn: 1,
+        active_scene_id: 's1',
+        active_mood: 'calm',
+        subtext_summary: 'Boundary sweep',
+        ttl_turns_override: 3,
+        timestamp: '2026-12-25T13:09:00.000Z',
+      });
+      // expires_at_turn = 1 + 3 = 4. Sweep at turn 4 should expire.
+      const boundarySweep = await sweepExpiredHandoffNotes({
+        pcmStore: boundaryStore,
+        project_id: PROJECT_ID,
+        task_id: TASK_ID,
+        current_turn: 4,
+      });
+      assert.deepEqual(boundarySweep.expired_memory_ids, [boundaryNote.stored!.memory_id]);
+      assert.equal(boundarySweep.retained_memory_ids.length, 0);
+
+      // Strict tier projection: dual_projection with sensitive=false still returns clinical_summary to strict.
+      const nonSensStrict = projectDualValue(
+        createDualProjection({
+          full_detail: 'Deep detailed dialogue beat.',
+          clinical_summary: 'Brief exchange occurred.',
+          sensitive: false,
+        }),
+        'strict',
+      );
+      assert.equal(nonSensStrict.projection_mode, 'clinical');
+      assert.equal(nonSensStrict.value, 'Brief exchange occurred.');
     });
   });
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -21,7 +22,11 @@ import {
   resolveRulesetManifest,
   type FsAdapter,
   type PcmDecisionInput,
+  type PcmDecisionListParams,
+  type PcmDecisionRecord,
   type PcmMemoryInput,
+  type PcmMemoryRecord,
+  type PcmMemorySearchParams,
 } from '../src/index.js';
 
 const execFileAsync = promisify(execFile);
@@ -163,6 +168,10 @@ function makeFaultyAdapter(inner: FsAdapter, failOn: { op: string; pathIncludes?
     async deleteFile(relPath) {
       maybeFail('deleteFile', relPath);
       return inner.deleteFile(relPath);
+    },
+    async createFileExclusiveUtf8(relPath, content) {
+      maybeFail('createFileExclusiveUtf8', relPath);
+      return inner.createFileExclusiveUtf8(relPath, content);
     },
     async listFiles(relDir) {
       maybeFail('listFiles', relDir);
@@ -437,6 +446,104 @@ describe('ac_6 FileSystemPcmStore parity & directory layout', () => {
     });
   });
 
+  it('serializes concurrent writes across two store instances on the same rootDir without lost records or receipts', async () => {
+    await withTempDir(async (dir) => {
+      const storeA = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+      const storeB = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+      await Promise.all([storeA.initLayout(), storeB.initLayout()]);
+
+      const ops: Promise<unknown>[] = [];
+      for (let i = 0; i < 40; i++) {
+        ops.push(
+          storeA.appendDecision(
+            makeDecisionInput({ task_id: 'task_concur', objective: `store_a_obj_${i}`, idempotency_key: `conc_dec_${i}` }),
+          ),
+        );
+        ops.push(
+          storeB.createMemory(
+            makeMemoryInput({ task_id: 'task_concur', content: `store_b_mem_${i}`, idempotency_key: `conc_mem_${i}` }),
+          ),
+        );
+      }
+      await Promise.all(ops);
+
+      const decisions = await storeA.listDecisions({ task_id: 'task_concur', limit: 1000 });
+      const memories = await storeA.searchMemories({ task_id: 'task_concur', limit: 1000 });
+      const receipts = await storeA.getReceipts();
+
+      assert.strictEqual(decisions.length, 40, 'every concurrent decision must survive');
+      assert.strictEqual(memories.length, 40, 'every concurrent memory must survive');
+      assert.strictEqual(receipts.length, 80, 'one receipt per write, none lost');
+      assert.strictEqual(new Set(decisions.map((d) => d.id)).size, 40, 'no duplicated decision ids');
+      assert.strictEqual(new Set(memories.map((m) => m.id)).size, 40, 'no duplicated memory ids');
+      assert.strictEqual(new Set(receipts.map((r) => r.id)).size, 80, 'no duplicated receipt ids');
+
+      // A cold third instance over the same folder observes identical durable state.
+      const storeC = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+      assert.strictEqual(
+        (await storeC.listDecisions({ task_id: 'task_concur', limit: 1000 })).length,
+        40,
+      );
+      assert.strictEqual(
+        (await storeC.searchMemories({ task_id: 'task_concur', limit: 1000 })).length,
+        40,
+      );
+      assert.strictEqual((await storeC.getReceipts()).length, 80);
+    });
+  });
+
+  it('resolves a raced idempotency key across two instances to exactly one write and one replay', async () => {
+    await withTempDir(async (dir) => {
+      const storeA = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+      const storeB = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+      await Promise.all([storeA.initLayout(), storeB.initLayout()]);
+
+      const sharedInput = makeDecisionInput({ task_id: 'task_idem', idempotency_key: 'idem-race-1' });
+      const [resA, resB] = await Promise.all([
+        storeA.appendDecision(sharedInput),
+        storeB.appendDecision(sharedInput),
+      ]);
+
+      const replays = [resA.idempotent_replay, resB.idempotent_replay];
+      assert.ok(replays.includes(true) && replays.includes(false), 'exactly one replay expected');
+      assert.strictEqual(resA.entity.id, resB.entity.id);
+      assert.strictEqual(resA.receipt.id, resB.receipt.id);
+      const decisions = await storeA.listDecisions({ task_id: 'task_idem', limit: 10 });
+      assert.strictEqual(decisions.length, 1, 'idempotency key must collapse to a single entity');
+    });
+  });
+
+  it('reuses purged memory ids after a cold restart (documented tradeoff) while receipt ids stay monotonic', async () => {
+    await withTempDir(async (dir) => {
+      const store1 = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+      await store1.initLayout();
+      const m1 = await store1.createMemory(makeMemoryInput({ content: 'to be purged' }));
+      const receiptTail = (id: string) => Number(id.slice(id.lastIndexOf('_') + 1));
+      const receiptBefore = receiptTail((await store1.getReceipts()).at(-1)!.id);
+
+      await store1.forgetMemory({
+        id: m1.entity.id,
+        expected_version: 1,
+        confirm_permanent_delete: true,
+        confirmation_phrase: 'PERMANENTLY_FORGET',
+      });
+
+      // Brand-new instance over the same folder: in-memory high-water marks reset,
+      // so id allocation is re-derived from on-disk files only.
+      const store2 = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+      const m2 = await store2.createMemory(makeMemoryInput({ content: 'fresh after purge' }));
+
+      // Documented cold-restart tradeoff: the purged id may be reused because the
+      // forgotten file and idempotency entry are gone. Receipt ids, drawn from the
+      // persistent receipts.jsonl, must never regress across restart.
+      assert.strictEqual(m2.entity.id, m1.entity.id, 'purged id may be reused after cold restart');
+      assert.ok(
+        receiptTail((await store2.getReceipts()).at(-1)!.id) > receiptBefore,
+        'receipt ids must stay monotonic across cold restart',
+      );
+    });
+  });
+
   it('supports Base Map promotion v1->v2 while blocking same/lower versions and different base_map_id', async () => {
     await withTempDir(async (dir) => {
       const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
@@ -517,6 +624,217 @@ describe('ac_6 FileSystemPcmStore parity & directory layout', () => {
           () => localB.pullFromStore(cloud, { task_id: 'task_sync', project_id: 'proj_test' }),
           (err: unknown) => err instanceof PcmStoreError && err.code === 'CONFLICT',
         );
+      });
+    });
+  });
+});
+
+describe('ac_6 FileSystemPcmStore cross-store parity and sync edge cases', () => {
+  function sharedTickNow() {
+    let tick = 0;
+    return () => new Date(Date.UTC(2026, 11, 25, 14, 0, 0) + tick * 1000).toISOString();
+  }
+
+  function stripMemoryId(m: PcmMemoryRecord) {
+    const { id, ...rest } = m;
+    return rest;
+  }
+
+  class FlakyPcmStore extends InMemoryPcmStore {
+    private failed = false;
+    override async listDecisions(params: PcmDecisionListParams): Promise<readonly PcmDecisionRecord[]> {
+      if (!this.failed) {
+        this.failed = true;
+        throw new PcmStoreError('SOURCE_DOWN', 'remote unavailable mid-pull');
+      }
+      return super.listDecisions(params);
+    }
+  }
+
+  it('matches InMemoryPcmStore parity on edge search filters (expired, archived, query, pagination)', async () => {
+    await withTempDir(async (dir) => {
+      const now = sharedTickNow();
+      const fsStore = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir), now });
+      const memStore = new InMemoryPcmStore({ now });
+
+      await fsStore.createMemory(makeMemoryInput({ content: 'active alpha', tags: ['alpha'] }));
+      await memStore.createMemory(makeMemoryInput({ content: 'active alpha', tags: ['alpha'] }));
+      await fsStore.createMemory(
+        makeMemoryInput({ content: 'expired clue', tags: ['temp'], expires_at: '2020-01-01T00:00:00.000Z' }),
+      );
+      await memStore.createMemory(
+        makeMemoryInput({ content: 'expired clue', tags: ['temp'], expires_at: '2020-01-01T00:00:00.000Z' }),
+      );
+      const m3fs = await fsStore.createMemory(makeMemoryInput({ content: 'to archive', tags: ['arch'] }));
+      const m3mem = await memStore.createMemory(makeMemoryInput({ content: 'to archive', tags: ['arch'] }));
+      await fsStore.updateMemory({ id: m3fs.entity.id, expected_version: 1, status: 'archived' });
+      await memStore.updateMemory({ id: m3mem.entity.id, expected_version: 1, status: 'archived' });
+      await fsStore.createMemory(makeMemoryInput({ task_id: 'task_parity', content: 'task filtered' }));
+      await memStore.createMemory(makeMemoryInput({ task_id: 'task_parity', content: 'task filtered' }));
+
+      const cases: PcmMemorySearchParams[] = [
+        {},
+        { include_expired: false },
+        { include_expired: true },
+        { tag: 'alpha' },
+        { query: 'CLUE' },
+        { query: 'CLUE', include_expired: true },
+        { project_id: 'proj_test' },
+        { task_id: 'task_parity' },
+        { limit: 2, offset: 0 },
+        { limit: 2, offset: 2 },
+      ];
+      for (const params of cases) {
+        const fsRes = await fsStore.searchMemories(params);
+        const memRes = await memStore.searchMemories(params);
+        assert.deepStrictEqual(
+          fsRes.map(stripMemoryId),
+          memRes.map(stripMemoryId),
+          `parity mismatch for search ${JSON.stringify(params)}`,
+        );
+      }
+    });
+  });
+
+  it('syncToStore excludes archived memories and pullFromStore never resurrects them', async () => {
+    await withTempDir(async (dirA) => {
+      await withTempDir(async (dirB) => {
+        const localA = new FileSystemPcmStore({ fs: createNodeFsAdapter(dirA) });
+        const cloud = new InMemoryPcmStore();
+        const localB = new FileSystemPcmStore({ fs: createNodeFsAdapter(dirB) });
+
+        await localA.createMemory(makeMemoryInput({ task_id: 'task_test', content: 'kept active' }));
+        const mArch = await localA.createMemory(makeMemoryInput({ task_id: 'task_test', content: 'to be archived' }));
+        await localA.updateMemory({ id: mArch.entity.id, expected_version: 1, status: 'archived' });
+
+        const push = await localA.syncToStore(cloud);
+        assert.strictEqual(push.memories_synced, 1);
+        assert.strictEqual((await cloud.searchMemories({})).length, 1);
+
+        const pull = await localB.pullFromStore(cloud, { task_id: 'task_test' });
+        assert.strictEqual(pull.memories_synced, 1);
+        assert.strictEqual((await localB.searchMemories({ include_expired: true })).length, 1);
+        assert.ok(
+          !(await localB.searchMemories({ include_expired: true })).some((m) => m.id === mArch.entity.id),
+          'archived memory must never be pulled',
+        );
+      });
+    });
+  });
+
+  it('pullFromStore honors include_expired', async () => {
+    await withTempDir(async (dirA) => {
+      await withTempDir(async (dirB) => {
+        const cloud = new FileSystemPcmStore({ fs: createNodeFsAdapter(dirA) });
+        const localB = new FileSystemPcmStore({ fs: createNodeFsAdapter(dirB) });
+
+        await cloud.createMemory(makeMemoryInput({ task_id: 'task_test', content: 'active remote' }));
+        await cloud.createMemory(
+          makeMemoryInput({ task_id: 'task_test', content: 'expired remote', expires_at: '2020-01-01T00:00:00.000Z' }),
+        );
+
+        const pullDefault = await localB.pullFromStore(cloud, { task_id: 'task_test' });
+        assert.strictEqual(pullDefault.memories_synced, 1);
+        assert.strictEqual((await localB.searchMemories({})).length, 1);
+
+        const pullExpired = await localB.pullFromStore(cloud, { task_id: 'task_test', include_expired: true });
+        assert.strictEqual(pullExpired.memories_synced, 1);
+        assert.strictEqual((await localB.searchMemories({ include_expired: true })).length, 2);
+      });
+    });
+  });
+
+  it('pullFromStore propagates partial source failures after partial local sync', async () => {
+    await withTempDir(async (_dirA) => {
+      await withTempDir(async (dirB) => {
+        const cloud = new FlakyPcmStore();
+        for (let i = 1; i <= 150; i++) {
+          await cloud.appendDecision(makeDecisionInput({ task_id: 'task_partial', objective: `partial_${i}` }));
+        }
+        const localB = new FileSystemPcmStore({ fs: createNodeFsAdapter(dirB) });
+
+        await assert.rejects(
+          () => localB.pullFromStore(cloud, { task_id: 'task_partial' }),
+          (err: unknown) => err instanceof PcmStoreError && err.code === 'SOURCE_DOWN',
+        );
+
+        // pullFromStore collects all pages before applying anything, so a source
+        // failure mid-collection leaves the local store completely untouched
+        // (fail-fast; nothing to roll back). A later re-sync resumes cleanly.
+        assert.strictEqual(
+          (await localB.listDecisions({ task_id: 'task_partial', limit: 1000 })).length,
+          0,
+        );
+
+        // Re-pull after source recovery: flaky store no longer throws, all pages succeed.
+        const pullRecovered = await localB.pullFromStore(cloud, { task_id: 'task_partial' });
+        assert.deepStrictEqual(pullRecovered, {
+          decisions_synced: 150,
+          decisions_replayed: 0,
+          memories_synced: 0,
+          memories_replayed: 0,
+        });
+        assert.strictEqual(
+          (await localB.listDecisions({ task_id: 'task_partial', limit: 1000 })).length,
+          150,
+        );
+      });
+    });
+  });
+
+  it('round-trips more than 100 records between two FileSystemPcmStore instances', async () => {
+    await withTempDir(async (dirA) => {
+      await withTempDir(async (dirB) => {
+        await withTempDir(async (dirC) => {
+          const localA = new FileSystemPcmStore({ fs: createNodeFsAdapter(dirA) });
+          const localB = new FileSystemPcmStore({ fs: createNodeFsAdapter(dirB) });
+          const localC = new FileSystemPcmStore({ fs: createNodeFsAdapter(dirC) });
+
+          for (let i = 1; i <= 120; i++) {
+            await localA.appendDecision(makeDecisionInput({ task_id: 'task_roundtrip', objective: `rt_${i}` }));
+            await localA.createMemory(makeMemoryInput({ task_id: 'task_roundtrip', content: `rt_${i}` }));
+          }
+
+          const push = await localA.syncToStore(localB);
+          assert.deepStrictEqual(push, {
+            decisions_synced: 120,
+            decisions_replayed: 0,
+            memories_synced: 120,
+            memories_replayed: 0,
+          });
+
+          const pushAgain = await localA.syncToStore(localB);
+          assert.deepStrictEqual(pushAgain, {
+            decisions_synced: 0,
+            decisions_replayed: 120,
+            memories_synced: 0,
+            memories_replayed: 120,
+          });
+
+          const pull = await localC.pullFromStore(localB, { task_id: 'task_roundtrip', project_id: 'proj_test' });
+          assert.deepStrictEqual(pull, {
+            decisions_synced: 120,
+            decisions_replayed: 0,
+            memories_synced: 120,
+            memories_replayed: 0,
+          });
+          assert.strictEqual(
+            (await localC.listDecisions({ task_id: 'task_roundtrip', limit: 1000 })).length,
+            120,
+          );
+          assert.strictEqual(
+            (await localC.searchMemories({ task_id: 'task_roundtrip', limit: 1000 })).length,
+            120,
+          );
+
+          const pullBack = await localA.pullFromStore(localC, { task_id: 'task_roundtrip', project_id: 'proj_test' });
+          assert.deepStrictEqual(pullBack, {
+            decisions_synced: 0,
+            decisions_replayed: 120,
+            memories_synced: 0,
+            memories_replayed: 120,
+          });
+        });
       });
     });
   });
@@ -757,6 +1075,22 @@ describe('ac_6 Self-Red-Team: security, corruption, traversal, symlinks & fault 
       assert.strictEqual((await okStore.getReceipts()).length, 1);
     });
   });
+
+  it('treats a corrupt single decision file as CORRUPT_STORE instead of silent data loss', async () => {
+    await withTempDir(async (dir) => {
+      const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+      await store.appendDecision(makeDecisionInput({ id: 'dec_corrupt_me' }));
+      await fs.writeFile(
+        path.join(dir, 'current_report', 'dec_corrupt_me.json'),
+        '{not valid json',
+        'utf8',
+      );
+      await assert.rejects(
+        () => store.listDecisions({ task_id: 'task_test', limit: 10 }),
+        (err: unknown) => err instanceof PcmStoreError && err.code === 'CORRUPT_STORE',
+      );
+    });
+  });
 });
 
 describe('ac_6 CLI/JSON dry-run harness subprocess E2E & error handling', () => {
@@ -858,6 +1192,69 @@ describe('ac_6 CLI/JSON dry-run harness subprocess E2E & error handling', () => 
         assert.strictEqual(parsed.ok, false);
         assert.strictEqual(typeof parsed.error, 'string');
       }
+    });
+  });
+
+  it('runs inspect against a symlinked --dir without escaping rootDir', async () => {
+    await withTempDir(async (realDir) => {
+      const dry = JSON.parse((await runCli(['--mode', 'dry-run', '--dir', realDir])).stdout);
+      assert.strictEqual(dry.ok, true);
+
+      const linkDir = path.join(os.tmpdir(), `zylo-ac6-link-${randomBytes(8).toString('hex')}`);
+      await fs.symlink(realDir, linkDir);
+      try {
+        const res = await runCli(['--mode', 'inspect', '--dir', linkDir]);
+        assert.strictEqual(res.code, 0, res.stderr);
+        const inspected = JSON.parse(res.stdout);
+        assert.strictEqual(inspected.episode_count, 1);
+        assert.strictEqual(inspected.receipt_count, 8);
+      } finally {
+        await fs.rm(linkDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('inspect paginates worlds with more than 100 records via the CLI', async () => {
+    await withTempDir(async (dir) => {
+      const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+      for (let i = 1; i <= 150; i++) {
+        await store.appendDecision(makeDecisionInput({ task_id: HARNESS_TASK_ID, objective: `inspect_${i}` }));
+        await store.createMemory(makeMemoryInput({ task_id: HARNESS_TASK_ID, content: `inspect_mem_${i}` }));
+      }
+      const res = await runCli(['--mode', 'inspect', '--dir', dir]);
+      assert.strictEqual(res.code, 0, res.stderr);
+      const inspected = JSON.parse(res.stdout);
+      assert.strictEqual(inspected.decision_count, 150);
+      assert.strictEqual(inspected.active_memory_count, 150);
+    });
+  });
+
+  it('fails with a JSON error instead of crashing when manifest.json on disk is corrupt', async () => {
+    await withTempDir(async (dir) => {
+      await runCli(['--mode', 'dry-run', '--dir', dir]);
+      await fs.writeFile(path.join(dir, 'manifest.json'), '{not valid json', 'utf8');
+      const res = await runCli(['--mode', 'inspect', '--dir', dir]);
+      assert.strictEqual(res.code, 1, res.stdout);
+      const parsed = JSON.parse(res.stderr);
+      assert.strictEqual(parsed.ok, false);
+      assert.strictEqual(typeof parsed.error, 'string');
+    });
+  });
+
+  it('inspects a world written under a non-harness task_id without crashing', async () => {
+    await withTempDir(async (dir) => {
+      const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+      await store.initLayout();
+      await store.writeManifest(makeManifest());
+      await store.writeBaseMap(makeBaseMap());
+      await store.appendDecision(makeDecisionInput({ task_id: 'task_foreign', id: 'dec_foreign' }));
+      await store.createMemory(makeMemoryInput({ task_id: 'task_foreign', content: 'foreign memory' }));
+
+      const res = await runCli(['--mode', 'inspect', '--dir', dir]);
+      assert.strictEqual(res.code, 0, res.stderr);
+      const inspected = JSON.parse(res.stdout);
+      assert.strictEqual(inspected.decision_count, 0);
+      assert.strictEqual(inspected.active_memory_count, 1);
     });
   });
 });

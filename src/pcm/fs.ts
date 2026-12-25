@@ -34,6 +34,12 @@ export interface FsAdapter {
   readFileUtf8(relPath: string): Promise<string | null>;
   writeFileAtomicUtf8(relPath: string, content: string): Promise<void>;
   appendFileUtf8(relPath: string, content: string): Promise<void>;
+  /**
+   * Creates `relPath` with `content` and rejects if it already exists.
+   * Node implementations must reject with `code === 'EEXIST'` on collision;
+   * this is used for the cross-process `.zylo_lock` mutex.
+   */
+  createFileExclusiveUtf8(relPath: string, content: string): Promise<void>;
   deleteFile(relPath: string): Promise<boolean>;
   listFiles(relDir: string): Promise<readonly string[]>;
   ensureDir(relDir: string): Promise<void>;
@@ -64,6 +70,26 @@ export interface SyncToStoreResult {
 
 const FORBIDDEN_NAMESPACE_KEYS = new Set(['namespace', 'namespace_id']);
 const SAFE_SEGMENT_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
+
+/**
+ * Cross-instance store lock. `writeChain` serializes operations within a
+ * single `FileSystemPcmStore` instance, but two instances pointing at the
+ * same `rootDir` (e.g. two Zylo processes sharing one world folder) have
+ * independent mutexes and can interleave read-modify-write cycles on
+ * `receipts.jsonl` / `.zylo_idempotency.json`, or allocate the same entity id
+ * and clobber each other's files. An exclusive lock file (created with the
+ * `wx` flag) held for the entire duration of every mutating operation
+ * serializes all instances sharing a root directory.
+ *
+ * Standalone reads are intentionally not locked: they cannot corrupt state
+ * and may run concurrently with writes. Callers orchestrating concurrent
+ * readers and writers on one rootDir should serialize externally. A crashed
+ * holder leaves a stale lock; `acquireLock` bounds the wait and then throws
+ * `STORE_LOCKED` rather than blocking forever.
+ */
+const LOCK_FILE = '.zylo_lock';
+const LOCK_ACQUIRE_TIMEOUT_MS = 10_000;
+const LOCK_POLL_INTERVAL_MS = 20;
 
 const DIR_CURRENT_REPORT = 'current_report';
 const DIR_MEMORIES = 'memories';
@@ -204,6 +230,7 @@ const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
  * - permanent `forgetMemory` purge (file + idempotency + matching receipts),
  * - caller-supplied namespace rejection & prototype-pollution guards,
  * - serialized async write queue preventing concurrent clobbering,
+ * - an exclusive `.zylo_lock` file serializing multiple instances that share one `rootDir`,
  * - entity/receipt rollback if a follow-up write fails mid-operation.
  */
 export class FileSystemPcmStore implements PcmStore {
@@ -232,9 +259,50 @@ export class FileSystemPcmStore implements PcmStore {
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.writeChain.then(work, work);
+    const run = this.writeChain.then(
+      () => this.withStoreLock(work),
+      () => this.withStoreLock(work),
+    );
     this.writeChain = run.catch(() => undefined);
     return run;
+  }
+
+  private async acquireLock(): Promise<void> {
+    const deadline = Date.now() + LOCK_ACQUIRE_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      try {
+        await this.fs.createFileExclusiveUtf8(
+          LOCK_FILE,
+          `${typeof process !== 'undefined' && process.pid ? process.pid : 0}-${Date.now()}\n`,
+        );
+        return;
+      } catch (err) {
+        const lockContended =
+          typeof err === 'object' &&
+          err !== null &&
+          'code' in err &&
+          (err as { readonly code?: string }).code === 'EEXIST';
+        if (!lockContended) throw err;
+        await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_INTERVAL_MS));
+      }
+    }
+    throw new PcmStoreError(
+      'STORE_LOCKED',
+      `Exclusive store lock "${LOCK_FILE}" was not released within ${LOCK_ACQUIRE_TIMEOUT_MS}ms; another store instance sharing this rootDir may be stalled`,
+    );
+  }
+
+  private async releaseLock(): Promise<void> {
+    await this.fs.deleteFile(LOCK_FILE).catch(() => undefined);
+  }
+
+  private async withStoreLock<T>(work: () => Promise<T>): Promise<T> {
+    await this.acquireLock();
+    try {
+      return await work();
+    } finally {
+      await this.releaseLock();
+    }
   }
 
   private nextTimestamp(): string {

@@ -104,6 +104,12 @@ export function createNodeFsAdapter(rootDir: string): FsAdapter {
       }
     },
 
+    async createFileExclusiveUtf8(relPath: string, content: string): Promise<void> {
+      const target = await resolveSafePath(relPath);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, content, { encoding: 'utf8', flag: 'wx' });
+    },
+
     async appendFileUtf8(relPath: string, content: string): Promise<void> {
       const target = await resolveSafePath(relPath);
       await fs.mkdir(path.dirname(target), { recursive: true });

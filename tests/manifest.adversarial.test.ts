@@ -695,4 +695,101 @@ describe('ac_2 Red-Team Adversarial Audit (Ruleset Manifest)', () => {
       assert.equal(offCrystal.ok, true);
     });
   });
+
+  describe('Red-team edge behaviors locked in after ac_2 verification', () => {
+    it('string preset + overrides.stage to a different stage keeps base guardrails (documented precedence)', () => {
+      const r = resolveRulesetManifest('sandbox', { stage: 'immersive_world', gravity: 'balanced' });
+      assert.equal(r.stage, 'immersive_world');
+      assert.equal(r.gravity, 'balanced');
+      assert.equal(isRulesetManifest(r), true);
+      assert.equal(r.narration_guardrails.pov, 'second');
+      assert.equal(r.boundary_analysis.divergence_ripple, false);
+      assert.equal(r.boundary_analysis.secret_room_audit, false);
+    });
+
+    it('off mode with both thresholds non-null is schema-permissive and valid', () => {
+      const res = validateRulesetManifest({
+        ...RULESET_PRESETS.sandbox,
+        micro_checkpoint_trigger: { mode: 'off', turn_interval: 10, energy_threshold: 5 },
+      });
+      assert.equal(res.ok, true);
+    });
+
+    it('turns mode with turn_interval set and energy_threshold null is valid', () => {
+      const res = validateRulesetManifest({
+        ...RULESET_PRESETS.sandbox,
+        micro_checkpoint_trigger: { mode: 'turns', turn_interval: 10, energy_threshold: null },
+      });
+      assert.equal(res.ok, true);
+    });
+
+    it('full manifest + gravity override resets adherence to new gravity default while preserving origin', () => {
+      const full = {
+        ...RULESET_PRESETS.immersive_world,
+        gravity: 'deep_immersive',
+        source_and_depth: { origin: 'lorebook', adherence: 'strict_bible' },
+      };
+      const r = resolveRulesetManifest(full as any, { gravity: 'freefall' });
+      assert.equal(r.gravity, 'freefall');
+      assert.equal(r.source_and_depth.adherence, GRAVITY_DEFAULTS.freefall.adherence);
+      assert.equal(r.source_and_depth.origin, 'lorebook');
+      assert.equal(isRulesetManifest(r), true);
+    });
+
+    it('partial object with no gravity change keeps explicit source_and_depth.adherence', () => {
+      const r = resolveRulesetManifest({
+        stage: 'single_character',
+        gravity: 'balanced',
+        source_and_depth: { origin: 'wiki_import', adherence: 'strict_bible' },
+      });
+      assert.equal(r.gravity, 'balanced');
+      assert.equal(r.source_and_depth.origin, 'wiki_import');
+      assert.equal(r.source_and_depth.adherence, 'strict_bible');
+    });
+
+    it('every resolved manifest re-validates through validateRulesetManifest', () => {
+      const cases = [
+        resolveRulesetManifest('sandbox', { stage: 'immersive_world' }),
+        resolveRulesetManifest('single_character', { gravity: 'deep_immersive', crystallization: { policy: 'off' } }),
+        resolveRulesetManifest('episode_mode', { micro_checkpoint_trigger: { mode: 'off' } }),
+        resolveRulesetManifest(
+          { stage: 'sandbox', gravity: 'balanced' },
+          { gravity: 'freefall', boundary_analysis: { secret_room_audit: false } },
+        ),
+      ];
+      for (const c of cases) {
+        assert.equal(validateRulesetManifest(c).ok, true, 'resolved manifest must re-validate');
+      }
+    });
+
+    it('overrides.style_module as a non-plain array throws instead of leaking stale options', () => {
+      assert.throws(
+        () => resolveRulesetManifest('sandbox', { style_module: ['not', 'an', 'object'] as any }),
+        ZyloRulesetManifestValidationError,
+      );
+    });
+
+    it('first_reached with turn_interval set but energy_threshold null fails cross-field invariant', () => {
+      const res = validateRulesetManifest({
+        ...RULESET_PRESETS.sandbox,
+        micro_checkpoint_trigger: { mode: 'first_reached', turn_interval: 10, energy_threshold: null },
+      });
+      assert.equal(res.ok, false);
+      assert.ok(res.issues.some((i) => i.code === 'CROSS_FIELD_INVARIANT' && i.path === 'micro_checkpoint_trigger.energy_threshold'));
+    });
+
+    it('non-stage string preset throws INVALID_ENUM', () => {
+      assert.throws(
+        () => resolveRulesetManifest('not_a_stage' as any),
+        (err) => err instanceof ZyloRulesetManifestValidationError && err.issues.some((i) => i.code === 'INVALID_ENUM'),
+      );
+    });
+
+    it('partial object with an invalid gravity string throws INVALID_ENUM at gravity', () => {
+      assert.throws(
+        () => resolveRulesetManifest({ stage: 'sandbox', gravity: 'nope' as any }),
+        (err) => err instanceof ZyloRulesetManifestValidationError && err.issues.some((i) => i.path === 'gravity' && i.code === 'INVALID_ENUM'),
+      );
+    });
+  });
 });

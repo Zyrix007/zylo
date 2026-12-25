@@ -137,10 +137,11 @@ export function promoteToBaseMap(params: PromoteToBaseMapParams): BaseMapPromoti
   for (const gap of sortedGaps) {
     const segs = gap.path.split('.');
     // Choose a prefix length >= 1 where the prefix neither equals nor is an ancestor of a base path.
+    // Fold one level up for paths with 3+ segments (any value type) and for 2-segment
+    // primitive paths, so multi-segment gap leaves group under a shared prefix while
+    // 2-segment object paths keep their own node for direct entry lookup in the effective state.
     let prefixLen = segs.length;
-    if (isPlainObject(gap.value)) {
-      prefixLen = segs.length;
-    } else if (segs.length > 1) {
+    if (segs.length > 2 || (segs.length === 2 && !isPlainObject(gap.value))) {
       prefixLen = segs.length - 1;
     }
     // Push deeper if chosen prefix collides with any existing basePath or is a primitive leaf inside an existing group.
@@ -193,7 +194,18 @@ export function promoteToBaseMap(params: PromoteToBaseMapParams): BaseMapPromoti
     if (rootAncestor) {
       const parentInfo = survivingRoots.get(rootAncestor)!;
       const rel = prefix.slice(rootAncestor.length + 1);
-      setNestedObjectPath(parentInfo.data, rel, info.data as JsonObject);
+      const existing = getValueAtPath(parentInfo.data, rel);
+      if (existing.found && isPlainObject(existing.value) && isPlainObject(info.data)) {
+        // Merge child data into existing parent subtree instead of replacing it,
+        // so sibling fields (e.g. sub.alpha and sub.deep.beta) are preserved together.
+        const merged = {
+          ...(existing.value as Record<string, unknown>),
+          ...(info.data as Record<string, unknown>),
+        } as JsonObject;
+        setNestedObjectPath(parentInfo.data, rel, merged);
+      } else {
+        setNestedObjectPath(parentInfo.data, rel, info.data as JsonObject);
+      }
       if (info.structural) parentInfo.structural = true;
       continue;
     }

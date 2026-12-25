@@ -18,6 +18,14 @@
     "./manifest": {
       "types": "./dist/manifest/index.d.ts",
       "default": "./dist/manifest/index.js"
+    },
+    "./pcm": {
+      "types": "./dist/pcm/index.d.ts",
+      "default": "./dist/pcm/index.js"
+    },
+    "./world": {
+      "types": "./dist/world/index.d.ts",
+      "default": "./dist/world/index.js"
     }
   },
   "scripts": {

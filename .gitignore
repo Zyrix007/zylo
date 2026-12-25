@@ -2,5 +2,7 @@ node_modules/
 dist/
 dist-test/
 dist-cli/
+zylo-dev/dist/
+zylo-dev/dist-test/
 *.log
 .DS_Store

@@ -7,7 +7,8 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "zylo-harness": "./dist-cli/cli/run.js"
+    "zylo-harness": "./dist-cli/cli/run.js",
+    "zylo-dev": "./zylo-dev/dist/cli.js"
   },
   "exports": {
     ".": {
@@ -40,11 +41,13 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && tsc -p zylo-dev/tsconfig.json",
     "build:cli": "tsc -p tsconfig.cli.json",
     "build:tests": "tsc -p tsconfig.test.json",
-    "typecheck": "tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.cli.json --noEmit",
-    "test": "npm run build && npm run build:cli && npm run build:tests && node --test dist-test/tests/*.test.js"
+    "build:dev": "tsc -p zylo-dev/tsconfig.json",
+    "build:dev-tests": "tsc -p zylo-dev/tsconfig.test.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.cli.json --noEmit && tsc -p zylo-dev/tsconfig.json && tsc -p zylo-dev/tsconfig.test.json --noEmit",
+    "test": "npm run build && npm run build:cli && npm run build:tests && npm run build:dev-tests && node --test dist-test/tests/*.test.js zylo-dev/dist-test/*.test.js"
   },
   "engines": {
     "node": ">=22.13.0"

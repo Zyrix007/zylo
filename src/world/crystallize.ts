@@ -8,7 +8,11 @@ import { parseRulesetManifest } from '../manifest/validate.js';
 import type { PcmStore } from '../pcm/types.js';
 import { assertBaseMapImmutable, findBaseMapPathConflict } from './base-map.js';
 import { mergeEffectiveWorldState } from './merge.js';
-import { commitOverlayEntry, validateCurrentReport } from './overlay.js';
+import {
+  commitOverlayEntry,
+  getActiveCrystallizationByKey,
+  validateCurrentReport,
+} from './overlay.js';
 import {
   WorldValidationError,
   canonicalizeKey,
@@ -64,6 +68,7 @@ const CANDIDATE_KEYS = new Set([
   'timestamp',
   'world_time',
   'model_id',
+  'supersedes_entry_id',
 ]);
 
 const BASE_NODE_LINK_KEYS = new Set(['kind', 'node_id']);
@@ -233,6 +238,7 @@ function validateCandidate(input: unknown): CrystallizationCandidate {
 
   optionalNullableNonEmptyString(input, 'world_time', 'candidate', issues);
   optionalNonEmptyString(input, 'model_id', 'candidate', issues);
+  optionalNullableNonEmptyString(input, 'supersedes_entry_id', 'candidate', issues);
 
   if (issues.length > 0) {
     throw new WorldValidationError(issues);
@@ -315,11 +321,34 @@ export function evaluateCrystallization(
     };
   }
 
-  const existing = params.currentReport.entries.find(
-    (entry) =>
-      entry.entry_kind === 'crystallization' && entry.canonical_key === canonicalKey,
-  );
-  if (existing) {
+  const existing = getActiveCrystallizationByKey(params.currentReport.entries, canonicalKey);
+  const supersedesId =
+    candidate.supersedes_entry_id !== undefined && candidate.supersedes_entry_id !== null
+      ? candidate.supersedes_entry_id
+      : null;
+
+  if (supersedesId !== null) {
+    if (!existing || existing.entry_id !== supersedesId) {
+      throw new WorldValidationError([
+        {
+          path: 'candidate.supersedes_entry_id',
+          code: 'CROSS_FIELD_INVARIANT',
+          message: existing
+            ? `supersedes_entry_id "${supersedesId}" does not match active crystallization "${existing.entry_id}" for "${canonicalKey}"`
+            : `No active crystallization exists for "${canonicalKey}" to supersede`,
+        },
+      ]);
+    }
+    if (candidate.target_path !== existing.target_path) {
+      throw new WorldValidationError([
+        {
+          path: 'candidate.target_path',
+          code: 'CROSS_FIELD_INVARIANT',
+          message: `Superseded crystallization target_path "${candidate.target_path}" must match "${existing.target_path}"`,
+        },
+      ]);
+    }
+  } else if (existing) {
     return {
       disposition: 'duplicate_skipped',
       reason: `Canonical key "${canonicalKey}" is already crystallized in Current Report.`,
@@ -343,6 +372,7 @@ export function evaluateCrystallization(
         ? `Category "${candidate.category}" matches policy "${policy}" and relevance (${candidate.relevance_score}) >= ${cfg.relevanceThreshold}.`
         : `Category "${candidate.category}" matches policy "${policy}" (relevance filter disabled).`,
       canonical_key: canonicalKey,
+      ...(supersedesId !== null ? { supersedes_entry_id: supersedesId } : {}),
     };
   }
 
@@ -351,6 +381,7 @@ export function evaluateCrystallization(
       disposition: 'crystallize',
       reason: `Promoted via User Energy priority signal (energy=${candidate.user_energy_score}, mentions=${candidate.mention_count}).`,
       canonical_key: canonicalKey,
+      ...(supersedesId !== null ? { supersedes_entry_id: supersedesId } : {}),
     };
   }
 
@@ -467,6 +498,9 @@ export async function processCrystallization(
     timestamp: params.candidate.timestamp,
     energy_score: params.candidate.user_energy_score,
     mention_count: params.candidate.mention_count,
+    ...(evaluation.supersedes_entry_id !== undefined
+      ? { supersedes_entry_id: evaluation.supersedes_entry_id }
+      : {}),
   };
 
   const committed = await commitOverlayEntry({

@@ -134,6 +134,38 @@ export interface PcmDecisionListParams {
   readonly limit?: number;
 }
 
+export interface PcmMemoryUpdateInput {
+  readonly id: string;
+  readonly expected_version: number;
+  readonly content?: string;
+  readonly type?: PcmMemoryType;
+  readonly tags?: readonly string[];
+  readonly confidence?: number;
+  readonly privacy_classification?: PcmPrivacyClassification;
+  readonly expires_at?: string | null;
+  readonly source_type?: string | null;
+  readonly source_ref?: string | null;
+  readonly status?: 'active' | 'archived';
+  readonly idempotency_key?: string;
+  readonly correlation_id?: string;
+  readonly change_summary?: string;
+}
+
+export interface PcmMemoryForgetInput {
+  readonly id: string;
+  readonly expected_version?: number;
+  readonly confirm_permanent_delete: true;
+  readonly confirmation_phrase: 'PERMANENTLY_FORGET';
+  readonly idempotency_key?: string;
+  readonly correlation_id?: string;
+  readonly change_summary?: string;
+}
+
+export interface PcmMemoryForgetResult {
+  readonly forgotten_id: string;
+  readonly purged: true;
+}
+
 export class PcmStoreError extends Error {
   readonly code: string;
   readonly status?: number;
@@ -152,5 +184,7 @@ export interface PcmStore {
   appendDecision(input: PcmDecisionInput): Promise<PcmWriteResult<PcmDecisionRecord>>;
   listDecisions(params: PcmDecisionListParams): Promise<readonly PcmDecisionRecord[]>;
   createMemory(input: PcmMemoryInput): Promise<PcmWriteResult<PcmMemoryRecord>>;
+  updateMemory(input: PcmMemoryUpdateInput): Promise<PcmWriteResult<PcmMemoryRecord>>;
+  forgetMemory(input: PcmMemoryForgetInput): Promise<PcmWriteResult<PcmMemoryForgetResult>>;
   searchMemories(params: PcmMemorySearchParams): Promise<readonly PcmMemoryRecord[]>;
 }

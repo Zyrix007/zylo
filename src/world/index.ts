@@ -17,3 +17,5 @@ export * from './base-map.js';
 export * from './overlay.js';
 export * from './merge.js';
 export * from './crystallize.js';
+export * from './rehydrate.js';
+export * from './views.js';

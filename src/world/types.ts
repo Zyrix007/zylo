@@ -145,6 +145,7 @@ export interface CrystallizationCandidate {
   readonly timestamp: string;
   readonly world_time?: string | null;
   readonly model_id?: string;
+  readonly supersedes_entry_id?: string | null;
 }
 
 export interface CrystallizationThresholds {
@@ -165,6 +166,7 @@ export interface CrystallizationEvaluation {
   readonly reason: string;
   readonly canonical_key: string;
   readonly existing_entry_id?: string;
+  readonly supersedes_entry_id?: string;
   readonly working_note_ttl_turns?: number;
 }
 
@@ -177,4 +179,35 @@ export interface CrystallizationResult {
   readonly memory?: PcmMemoryRecord;
   readonly working_note_memory?: PcmMemoryRecord;
   readonly receipt?: PcmReceiptRecord;
+}
+
+export type CurrentReportSliceSelector =
+  | { readonly upToEntryId: string }
+  | { readonly upToIndex: number }
+  | { readonly upToTurn: number };
+
+export interface LineageDiffRecord {
+  readonly target_path: string;
+  readonly lineage: EffectiveEntryLineage;
+  readonly base_node_id: string | null;
+  readonly base_value: JsonValue | null;
+  readonly current_value: JsonValue;
+  readonly active_entry_id: string | null;
+  readonly epistemic_status: ZyloEpistemicStatus;
+  readonly canon_basis: ZyloCanonBasis;
+  readonly superseded_entry_ids: readonly string[];
+  readonly chain: readonly CurrentReportEntry[];
+}
+
+export interface PendingWorkingNoteView {
+  readonly memory_id: string;
+  readonly canonical_key: string;
+  readonly target_path: string;
+  readonly category: OverlayCategory;
+  readonly value: JsonValue;
+  readonly relevance_reason: string;
+  readonly ttl_turns: number | null;
+  readonly created_turn: number | null;
+  readonly created_at: string;
+  readonly expires_at: string | null;
 }

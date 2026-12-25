@@ -6,10 +6,13 @@ import {
   type PcmDecisionInput,
   type PcmDecisionListParams,
   type PcmDecisionRecord,
+  type PcmMemoryForgetInput,
+  type PcmMemoryForgetResult,
   type PcmMemoryInput,
   type PcmMemoryRecord,
   type PcmMemoryScope,
   type PcmMemorySearchParams,
+  type PcmMemoryUpdateInput,
   type PcmReceiptRecord,
   type PcmStore,
   type PcmWriteResult,
@@ -21,6 +24,27 @@ export interface InMemoryPcmStoreOptions {
 }
 
 const FORBIDDEN_NAMESPACE_KEYS = new Set(['namespace', 'namespace_id']);
+
+interface IdempotencyEntry {
+  readonly operation: string;
+  readonly payloadHash: string;
+  readonly entityId: string;
+  readonly response: PcmWriteResult<unknown>;
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
+}
 
 function assertCleanPayload(value: unknown, path: string): void {
   if (!isPlainObject(value)) {
@@ -39,7 +63,12 @@ function assertCleanPayload(value: unknown, path: string): void {
 
 /**
  * Deterministic in-memory PcmStore mock for offline unit/CI tests.
- * Deep-clones all stored and returned records to prevent mutation leaks.
+ * Matches real PCM v4 semantics on:
+ * - deep-clone isolation (zero mutation leaks),
+ * - caller-supplied namespace rejection & prototype-pollution guards,
+ * - cross-operation idempotency replay vs DUPLICATE_IDEMPOTENCY_KEY conflicts,
+ * - optimistic concurrency VERSION_CONFLICT on expected_version mismatches,
+ * - permanent memory forgetting purging storage, idempotency cache, and receipts.
  */
 export class InMemoryPcmStore implements PcmStore {
   private readonly now: () => string;
@@ -51,8 +80,7 @@ export class InMemoryPcmStore implements PcmStore {
   private readonly decisions = new Map<string, PcmDecisionRecord>();
   private readonly memories = new Map<string, PcmMemoryRecord>();
   private readonly receipts: PcmReceiptRecord[] = [];
-  private readonly idempotencyDecisions = new Map<string, PcmWriteResult<PcmDecisionRecord>>();
-  private readonly idempotencyMemories = new Map<string, PcmWriteResult<PcmMemoryRecord>>();
+  private readonly idempotencyKeys = new Map<string, IdempotencyEntry>();
 
   constructor(options: InMemoryPcmStoreOptions = {}) {
     let tick = 0;
@@ -80,6 +108,44 @@ export class InMemoryPcmStore implements PcmStore {
     return key;
   }
 
+  private checkIdempotency<T>(
+    key: string | undefined,
+    operation: string,
+    payload: unknown,
+  ): PcmWriteResult<T> | null {
+    if (!key) return null;
+    const existing = this.idempotencyKeys.get(key);
+    if (!existing) return null;
+    const payloadHash = stableStringify(payload);
+    if (existing.operation !== operation || existing.payloadHash !== payloadHash) {
+      throw new PcmStoreError(
+        'DUPLICATE_IDEMPOTENCY_KEY',
+        `Idempotency key "${key}" was already used with a different operation or payload`,
+      );
+    }
+    return {
+      entity: deepCloneJson(existing.response.entity as T),
+      receipt: deepCloneJson(existing.response.receipt),
+      idempotent_replay: true,
+    };
+  }
+
+  private recordIdempotency<T>(
+    key: string | undefined,
+    operation: string,
+    payload: unknown,
+    entityId: string,
+    response: PcmWriteResult<T>,
+  ): void {
+    if (!key) return;
+    this.idempotencyKeys.set(key, {
+      operation,
+      payloadHash: stableStringify(payload),
+      entityId,
+      response: deepCloneJson(response),
+    });
+  }
+
   async appendDecision(input: PcmDecisionInput): Promise<PcmWriteResult<PcmDecisionRecord>> {
     assertCleanPayload(input, 'decision');
     if (typeof input.task_id !== 'string' || input.task_id.trim().length === 0) {
@@ -99,16 +165,8 @@ export class InMemoryPcmStore implements PcmStore {
     }
 
     const idemKey = this.validateIdempotencyKey(input.idempotency_key);
-    if (idemKey) {
-      const cached = this.idempotencyDecisions.get(idemKey);
-      if (cached) {
-        return {
-          entity: deepCloneJson(cached.entity),
-          receipt: deepCloneJson(cached.receipt),
-          idempotent_replay: true,
-        };
-      }
-    }
+    const replay = this.checkIdempotency<PcmDecisionRecord>(idemKey, 'decision_append', input);
+    if (replay) return replay;
 
     this.decisionSeq += 1;
     const id = input.id ?? `dec_mock_${this.decisionSeq}`;
@@ -141,7 +199,7 @@ export class InMemoryPcmStore implements PcmStore {
       summary: `Appended decision ${id} (chosen=${input.chosen_option})`,
       project_id: record.project_id,
       task_id: record.task_id,
-      idempotency_key: input.idempotency_key ?? null,
+      idempotency_key: idemKey ?? null,
       state_versions: { [`decision:${id}`]: 1 },
     };
 
@@ -153,15 +211,9 @@ export class InMemoryPcmStore implements PcmStore {
       receipt,
       idempotent_replay: false,
     };
-    if (input.idempotency_key) {
-      this.idempotencyDecisions.set(input.idempotency_key, result);
-    }
+    this.recordIdempotency(idemKey, 'decision_append', input, id, result);
 
-    return {
-      entity: deepCloneJson(record),
-      receipt: deepCloneJson(receipt),
-      idempotent_replay: false,
-    };
+    return deepCloneJson(result);
   }
 
   async listDecisions(params: PcmDecisionListParams): Promise<readonly PcmDecisionRecord[]> {
@@ -221,16 +273,8 @@ export class InMemoryPcmStore implements PcmStore {
     }
 
     const idemKey = this.validateIdempotencyKey(input.idempotency_key);
-    if (idemKey) {
-      const cached = this.idempotencyMemories.get(idemKey);
-      if (cached) {
-        return {
-          entity: deepCloneJson(cached.entity),
-          receipt: deepCloneJson(cached.receipt),
-          idempotent_replay: true,
-        };
-      }
-    }
+    const replay = this.checkIdempotency<PcmMemoryRecord>(idemKey, 'memory_create', input);
+    if (replay) return replay;
 
     this.memorySeq += 1;
     const id = input.id ?? `mem_mock_${this.memorySeq}`;
@@ -280,15 +324,150 @@ export class InMemoryPcmStore implements PcmStore {
       receipt,
       idempotent_replay: false,
     };
-    if (idemKey) {
-      this.idempotencyMemories.set(idemKey, result);
+    this.recordIdempotency(idemKey, 'memory_create', input, id, result);
+
+    return deepCloneJson(result);
+  }
+
+  async updateMemory(input: PcmMemoryUpdateInput): Promise<PcmWriteResult<PcmMemoryRecord>> {
+    assertCleanPayload(input, 'memoryUpdate');
+    if (typeof input.id !== 'string' || input.id.trim().length === 0) {
+      throw new PcmStoreError('INVALID_INPUT', 'id must be a non-empty string');
+    }
+    if (!Number.isSafeInteger(input.expected_version) || input.expected_version < 1) {
+      throw new PcmStoreError('INVALID_INPUT', 'expected_version must be integer >= 1');
     }
 
-    return {
-      entity: deepCloneJson(record),
-      receipt: deepCloneJson(receipt),
+    const idemKey = this.validateIdempotencyKey(input.idempotency_key);
+    const replay = this.checkIdempotency<PcmMemoryRecord>(idemKey, 'memory_update', input);
+    if (replay) return replay;
+
+    const current = this.memories.get(input.id);
+    if (!current) {
+      throw new PcmStoreError('NOT_FOUND', `Memory "${input.id}" not found`);
+    }
+    if (current.version !== input.expected_version) {
+      throw new PcmStoreError(
+        'VERSION_CONFLICT',
+        `Memory "${input.id}" version mismatch: expected ${input.expected_version}, actual ${current.version}`,
+      );
+    }
+
+    if (input.content !== undefined && (typeof input.content !== 'string' || input.content.trim().length === 0)) {
+      throw new PcmStoreError('INVALID_INPUT', 'content must be a non-empty string');
+    }
+    if (input.type !== undefined && !PCM_MEMORY_TYPES.includes(input.type)) {
+      throw new PcmStoreError('INVALID_INPUT', `Invalid memory type "${String(input.type)}"`);
+    }
+    if (input.privacy_classification !== undefined && !PCM_PRIVACY_CLASSIFICATIONS.includes(input.privacy_classification)) {
+      throw new PcmStoreError('INVALID_INPUT', `Invalid privacy_classification "${String(input.privacy_classification)}"`);
+    }
+
+    const timestamp = this.nextTimestamp();
+    const updated: PcmMemoryRecord = deepCloneJson({
+      ...current,
+      content: input.content ?? current.content,
+      type: input.type ?? current.type,
+      tags: input.tags !== undefined ? [...input.tags] : [...current.tags],
+      confidence: input.confidence !== undefined ? input.confidence : current.confidence,
+      privacy_classification: input.privacy_classification ?? current.privacy_classification,
+      expires_at: input.expires_at !== undefined ? input.expires_at : current.expires_at,
+      source_type: input.source_type !== undefined ? input.source_type : current.source_type,
+      source_ref: input.source_ref !== undefined ? input.source_ref : current.source_ref,
+      status: input.status ?? current.status,
+      version: current.version + 1,
+      updated_at: timestamp,
+    });
+
+    this.receiptSeq += 1;
+    const receipt: PcmReceiptRecord = {
+      id: `rcpt_mock_${this.receiptSeq}`,
+      event_type: 'memory.updated',
+      operation: 'memory_update',
+      timestamp,
+      outcome: 'success',
+      summary: `Updated memory ${updated.id} to v${updated.version} (status=${updated.status})`,
+      project_id: updated.project_id,
+      task_id: updated.task_id,
+      idempotency_key: idemKey ?? null,
+      state_versions: { [`memory:${updated.id}`]: updated.version },
+    };
+
+    this.memories.set(updated.id, updated);
+    this.receipts.push(receipt);
+
+    const result: PcmWriteResult<PcmMemoryRecord> = {
+      entity: updated,
+      receipt,
       idempotent_replay: false,
     };
+    this.recordIdempotency(idemKey, 'memory_update', input, updated.id, result);
+
+    return deepCloneJson(result);
+  }
+
+  async forgetMemory(input: PcmMemoryForgetInput): Promise<PcmWriteResult<PcmMemoryForgetResult>> {
+    assertCleanPayload(input, 'memoryForget');
+    if (typeof input.id !== 'string' || input.id.trim().length === 0) {
+      throw new PcmStoreError('INVALID_INPUT', 'id must be a non-empty string');
+    }
+    if (input.confirm_permanent_delete !== true || input.confirmation_phrase !== 'PERMANENTLY_FORGET') {
+      throw new PcmStoreError(
+        'INVALID_INPUT',
+        'Permanent memory forgetting requires confirm_permanent_delete=true and confirmation_phrase="PERMANENTLY_FORGET"',
+      );
+    }
+    const idemKey = this.validateIdempotencyKey(input.idempotency_key);
+    const replay = this.checkIdempotency<PcmMemoryForgetResult>(idemKey, 'memory_forget', input);
+    if (replay) return replay;
+
+    const current = this.memories.get(input.id);
+    if (!current) {
+      throw new PcmStoreError('NOT_FOUND', `Memory "${input.id}" not found`);
+    }
+    if (input.expected_version !== undefined && current.version !== input.expected_version) {
+      throw new PcmStoreError(
+        'VERSION_CONFLICT',
+        `Memory "${input.id}" version mismatch: expected ${input.expected_version}, actual ${current.version}`,
+      );
+    }
+
+    this.memories.delete(input.id);
+    for (const [k, v] of this.idempotencyKeys.entries()) {
+      if (v.entityId === input.id) {
+        this.idempotencyKeys.delete(k);
+      }
+    }
+    for (let i = this.receipts.length - 1; i >= 0; i--) {
+      const r = this.receipts[i]!;
+      if (Object.prototype.hasOwnProperty.call(r.state_versions, `memory:${input.id}`)) {
+        this.receipts.splice(i, 1);
+      }
+    }
+
+    const timestamp = this.nextTimestamp();
+    this.receiptSeq += 1;
+    const receipt: PcmReceiptRecord = {
+      id: `rcpt_mock_${this.receiptSeq}`,
+      event_type: 'memory.forgotten',
+      operation: 'memory_forget',
+      timestamp,
+      outcome: 'success',
+      summary: `Permanently forgot memory ${input.id}`,
+      project_id: current.project_id,
+      task_id: current.task_id,
+      idempotency_key: idemKey ?? null,
+      state_versions: {},
+    };
+    this.receipts.push(receipt);
+
+    const result: PcmWriteResult<PcmMemoryForgetResult> = {
+      entity: { forgotten_id: input.id, purged: true },
+      receipt,
+      idempotent_replay: false,
+    };
+    this.recordIdempotency(idemKey, 'memory_forget', input, `forgotten:${input.id}`, result);
+    return deepCloneJson(result);
   }
 
   async searchMemories(params: PcmMemorySearchParams): Promise<readonly PcmMemoryRecord[]> {
@@ -302,6 +481,7 @@ export class InMemoryPcmStore implements PcmStore {
 
     const matches: PcmMemoryRecord[] = [];
     for (const mem of this.memories.values()) {
+      if (mem.status !== 'active') continue;
       if (params.project_id !== undefined && mem.project_id !== params.project_id) continue;
       if (params.task_id !== undefined && mem.task_id !== params.task_id) continue;
       if (params.type !== undefined && mem.type !== params.type) continue;

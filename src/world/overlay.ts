@@ -48,6 +48,9 @@ import {
   type CurrentReportEntry,
 } from './types.js';
 
+export const ZYLO_OVERLAY_RECORD_TAG = 'zylo_current_report' as const;
+export const ZYLO_OVERLAY_ENVELOPE_MARKER = 'zylo_overlay_v1' as const;
+
 const CURRENT_REPORT_KEYS = new Set([
   'schema_version',
   'project_id',
@@ -104,6 +107,19 @@ function validateSourceLink(
     return gapKey ? { kind: 'world_gap', gap_key: gapKey } : null;
   }
   return null;
+}
+
+export function getActiveCrystallizationByKey(
+  entries: readonly CurrentReportEntry[],
+  canonicalKey: string,
+): CurrentReportEntry | null {
+  let latest: CurrentReportEntry | null = null;
+  for (const entry of entries) {
+    if (entry.entry_kind === 'crystallization' && entry.canonical_key === canonicalKey) {
+      latest = entry;
+    }
+  }
+  return latest;
 }
 
 export function validateCurrentReportEntry(
@@ -306,7 +322,9 @@ export function validateCurrentReport(input: unknown): WorldValidationResult<Cur
     issues.push({ path: 'entries', code: 'INVALID_TYPE', message: 'Expected entries array' });
   } else {
     const seenIds = new Set<string>();
-    const seenCrystalKeys = new Set<string>();
+    const supersededIds = new Set<string>();
+    const activeCrystalByKey = new Map<string, CurrentReportEntry>();
+
     for (let i = 0; i < input['entries'].length; i++) {
       const prefix = `entries[${i}]`;
       const res = validateCurrentReportEntry(input['entries'][i], prefix);
@@ -315,37 +333,69 @@ export function validateCurrentReport(input: unknown): WorldValidationResult<Cur
         continue;
       }
       const entry = res.value;
+      const supersedesId =
+        entry.supersedes_entry_id !== undefined && entry.supersedes_entry_id !== null
+          ? entry.supersedes_entry_id
+          : null;
+
       if (seenIds.has(entry.entry_id)) {
         issues.push({
           path: `${prefix}.entry_id`,
           code: 'DUPLICATE_VALUE',
           message: `Duplicate entry_id "${entry.entry_id}"`,
         });
-      } else {
-        seenIds.add(entry.entry_id);
       }
-      if (entry.entry_kind === 'crystallization') {
-        if (seenCrystalKeys.has(entry.canonical_key)) {
+
+      if (supersedesId !== null) {
+        if (!seenIds.has(supersedesId)) {
           issues.push({
-            path: `${prefix}.canonical_key`,
-            code: 'DUPLICATE_CRYSTALLIZATION',
-            message: `Duplicate crystallization for canonical_key "${entry.canonical_key}"`,
+            path: `${prefix}.supersedes_entry_id`,
+            code: 'CROSS_FIELD_INVARIANT',
+            message: `supersedes_entry_id "${supersedesId}" does not reference an earlier entry`,
           });
-        } else {
-          seenCrystalKeys.add(entry.canonical_key);
+        } else if (supersededIds.has(supersedesId)) {
+          issues.push({
+            path: `${prefix}.supersedes_entry_id`,
+            code: 'CROSS_FIELD_INVARIANT',
+            message: `Entry "${supersedesId}" was already superseded (forked lineage rejected)`,
+          });
         }
       }
-      if (
-        entry.supersedes_entry_id !== undefined &&
-        entry.supersedes_entry_id !== null &&
-        !seenIds.has(entry.supersedes_entry_id)
-      ) {
-        issues.push({
-          path: `${prefix}.supersedes_entry_id`,
-          code: 'CROSS_FIELD_INVARIANT',
-          message: `supersedes_entry_id "${entry.supersedes_entry_id}" does not reference an earlier entry`,
-        });
+
+      if (entry.entry_kind === 'crystallization') {
+        const activePrior = activeCrystalByKey.get(entry.canonical_key);
+        if (activePrior) {
+          if (supersedesId !== activePrior.entry_id) {
+            issues.push({
+              path: `${prefix}.canonical_key`,
+              code: 'DUPLICATE_CRYSTALLIZATION',
+              message: `Duplicate crystallization for canonical_key "${entry.canonical_key}"; set supersedes_entry_id="${activePrior.entry_id}" to evolve it`,
+            });
+          } else if (entry.target_path !== activePrior.target_path) {
+            issues.push({
+              path: `${prefix}.target_path`,
+              code: 'CROSS_FIELD_INVARIANT',
+              message: `Superseded crystallization target_path "${entry.target_path}" must match "${activePrior.target_path}"`,
+            });
+          } else {
+            supersededIds.add(activePrior.entry_id);
+            activeCrystalByKey.set(entry.canonical_key, entry);
+          }
+        } else {
+          if (supersedesId !== null) {
+            issues.push({
+              path: `${prefix}.supersedes_entry_id`,
+              code: 'CROSS_FIELD_INVARIANT',
+              message: `No active crystallization for "${entry.canonical_key}" to supersede`,
+            });
+          }
+          activeCrystalByKey.set(entry.canonical_key, entry);
+        }
+      } else if (supersedesId !== null && seenIds.has(supersedesId)) {
+        supersededIds.add(supersedesId);
       }
+
+      seenIds.add(entry.entry_id);
     }
   }
 
@@ -396,7 +446,8 @@ function assertReportMatchesBaseMap(report: CurrentReport, baseMap: BaseMap): vo
 
 /**
  * Pure append-only transition returning a brand-new deeply frozen CurrentReport.
- * Enforces Base Map immutability, node reference validity, lineage integrity,
+ * Enforces Base Map immutability, node reference validity, lineage integrity
+ * (including clean superseding of crystallized world_gap facts without forks),
  * and duplicate crystallization rejection.
  */
 export function appendOverlayEntry(
@@ -417,6 +468,10 @@ export function appendOverlayEntry(
     throw new WorldValidationError(entryRes.issues);
   }
   const entry = entryRes.value;
+  const supersedesId =
+    entry.supersedes_entry_id !== undefined && entry.supersedes_entry_id !== null
+      ? entry.supersedes_entry_id
+      : null;
 
   const issues: WorldValidationIssue[] = [];
   if (report.entries.some((existing) => existing.entry_id === entry.entry_id)) {
@@ -427,16 +482,22 @@ export function appendOverlayEntry(
     });
   }
 
-  if (
-    entry.supersedes_entry_id !== undefined &&
-    entry.supersedes_entry_id !== null &&
-    !report.entries.some((existing) => existing.entry_id === entry.supersedes_entry_id)
-  ) {
-    issues.push({
-      path: 'entry.supersedes_entry_id',
-      code: 'CROSS_FIELD_INVARIANT',
-      message: `supersedes_entry_id "${entry.supersedes_entry_id}" does not exist in CurrentReport`,
-    });
+  if (supersedesId !== null) {
+    if (!report.entries.some((existing) => existing.entry_id === supersedesId)) {
+      issues.push({
+        path: 'entry.supersedes_entry_id',
+        code: 'CROSS_FIELD_INVARIANT',
+        message: `supersedes_entry_id "${supersedesId}" does not exist in CurrentReport`,
+      });
+    } else if (
+      report.entries.some((existing) => existing.supersedes_entry_id === supersedesId)
+    ) {
+      issues.push({
+        path: 'entry.supersedes_entry_id',
+        code: 'CROSS_FIELD_INVARIANT',
+        message: `Entry "${supersedesId}" was already superseded (forked lineage rejected)`,
+      });
+    }
   }
 
   if (entry.entry_kind === 'override' || entry.entry_kind === 'ripple') {
@@ -474,17 +535,26 @@ export function appendOverlayEntry(
         message: conflict.message,
       });
     }
-    if (
-      report.entries.some(
-        (existing) =>
-          existing.entry_kind === 'crystallization' &&
-          existing.canonical_key === entry.canonical_key,
-      )
-    ) {
+    const activePrior = getActiveCrystallizationByKey(report.entries, entry.canonical_key);
+    if (activePrior) {
+      if (supersedesId !== activePrior.entry_id) {
+        issues.push({
+          path: 'entry.canonical_key',
+          code: 'DUPLICATE_CRYSTALLIZATION',
+          message: `Canonical key "${entry.canonical_key}" is already crystallized; pass supersedes_entry_id="${activePrior.entry_id}" to supersede it`,
+        });
+      } else if (entry.target_path !== activePrior.target_path) {
+        issues.push({
+          path: 'entry.target_path',
+          code: 'CROSS_FIELD_INVARIANT',
+          message: `Superseded crystallization target_path "${entry.target_path}" must match "${activePrior.target_path}"`,
+        });
+      }
+    } else if (supersedesId !== null) {
       issues.push({
-        path: 'entry.canonical_key',
-        code: 'DUPLICATE_CRYSTALLIZATION',
-        message: `Canonical key "${entry.canonical_key}" is already crystallized`,
+        path: 'entry.supersedes_entry_id',
+        code: 'CROSS_FIELD_INVARIANT',
+        message: `No active crystallization for "${entry.canonical_key}" to supersede`,
       });
     }
   }
@@ -573,17 +643,34 @@ export interface CommitOverlayEntryResult {
   readonly receipt: PcmReceiptRecord;
 }
 
+function encodeOverlayEnvelope(baseMap: BaseMap, entry: CurrentReportEntry): string {
+  const cleanEntry = deepCloneJson(entry) as unknown as Record<string, unknown>;
+  delete cleanEntry['decision_id'];
+  delete cleanEntry['memory_id'];
+  delete cleanEntry['receipt_id'];
+  return JSON.stringify({
+    format: ZYLO_OVERLAY_ENVELOPE_MARKER,
+    project_id: baseMap.project_id,
+    base_map_id: baseMap.base_map_id,
+    base_map_version: baseMap.version,
+    entry: cleanEntry,
+  });
+}
+
 /**
- * Validates an overlay mutation locally, persists it through the decoupled
- * `PcmStore` boundary (`pcm_decision_append` for overrides/ripples,
- * `pcm_memory_create` for crystallizations), appends the receipt-linked entry
- * to a new frozen `CurrentReport`, and emits a validated `ac_1` `world_delta` event.
+ * Validates an overlay mutation locally, persists a lossless `zylo_overlay_v1`
+ * envelope through the decoupled `PcmStore` boundary (`pcm_decision_append` for
+ * overrides/ripples, `pcm_memory_create` for crystallizations), appends the
+ * receipt-linked entry to a new frozen `CurrentReport`, and emits a validated
+ * `ac_1` `world_delta` event.
  */
 export async function commitOverlayEntry(
   params: CommitOverlayEntryParams,
 ): Promise<CommitOverlayEntryResult> {
   // Dry-run local validation BEFORE writing to PCM so rejected mutations leave zero side effects.
   appendOverlayEntry(params.report, params.baseMap, params.entry);
+
+  const envelopeJson = encodeOverlayEnvelope(params.baseMap, params.entry);
 
   let decision: PcmDecisionRecord | undefined;
   let memory: PcmMemoryRecord | undefined;
@@ -600,7 +687,7 @@ export async function commitOverlayEntry(
         { option_id: 'apply_overlay', description: `Record ${params.entry.entry_kind} in Current Report overlay` },
       ],
       chosen_option: 'apply_overlay',
-      selection_basis: params.entry.relevance_reason,
+      selection_basis: envelopeJson,
       evidence_refs: [
         `base_map:${params.baseMap.base_map_id}@v${params.baseMap.version}`,
         params.entry.link.kind === 'base_map_node'
@@ -614,20 +701,13 @@ export async function commitOverlayEntry(
     receipt = decisionRes.receipt;
   } else {
     const memRes = await params.pcmStore.createMemory({
-      content: JSON.stringify({
-        zylo_overlay: 'crystallization',
-        canonical_key: params.entry.canonical_key,
-        target_path: params.entry.target_path,
-        category: params.entry.category,
-        value: params.entry.new_value,
-        relevance_reason: params.entry.relevance_reason,
-      }),
+      content: envelopeJson,
       type: params.entry.epistemic_status,
       scope: 'project',
       project_id: params.baseMap.project_id,
       tags: [
         'zylo',
-        'current_report',
+        ZYLO_OVERLAY_RECORD_TAG,
         'crystallization',
         params.entry.category,
         `canon_key:${params.entry.canonical_key}`,
@@ -636,8 +716,9 @@ export async function commitOverlayEntry(
       source_ref:
         params.entry.link.kind === 'world_gap' ? params.entry.link.gap_key : params.entry.target_path,
       privacy_classification: 'internal',
-      idempotency_key: `zylo:crystal:${params.baseMap.project_id}:${params.entry.canonical_key}`,
-      change_summary: `Crystallize ${params.entry.canonical_key} into Current Report`,
+      // Keyed by entry_id so superseding evolutions of the same canonical_key do not collide.
+      idempotency_key: `zylo:crystal:${params.baseMap.project_id}:${params.entry.canonical_key}:${params.entry.entry_id}`,
+      change_summary: `Crystallize ${params.entry.canonical_key} (${params.entry.entry_id}) into Current Report`,
     });
     memory = memRes.entity;
     receipt = memRes.receipt;

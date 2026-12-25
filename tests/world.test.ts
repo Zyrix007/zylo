@@ -104,12 +104,29 @@ describe('Zylo Base Map + Current Report Overlay & PCM Bridge (ac_3)', () => {
       project_id: 'proj_1',
       state_version_observed: 1,
       objective: 'Test divergence',
-      options: [{ option_id: 'override', description: 'Diverge' }],
+      options: [
+        { option_id: 'preserve', description: 'Keep base' },
+        { option_id: 'override', description: 'Diverge' },
+      ],
       chosen_option: 'override',
       idempotency_key: 'idem_dec_1',
     });
     assert.equal(d1Replay.idempotent_replay, true);
     assert.equal(d1Replay.entity.id, d1.entity.id);
+
+    await assert.rejects(
+      () =>
+        store.appendDecision({
+          task_id: 'task_1',
+          project_id: 'proj_1',
+          state_version_observed: 1,
+          objective: 'Test divergence',
+          options: [{ option_id: 'override', description: 'Diverge' }],
+          chosen_option: 'override',
+          idempotency_key: 'idem_dec_1',
+        }),
+      (err: unknown) => err instanceof PcmStoreError && err.code === 'DUPLICATE_IDEMPOTENCY_KEY',
+    );
 
     const list = await store.listDecisions({ task_id: 'task_1' });
     assert.equal(list.length, 1);

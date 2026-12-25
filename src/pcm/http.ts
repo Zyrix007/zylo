@@ -3,9 +3,12 @@ import {
   type PcmDecisionInput,
   type PcmDecisionListParams,
   type PcmDecisionRecord,
+  type PcmMemoryForgetInput,
+  type PcmMemoryForgetResult,
   type PcmMemoryInput,
   type PcmMemoryRecord,
   type PcmMemorySearchParams,
+  type PcmMemoryUpdateInput,
   type PcmStore,
   type PcmWriteResult,
 } from './types.js';
@@ -17,6 +20,7 @@ export type FetchLike = (
     method?: string;
     headers?: Record<string, string>;
     body?: string;
+    signal?: AbortSignal;
   },
 ) => Promise<{
   ok: boolean;
@@ -29,8 +33,10 @@ export interface HttpMcpPcmStoreConfig {
   readonly endpointUrl: string;
   readonly apiKey: string;
   readonly fetchFn?: FetchLike;
+  readonly timeoutMs?: number;
 }
 
+const DEFAULT_TIMEOUT_MS = 15_000;
 const FORBIDDEN_NAMESPACE_KEYS = new Set(['namespace', 'namespace_id']);
 
 function validateEndpoint(rawUrl: string): string {
@@ -80,31 +86,64 @@ function stripUndefined(args: Record<string, unknown>): Record<string, unknown> 
   return clean;
 }
 
-function parseJsonRpcEnvelope(rawBody: string, contentType: string): unknown {
+function parseJsonRpcEnvelope(
+  rawBody: string,
+  contentType: string,
+  expectedId: number,
+): unknown {
   const trimmed = rawBody.trim();
   if (!trimmed) {
     throw new PcmStoreError('INVALID_RESPONSE', 'Empty response body from PCM server');
   }
 
-  let candidateText = trimmed;
-  if (contentType.includes('text/event-stream') || trimmed.startsWith('event:') || trimmed.startsWith('data:')) {
-    const dataLines = trimmed
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).trim())
-      .filter((line) => line.length > 0);
-    const lastData = dataLines[dataLines.length - 1];
-    if (!lastData) {
-      throw new PcmStoreError('INVALID_RESPONSE', 'SSE response contained no JSON-RPC data payload');
+  const looksLikeSse =
+    contentType.includes('text/event-stream') ||
+    trimmed.startsWith('event:') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith(':');
+
+  if (!looksLikeSse) {
+    try {
+      return JSON.parse(trimmed) as unknown;
+    } catch {
+      throw new PcmStoreError('INVALID_RESPONSE', 'PCM server returned malformed JSON');
     }
-    candidateText = lastData;
   }
 
-  try {
-    return JSON.parse(candidateText) as unknown;
-  } catch {
-    throw new PcmStoreError('INVALID_RESPONSE', 'PCM server returned malformed JSON');
+  // Group multi-line SSE event blocks cleanly; ignore comments, keepalives, and non-matching frames.
+  const blocks = trimmed.split(/\r?\n\r?\n/);
+  const parsedCandidates: unknown[] = [];
+
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/);
+    const dataParts: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith(':') || line.length === 0) continue;
+      if (line.startsWith('data:')) {
+        dataParts.push(line.slice(5).replace(/^ /, ''));
+      }
+    }
+    if (dataParts.length === 0) continue;
+    const joined = dataParts.join('\n').trim();
+    if (!joined || joined === '[DONE]') continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(joined) as unknown;
+    } catch {
+      throw new PcmStoreError('INVALID_RESPONSE', 'SSE stream contained malformed JSON frame');
+    }
+    if (isPlainObject(parsed) && parsed['jsonrpc'] === '2.0') {
+      if (parsed['id'] === expectedId) {
+        return parsed;
+      }
+      parsedCandidates.push(parsed);
+    }
   }
+
+  if (parsedCandidates.length > 0) {
+    return parsedCandidates[parsedCandidates.length - 1];
+  }
+  throw new PcmStoreError('INVALID_RESPONSE', 'SSE response contained no JSON-RPC data payload');
 }
 
 /**
@@ -112,13 +151,15 @@ function parseJsonRpcEnvelope(rawBody: string, contentType: string): unknown {
  * Streamable HTTP JSON-RPC 2.0 with Railway PCM v4.
  *
  * Uses `?profile=full` only for tools outside core/standard
- * (`pcm_decision_append`, `pcm_decision_list`). Never prints, logs, or includes
- * `apiKey` in errors or serialized snapshots.
+ * (`pcm_decision_append`, `pcm_decision_list`), `?profile=standard` for
+ * `pcm_memory_update`/`pcm_memory_forget`, and base endpoint for core tools.
+ * Never prints, logs, or includes `apiKey` in errors or serialized snapshots.
  */
 export class HttpMcpPcmStore implements PcmStore {
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly fetchFn: FetchLike;
+  private readonly timeoutMs: number;
   private requestId = 0;
 
   constructor(config: HttpMcpPcmStoreConfig) {
@@ -126,7 +167,12 @@ export class HttpMcpPcmStore implements PcmStore {
     if (typeof config.apiKey !== 'string' || config.apiKey.trim().length === 0) {
       throw new PcmStoreError('INVALID_CONFIG', 'apiKey must be a non-empty string');
     }
+    const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs < 1) {
+      throw new PcmStoreError('INVALID_CONFIG', 'timeoutMs must be a positive finite number');
+    }
     this.apiKey = config.apiKey;
+    this.timeoutMs = timeoutMs;
     const defaultFetch = globalThis.fetch as unknown as FetchLike | undefined;
     const resolvedFetch = config.fetchFn ?? defaultFetch;
     if (typeof resolvedFetch !== 'function') {
@@ -135,10 +181,11 @@ export class HttpMcpPcmStore implements PcmStore {
     this.fetchFn = resolvedFetch;
   }
 
-  toJSON(): Record<string, string> {
+  toJSON(): Record<string, string | number> {
     return {
       adapter: 'HttpMcpPcmStore',
       endpointUrl: this.baseUrl,
+      timeoutMs: this.timeoutMs,
     };
   }
 
@@ -150,6 +197,8 @@ export class HttpMcpPcmStore implements PcmStore {
     const parsed = new URL(this.baseUrl);
     if (profile) {
       parsed.searchParams.set('profile', profile);
+    } else {
+      parsed.searchParams.delete('profile');
     }
     return parsed.toString();
   }
@@ -161,26 +210,46 @@ export class HttpMcpPcmStore implements PcmStore {
   ): Promise<TData> {
     const cleanArgs = stripUndefined(assertSafeArgs(args));
     this.requestId += 1;
+    const reqId = this.requestId;
 
-    const response = await this.fetchFn(this.buildUrl(profile), {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: this.requestId,
-        method: 'tools/call',
-        params: {
-          name: toolName,
-          arguments: cleanArgs,
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    let response: Awaited<ReturnType<FetchLike>>;
+    let rawText: string;
+    try {
+      response = await this.fetchFn(this.buildUrl(profile), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
         },
-      }),
-    });
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: reqId,
+          method: 'tools/call',
+          params: {
+            name: toolName,
+            arguments: cleanArgs,
+          },
+        }),
+        signal: controller.signal,
+      });
+      rawText = await response.text();
+    } catch (err: unknown) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw new PcmStoreError(
+          'TIMEOUT',
+          `PCM request for "${toolName}" timed out after ${this.timeoutMs}ms`,
+        );
+      }
+      const msg = err instanceof Error ? err.message : 'Network error calling PCM server';
+      throw new PcmStoreError('NETWORK_ERROR', this.redactSecret(msg));
+    } finally {
+      clearTimeout(timer);
+    }
 
-    const rawText = await response.text();
     if (!response.ok) {
       throw new PcmStoreError(
         'HTTP_ERROR',
@@ -190,7 +259,7 @@ export class HttpMcpPcmStore implements PcmStore {
     }
 
     const contentType = response.headers.get('content-type') ?? '';
-    const rpc = parseJsonRpcEnvelope(rawText, contentType);
+    const rpc = parseJsonRpcEnvelope(rawText, contentType, reqId);
     if (!isPlainObject(rpc)) {
       throw new PcmStoreError('INVALID_RESPONSE', 'Expected JSON-RPC object from PCM server');
     }
@@ -229,7 +298,10 @@ export class HttpMcpPcmStore implements PcmStore {
     if (payload['ok'] !== true || result['isError'] === true) {
       const errObj = isPlainObject(payload['error']) ? payload['error'] : {};
       const code = typeof errObj['code'] === 'string' ? errObj['code'] : 'PCM_TOOL_ERROR';
-      const msg = typeof errObj['message'] === 'string' ? errObj['message'] : `PCM tool "${toolName}" failed`;
+      const msg =
+        typeof errObj['message'] === 'string'
+          ? errObj['message']
+          : `PCM tool "${toolName}" failed`;
       throw new PcmStoreError(code, this.redactSecret(msg));
     }
 
@@ -255,6 +327,22 @@ export class HttpMcpPcmStore implements PcmStore {
 
   async createMemory(input: PcmMemoryInput): Promise<PcmWriteResult<PcmMemoryRecord>> {
     return this.callTool<PcmWriteResult<PcmMemoryRecord>>('pcm_memory_create', input);
+  }
+
+  async updateMemory(input: PcmMemoryUpdateInput): Promise<PcmWriteResult<PcmMemoryRecord>> {
+    return this.callTool<PcmWriteResult<PcmMemoryRecord>>(
+      'pcm_memory_update',
+      input,
+      'standard',
+    );
+  }
+
+  async forgetMemory(input: PcmMemoryForgetInput): Promise<PcmWriteResult<PcmMemoryForgetResult>> {
+    return this.callTool<PcmWriteResult<PcmMemoryForgetResult>>(
+      'pcm_memory_forget',
+      input,
+      'standard',
+    );
   }
 
   async searchMemories(params: PcmMemorySearchParams): Promise<readonly PcmMemoryRecord[]> {

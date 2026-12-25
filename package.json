@@ -6,6 +6,9 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "zylo-harness": "./dist-cli/cli/run.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -26,13 +29,22 @@
     "./world": {
       "types": "./dist/world/index.d.ts",
       "default": "./dist/world/index.js"
+    },
+    "./episodes": {
+      "types": "./dist/episodes/index.d.ts",
+      "default": "./dist/episodes/index.js"
+    },
+    "./handoffs": {
+      "types": "./dist/handoffs/index.d.ts",
+      "default": "./dist/handoffs/index.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "build:cli": "tsc -p tsconfig.cli.json",
     "build:tests": "tsc -p tsconfig.test.json",
-    "typecheck": "tsc -p tsconfig.test.json --noEmit",
-    "test": "npm run build && npm run build:tests && node --test dist-test/tests/*.test.js"
+    "typecheck": "tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.cli.json --noEmit",
+    "test": "npm run build && npm run build:cli && npm run build:tests && node --test dist-test/tests/*.test.js"
   },
   "engines": {
     "node": ">=22.13.0"

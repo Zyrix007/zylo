@@ -4,28 +4,81 @@ Headless, renderer-agnostic core for **Zylo** — a BYOM (Bring Your Own Model) 
 
 This directory is intentionally isolated from PCM internals (`../src/`) so it can be extracted cleanly into a standalone open-source repository.
 
-## Implemented Acceptance Criteria
+## Phase 1 — Shipped (ac_1 → ac_6)
 
-- **`ac_1` — Typed Event Stream Contract (`v1.0.0`)** *(verified — `43/43` pass)*
-  - `src/events/types.ts`: Discriminated union types for `dialogue`, `narration`, `emotion_shift`, `scene_change`, `micro_checkpoint`, `episode_closed`, and `world_delta`, plus `ZyloRendererAdapter` contract.
-  - `src/events/validate.ts`: Strict zero-dependency runtime validator (`validateEvent`, `parseEvent`, `isZyloEvent`, `validateEventStream`) enforcing closed object shapes, JSON safety, prototype-pollution protection, valid UTC timestamps, cross-field invariants, and stream-level ordering/scoping.
-  - `src/events/schema.ts`: Canonical Draft 2020-12 JSON Schema (`ZYLO_EVENT_STREAM_JSON_SCHEMA`) for cross-language adapters (Android/Kotlin, Ren'Py/Python, Godot/GDScript, Three.js, Roblox/Luau).
-- **`ac_2` — Ruleset Manifest Contract (`v1.0.0`)** *(verified — `73/73` pass)*
-  - `src/manifest/types.ts`: Versioned types for the 2-dial (`stage` + `gravity`) manifest, `source_and_depth`, `crystallization`, `micro_checkpoint_trigger`, `handoff_note_ttl_turns`, `world_clock_mode`, `narration_guardrails`, optional `style_module` slot (`ac_7`), and `boundary_analysis` switchboard.
-  - `src/manifest/validate.ts`: Strict zero-dependency runtime validator (`validateRulesetManifest`, `parseRulesetManifest`, `isRulesetManifest`) enforcing closed shapes, `INVALID_TYPE` vs `INVALID_ENUM`, prototype-pollution rejection, JSON safety, and contradictory trigger invariants.
-  - `src/manifest/presets.ts`: Deeply frozen `GRAVITY_DEFAULTS`, 4 starter `RULESET_PRESETS` (`single_character`, `sandbox`, `immersive_world`, `episode_mode`), and `resolveRulesetManifest(presetOrInput, overrides?)`.
-  - `src/manifest/schema.ts`: Draft 2020-12 JSON Schema (`ZYLO_RULESET_MANIFEST_JSON_SCHEMA`) with 1:1 parity and `allOf` conditional trigger constraints.
-- **`ac_3` — Base Map + Current Report Diff Overlay & PCM Bridge (`v1.0.0`)** *(awaiting `tester/verifier` verification)*
-  - `src/pcm/{types,mock,http,index}.ts`: Decoupled `PcmStore` interface with deterministic `InMemoryPcmStore` mock and zero-dependency `HttpMcpPcmStore` adapter (Streamable HTTP JSON-RPC 2.0, `?profile=full` only for decisions, zero secret leaks).
-  - `src/world/{shared,types,base-map,overlay,merge,crystallize,index}.ts`: Deeply frozen immutable `BaseMap`, append-only `CurrentReport` overlay, pure deterministic `mergeEffectiveWorldState`, and Just-in-Time Crystallization Gate wired to `ac_2` manifest policies and emitting validated `ac_1` `world_delta` events.
+All acceptance criteria verified green on branch `zylo/v1`:
 
-## Commands
+| Criterion | Status | Tests |
+|-----------|--------|-------|
+| `ac_1` — Typed Event Stream Contract | met | `43/43` pass |
+| `ac_2` — Ruleset Manifest Contract | met | `73/73` pass |
+| `ac_3` — Base Map + Current Report Diff Overlay & PCM Bridge | met | `97/97` pass |
+| `ac_4` — Adaptive Episode Sourcing, Pacing & Boundary Analysis | met | `156/156` pass |
+| `ac_5` — Working-Note TTL, Handoff Triggers & Triage | met | `161/161` pass |
+| `ac_6` — CLI/JSON Dry-Run Harness + FileSystemPcmStore | met | `187/187` pass (incl. ac_6 additions) |
+
+### `ac_6` — FileSystemPcmStore (zero-cloud local folder adapter)
+
+A third, zero-dependency `PcmStore` implementation (`src/pcm/fs.ts`) reading/writing directly to a user-chosen local root directory, with full parity to `InMemoryPcmStore` and `HttpMcpPcmStore` (offset pagination, version-conflict checks, idempotency keys, `forgetMemory` purge).
+
+Portable, human-inspectable folder layout:
+
+```
+manifest.json
+base_map.json
+current_report/<decision_id>.json
+memories/<memory_id>.json
+episodes/<episode_id>.json
+receipts.jsonl
+.zylo_idempotency.json
+```
+
+Key guarantees:
+- atomic temp-file + rename writes,
+- serialized async write queue preventing concurrent clobbering,
+- an exclusive `.zylo_lock` file serializing multiple store instances sharing one `rootDir`,
+- entity/receipt/idempotency rollback if a follow-up write fails mid-operation,
+- caller-supplied `namespace` rejection & prototype-pollution guards,
+- immutable Base Map promotion (`BASE_MAP_IMMUTABLE` on same/lower version or different `base_map_id`).
+
+### CLI/JSON dry-run harness (`cli/`)
+
+Headless, button-driven lifecycle exercised against `FileSystemPcmStore` (Save, Load/Rollback via receipts, Model Switch handoffs, Episode Close, cold-restart rehydration):
+
+```bash
+# Build the CLI binary
+npm run build:cli
+
+# Full dry-run scenario (Save → Model Switch → TTL sweep → Episode Close → triage → cold restart → rollback)
+node dist-cli/cli/run.js --mode dry-run --dir <world-dir>
+
+# Inspect a world directory (manifest, base map, counts, effective state)
+node dist-cli/cli/run.js --mode inspect --dir <world-dir>
+
+# Rollback to a receipt or index
+node dist-cli/cli/run.js --mode rollback --dir <world-dir> --receipt <receipt-id>
+node dist-cli/cli/run.js --mode rollback --dir <world-dir> --up-to-index -1
+
+# Export a portable world snapshot
+node dist-cli/cli/run.js --mode export --dir <world-dir> --out snapshot.json
+```
+
+### Zero runtime dependencies
+
+`package.json` declares no `dependencies` — only `@types/node` and `typescript` as devDependencies. `zylo/src/` contains zero `node:` imports and zero imports from PCM internals; everything crosses the PCM boundary strictly over HTTP/MCP.
+
+## Local verification
 
 ```bash
 npm install
-npm run typecheck
-npm test
+npm run typecheck   # tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.cli.json --noEmit
+npm run build       # tsc -p tsconfig.json
+npm run build:cli   # tsc -p tsconfig.cli.json
+npm run build:tests # tsc -p tsconfig.test.json
+npm test            # build + build:cli + build:tests + node --test dist-test/tests/*.test.js
 ```
+
+Expected: `187` tests passing across `54` suites, `0` failed.
 
 ## License
 

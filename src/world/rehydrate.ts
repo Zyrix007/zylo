@@ -14,9 +14,11 @@ import {
   WorldValidationError,
   deepCloneJson,
   deepFreeze,
+  fetchPagedAll,
   hasOwn,
   isPlainObject,
   type WorldValidationIssue,
+  ZYLO_PCM_MAX_PAGES,
 } from './shared.js';
 import type {
   BaseMap,
@@ -384,7 +386,9 @@ function topoSortEntries(entries: readonly CurrentReportEntry[]): CurrentReportE
  *   `zylo_current_report`.
  * - Topologically orders superseding chains (tie-broken by `turn`, `timestamp`,
  *   `entry_id`) and replays every entry through `appendOverlayEntry`.
- * - Uses single-page `limit` capped at PCM v4's `100` max per query.
+ * - Auto-paginates PCM v4 queries (per-request `limit` capped at 100) with an
+ *   offset loop and a `ZYLO_PCM_MAX_PAGES` safety guard so overlays larger
+ *   than a single page are fully recovered.
  */
 export async function rehydrateCurrentReportFromPcm(
   params: RehydrateCurrentReportParams,
@@ -403,13 +407,26 @@ export async function rehydrateCurrentReportFromPcm(
 
   const [decisions, memories] = await Promise.all([
     params.task_id
-      ? params.pcmStore.listDecisions({ task_id: params.task_id, limit })
+      ? fetchPagedAll(
+          (_offset, pageSize) =>
+            params.pcmStore.listDecisions({
+              task_id: params.task_id!,
+              limit: pageSize,
+              offset: _offset,
+            }),
+          { pageSize: limit, maxPages: ZYLO_PCM_MAX_PAGES },
+        )
       : Promise.resolve([]),
-    params.pcmStore.searchMemories({
-      project_id: params.baseMap.project_id,
-      tag: ZYLO_OVERLAY_RECORD_TAG,
-      limit,
-    }),
+    fetchPagedAll(
+      (offset, pageSize) =>
+        params.pcmStore.searchMemories({
+          project_id: params.baseMap.project_id,
+          tag: ZYLO_OVERLAY_RECORD_TAG,
+          limit: pageSize,
+          offset,
+        }),
+      { pageSize: limit, maxPages: ZYLO_PCM_MAX_PAGES },
+    ),
   ]);
 
   const recovered: CurrentReportEntry[] = [];

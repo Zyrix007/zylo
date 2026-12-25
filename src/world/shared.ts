@@ -302,6 +302,59 @@ export function canonicalizeKey(raw: string): string {
   return normalized;
 }
 
+/**
+ * Page size cap matching PCM v4's `PAGINATION_PROPS.maximum=100`.
+ */
+export const ZYLO_PCM_PAGE_MAX = 100;
+
+/**
+ * Safety guard bounding the number of auto-paged requests per call so a
+ * misbehaving or unbounded PCM stream cannot loop forever.
+ */
+export const ZYLO_PCM_MAX_PAGES = 10;
+
+/**
+ * Fetches all pages from an offset-oriented PCM store method, auto-advancing
+ * `offset` by the page size until a short page signals end-of-data or the
+ * max-page safety guard trips. Returns the concatenated items.
+ *
+ * The end-of-data signal is a page returning fewer items than `pageSize`;
+ * when total count is an exact multiple of pageSize this costs one extra
+ * empty request, which is the standard, dependency-free pagination heuristic.
+ */
+export async function fetchPagedAll<T>(
+  fetchPage: (offset: number, limit: number) => Promise<readonly T[]>,
+  options: { readonly pageSize?: number; readonly maxPages?: number } = {},
+): Promise<T[]> {
+  const pageSize = options.pageSize ?? ZYLO_PCM_PAGE_MAX;
+  const maxPages = options.maxPages ?? ZYLO_PCM_MAX_PAGES;
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > ZYLO_PCM_PAGE_MAX) {
+    throw new WorldValidationError([
+      {
+        path: 'pageSize',
+        code: 'OUT_OF_RANGE',
+        message: `pageSize must be between 1 and ${ZYLO_PCM_PAGE_MAX}`,
+      },
+    ]);
+  }
+  if (!Number.isSafeInteger(maxPages) || maxPages < 1) {
+    throw new WorldValidationError([
+      { path: 'maxPages', code: 'OUT_OF_RANGE', message: 'maxPages must be a positive integer' },
+    ]);
+  }
+
+  const all: T[] = [];
+  let offset = 0;
+  for (let page = 0; page < maxPages; page++) {
+    const pageItems = await fetchPage(offset, pageSize);
+    const items = [...pageItems];
+    all.push(...items);
+    if (items.length < pageSize) break;
+    offset += items.length;
+  }
+  return all;
+}
+
 export function validateTargetPath(
   value: unknown,
   fieldPath: string,

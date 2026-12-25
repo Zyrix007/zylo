@@ -127,11 +127,13 @@ export interface PcmMemorySearchParams {
   readonly tag?: string;
   readonly include_expired?: boolean;
   readonly limit?: number;
+  readonly offset?: number;
 }
 
 export interface PcmDecisionListParams {
   readonly task_id: string;
   readonly limit?: number;
+  readonly offset?: number;
 }
 
 export interface PcmMemoryUpdateInput {

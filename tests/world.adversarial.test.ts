@@ -6,15 +6,20 @@ import {
   PcmStoreError,
   RULESET_PRESETS,
   WorldValidationError,
+  ZYLO_OVERLAY_ENVELOPE_MARKER,
+  ZYLO_OVERLAY_RECORD_TAG,
   appendOverlayEntry,
   assertBaseMapImmutable,
   commitOverlayEntry,
   createBaseMap,
   createCurrentReport,
   evaluateCrystallization,
+  fetchPagedAll,
   getBaseMapNode,
+  getPendingWorkingNotes,
   mergeEffectiveWorldState,
   processCrystallization,
+  rehydrateCurrentReportFromPcm,
   resolveRulesetManifest,
   validateBaseMap,
   validateCurrentReport,
@@ -736,5 +741,113 @@ describe('ac_3 Red-Team Adversarial Audit (Overlay, Crystallization & PCM Bridge
       assert.equal(res.evaluation.disposition, 'discard');
       assert.equal(store.getReceipts().length, 0);
     });
+  });
+});
+
+describe('ac_3 pagination (limit<=100 blocker fix)', () => {
+  function makeOverlayMemory(entryId: string, index: number): Parameters<
+    InMemoryPcmStore['createMemory']
+  >[0] {
+    return {
+      content: JSON.stringify({
+        format: ZYLO_OVERLAY_ENVELOPE_MARKER,
+        project_id: 'proj_page',
+        base_map_id: 'bmap_page_v1',
+        base_map_version: 1,
+        entry: {
+          entry_id: entryId,
+          canonical_key: `world_facts.page_${index}`,
+          entry_kind: 'crystallization',
+          category: 'prop',
+          link: { kind: 'world_gap', gap_key: `gap_page_${index}` },
+          target_path: `world_facts.page_${index}`,
+          operation: 'set',
+          previous_value: null,
+          new_value: `value_${index}`,
+          canon_basis: 'gap_crystallized',
+          epistemic_status: 'confirmed_fact',
+          relevance_reason: 'pagination test',
+          episode_id: 'ep_page',
+          turn: 1,
+          timestamp: '2026-12-25T05:00:00.000Z',
+        },
+      }),
+      type: 'confirmed_fact',
+      scope: 'project',
+      project_id: 'proj_page',
+      tags: ['zylo', ZYLO_OVERLAY_RECORD_TAG],
+    };
+  }
+
+  it('rehydrateCurrentReportFromPcm auto-paginates and recovers all >100 records', async () => {
+    const baseMap = createBaseMap({
+      schema_version: '1.0.0',
+      base_map_id: 'bmap_page_v1',
+      project_id: 'proj_page',
+      version: 1,
+      title: 'Pagination Base Map',
+      created_at: '2026-12-25T05:00:00.000Z',
+      nodes: {},
+    });
+    const store = new InMemoryPcmStore();
+    const total = 150;
+    for (let i = 0; i < total; i++) {
+      await store.createMemory(makeOverlayMemory(`mem_page_${i}`, i));
+    }
+
+    const report = await rehydrateCurrentReportFromPcm({ pcmStore: store, baseMap });
+    assert.equal(report.entries.length, total, 'rehydrate must recover all records across pages');
+    assert.equal(report.project_id, 'proj_page');
+  });
+
+  it('getPendingWorkingNotes auto-paginates and recovers all >100 records', async () => {
+    const store = new InMemoryPcmStore();
+    const total = 150;
+    for (let i = 0; i < total; i++) {
+      await store.createMemory({
+        content: JSON.stringify({
+          zylo_buffer: 'crystallization_working_note',
+          canonical_key: `world_facts.wn_${i}`,
+          target_path: `world_facts.wn_${i}`,
+          category: 'flavor',
+          value: `wn_value_${i}`,
+          relevance_reason: 'pagination working note',
+        }),
+        type: 'working_note',
+        scope: 'project',
+        project_id: 'proj_page',
+        tags: [
+          'zylo',
+          'crystallization_buffer',
+          `ttl_turns:5`,
+          `created_turn:1`,
+          `canon_key:world_facts.wn_${i}`,
+        ],
+      });
+    }
+
+    const views = await getPendingWorkingNotes({ pcmStore: store, project_id: 'proj_page' });
+    assert.equal(
+      views.length,
+      total,
+      'getPendingWorkingNotes must recover all records across pages',
+    );
+    assert.equal(views[0]?.canonical_key, 'world_facts.wn_0');
+    assert.equal(views[total - 1]?.canonical_key, `world_facts.wn_${total - 1}`);
+  });
+
+  it('fetchPagedAll stops at the max-page safety guard instead of looping forever', async () => {
+    const pageSize = 100;
+    const maxPages = 3;
+    let calls = 0;
+    const all = await fetchPagedAll(
+      () => {
+        calls += 1;
+        return Promise.resolve(Array.from({ length: pageSize }, (_, i) => `item_${calls}_${i}`));
+      },
+      { pageSize, maxPages },
+    );
+    assert.equal(all.length, pageSize * maxPages);
+    assert.equal(calls, maxPages);
   });
 });

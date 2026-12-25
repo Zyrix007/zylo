@@ -227,11 +227,16 @@ export class InMemoryPcmStore implements PcmStore {
     }
 
     const matches: PcmDecisionRecord[] = [];
+    const offset = Math.max(0, params.offset ?? 0);
+    let skipped = 0;
     for (const decision of this.decisions.values()) {
-      if (decision.task_id === params.task_id) {
-        matches.push(deepCloneJson(decision));
-        if (matches.length >= limit) break;
+      if (decision.task_id !== params.task_id) continue;
+      if (skipped < offset) {
+        skipped += 1;
+        continue;
       }
+      matches.push(deepCloneJson(decision));
+      if (matches.length >= limit) break;
     }
     return matches;
   }
@@ -480,6 +485,8 @@ export class InMemoryPcmStore implements PcmStore {
     const nowIso = this.lastTimestamp;
 
     const matches: PcmMemoryRecord[] = [];
+    const offset = Math.max(0, params.offset ?? 0);
+    let skipped = 0;
     for (const mem of this.memories.values()) {
       if (mem.status !== 'active') continue;
       if (params.project_id !== undefined && mem.project_id !== params.project_id) continue;
@@ -489,6 +496,10 @@ export class InMemoryPcmStore implements PcmStore {
       if (params.tag !== undefined && !mem.tags.includes(params.tag)) continue;
       if (!params.include_expired && mem.expires_at !== null && mem.expires_at <= nowIso) continue;
       if (queryLower !== undefined && !mem.content.toLowerCase().includes(queryLower)) continue;
+      if (skipped < offset) {
+        skipped += 1;
+        continue;
+      }
       matches.push(deepCloneJson(mem));
       if (matches.length >= limit) break;
     }

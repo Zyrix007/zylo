@@ -9,6 +9,9 @@ export {
   hasOwn,
   isValidIsoUtcTimestamp,
   validateTargetPath,
+  fetchPagedAll,
+  ZYLO_PCM_MAX_PAGES,
+  ZYLO_PCM_PAGE_MAX,
   type WorldValidationIssue,
   type WorldValidationResult,
 } from './shared.js';

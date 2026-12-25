@@ -1,6 +1,6 @@
 import type { PcmStore } from '../pcm/types.js';
 import { mergeEffectiveWorldState } from './merge.js';
-import { deepCloneJson, deepFreeze, isPlainObject } from './shared.js';
+import { deepCloneJson, deepFreeze, fetchPagedAll, isPlainObject, ZYLO_PCM_MAX_PAGES } from './shared.js';
 import {
   ZYLO_OVERLAY_CATEGORIES,
   type BaseMap,
@@ -144,14 +144,20 @@ export async function getPendingWorkingNotes(
     }
   }
 
-  const memories = await params.pcmStore.searchMemories({
-    project_id: params.project_id,
-    ...(params.task_id ? { task_id: params.task_id } : {}),
-    type: 'working_note',
-    tag: 'crystallization_buffer',
-    ...(params.include_expired !== undefined ? { include_expired: params.include_expired } : {}),
-    limit: params.limit ?? 100,
-  });
+  const limit = params.limit ?? 100;
+  const memories = await fetchPagedAll(
+    (offset, pageSize) =>
+      params.pcmStore.searchMemories({
+        project_id: params.project_id,
+        ...(params.task_id ? { task_id: params.task_id } : {}),
+        type: 'working_note',
+        tag: 'crystallization_buffer',
+        ...(params.include_expired !== undefined ? { include_expired: params.include_expired } : {}),
+        limit: pageSize,
+        offset,
+      }),
+    { pageSize: limit, maxPages: ZYLO_PCM_MAX_PAGES },
+  );
 
   const views: PendingWorkingNoteView[] = [];
   for (const memory of memories) {

@@ -27,3 +27,5 @@ npm test
 ## License
 
 Apache-2.0 — Copyright 2026 Zylo contributors. See [`LICENSE`](./LICENSE).
+
+See [`docs/pcm-workflow-case-study.md`](./docs/pcm-workflow-case-study.md) for an evidence-backed write-up of the multi-agent `ac_1` and `ac_2` build workflow using ZyroG2i PCM.

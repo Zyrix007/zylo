@@ -50,9 +50,9 @@ export class ZyloDevError extends Error {
   }
 }
 
-const WORLD_DIRS = ['current_report', 'memories', 'episodes'] as const;
-const WORLD_FILES = ['manifest.json', 'base_map.json', 'receipts.jsonl', '.zylo_idempotency.json'] as const;
-const LOCK_FILE = '.zylo_lock';
+export const WORLD_DIRS = ['current_report', 'memories', 'episodes'] as const;
+export const WORLD_FILES = ['manifest.json', 'base_map.json', 'receipts.jsonl', '.zylo_idempotency.json'] as const;
+export const LOCK_FILE = '.zylo_lock';
 const MAX_TITLE_LENGTH = 200;
 
 function slugify(input: string, fallback: string): string {
@@ -154,7 +154,10 @@ function buildStarterNodes(preset: ZyloStage, title: string): Record<string, Bas
   }
 }
 
-async function assertNoSymlinkAt(fullPath: string, relLabel: string): Promise<'missing' | 'file' | 'dir'> {
+export async function assertNoSymlinkAt(
+  fullPath: string,
+  relLabel: string,
+): Promise<'missing' | 'file' | 'dir'> {
   try {
     const stat = await fs.lstat(fullPath);
     if (stat.isSymbolicLink()) {
@@ -169,7 +172,7 @@ async function assertNoSymlinkAt(fullPath: string, relLabel: string): Promise<'m
   }
 }
 
-async function isUnsafeForceSystemDir(rootDir: string): Promise<boolean> {
+export async function isUnsafeForceSystemDir(rootDir: string): Promise<boolean> {
   if (rootDir === path.parse(rootDir).root) return true;
   const candidates = [path.resolve(os.homedir()), path.resolve(os.tmpdir())];
   let targetReal = rootDir;
@@ -190,7 +193,7 @@ async function isUnsafeForceSystemDir(rootDir: string): Promise<boolean> {
   return false;
 }
 
-async function writeAtomicDirect(absPath: string, content: string): Promise<void> {
+export async function writeAtomicDirect(absPath: string, content: string): Promise<void> {
   const nonce = `${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}`;
   const tmpPath = `${absPath}.tmp.${nonce}`;
   try {
@@ -202,19 +205,44 @@ async function writeAtomicDirect(absPath: string, content: string): Promise<void
   }
 }
 
+export interface ExtraWorldFile {
+  readonly fileName: string;
+  readonly content: string;
+}
+
 /**
  * Pre-validates and resets Zylo-owned files inside a non-empty directory while
  * holding an exclusive `wx` `.zylo_lock` across both deletion and rewrite so
  * concurrent writers cannot interleave, unrelated user files are preserved, and
  * symlinks/system directories are never touched.
  */
-async function resetExistingWorldUnderLock(
+export async function resetExistingWorldUnderLock(
   rootDir: string,
   manifest: ZyloRulesetManifest,
   baseMap: BaseMap,
+  options?: {
+    readonly baseMapJson?: string;
+    readonly extraFiles?: readonly ExtraWorldFile[];
+  },
 ): Promise<{ preservedEntries: string[]; replacedExisting: boolean }> {
   if (await isUnsafeForceSystemDir(rootDir)) {
     throw new ZyloDevError('INVALID_DIR', `Refusing --force on system directory "${rootDir}"`);
+  }
+
+  const extraFiles = options?.extraFiles ?? [];
+  const ownedFileNames = new Set<string>([...WORLD_FILES, LOCK_FILE]);
+  for (const ef of extraFiles) {
+    if (
+      !ef.fileName ||
+      ef.fileName.includes('/') ||
+      ef.fileName.includes('\\') ||
+      ef.fileName.includes('..') ||
+      ef.fileName.includes('\0') ||
+      ownedFileNames.has(ef.fileName)
+    ) {
+      throw new ZyloDevError('INVALID_EXTRA_FILE', `Invalid extra world file name "${ef.fileName}"`);
+    }
+    ownedFileNames.add(ef.fileName);
   }
 
   // Never steal an active or stale store lock during --force re-init.
@@ -246,7 +274,7 @@ async function resetExistingWorldUnderLock(
     const existingEntries = await fs.readdir(rootDir);
     const filesToDelete: string[] = [];
 
-    // Pre-validate every known Zylo path before deleting a single byte.
+    // Pre-validate every known Zylo path (and extra target files) before deleting a single byte.
     for (const fileName of WORLD_FILES) {
       const full = path.join(rootDir, fileName);
       const kind = await assertNoSymlinkAt(full, fileName);
@@ -255,6 +283,14 @@ async function resetExistingWorldUnderLock(
       }
       if (kind === 'file') {
         filesToDelete.push(full);
+      }
+    }
+
+    for (const ef of extraFiles) {
+      const full = path.join(rootDir, ef.fileName);
+      const kind = await assertNoSymlinkAt(full, ef.fileName);
+      if (kind === 'dir') {
+        throw new ZyloDevError('INVALID_DIRECTORY', `Expected file at "${ef.fileName}", found directory`);
       }
     }
 
@@ -276,7 +312,7 @@ async function resetExistingWorldUnderLock(
       }
     }
 
-    const ownedNames = new Set<string>([...WORLD_FILES, ...WORLD_DIRS, LOCK_FILE]);
+    const ownedNames = new Set<string>([...ownedFileNames, ...WORLD_DIRS]);
     const preservedEntries = existingEntries.filter((entry) => !ownedNames.has(entry)).sort();
 
     for (const filePath of filesToDelete) {
@@ -292,10 +328,13 @@ async function resetExistingWorldUnderLock(
     );
     await writeAtomicDirect(
       path.join(rootDir, 'base_map.json'),
-      `${JSON.stringify(baseMap, null, 2)}\n`,
+      options?.baseMapJson ?? `${JSON.stringify(baseMap, null, 2)}\n`,
     );
     await writeAtomicDirect(path.join(rootDir, 'receipts.jsonl'), '');
     await writeAtomicDirect(path.join(rootDir, '.zylo_idempotency.json'), '{}\n');
+    for (const ef of extraFiles) {
+      await writeAtomicDirect(path.join(rootDir, ef.fileName), ef.content);
+    }
 
     return { preservedEntries, replacedExisting: filesToDelete.length > 0 };
   } finally {

@@ -1,4 +1,4 @@
-import { ZYLO_EVENT_TYPES, type ZyloEventType } from '../../dist/index.js';
+import { ZYLO_EVENT_TYPES, type ZyloEventType } from 'zylo-core';
 
 export const RENDERER_SCHEMA_VERSION = '1.0.0' as const;
 

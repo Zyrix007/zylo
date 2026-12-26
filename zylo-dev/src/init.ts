@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   FileSystemPcmStore,
@@ -12,8 +14,8 @@ import {
   type ZyloGravity,
   type ZyloRulesetManifest,
   type ZyloStage,
-} from '../../dist/index.js';
-import { createNodeFsAdapter, isEnoent } from './node-fs.js';
+} from 'zylo-core';
+import { createNodeFsAdapter, isEexist, isEnoent } from './node-fs.js';
 
 export interface InitWorldOptions {
   readonly dir: string;
@@ -167,44 +169,57 @@ async function assertNoSymlinkAt(fullPath: string, relLabel: string): Promise<'m
   }
 }
 
+async function isUnsafeForceSystemDir(rootDir: string): Promise<boolean> {
+  if (rootDir === path.parse(rootDir).root) return true;
+  const candidates = [path.resolve(os.homedir()), path.resolve(os.tmpdir())];
+  let targetReal = rootDir;
+  try {
+    targetReal = await fs.realpath(rootDir);
+  } catch (err) {
+    if (!isEnoent(err)) throw err;
+  }
+  for (const candidate of candidates) {
+    if (rootDir === candidate || targetReal === candidate) return true;
+    try {
+      const candidateReal = await fs.realpath(candidate);
+      if (rootDir === candidateReal || targetReal === candidateReal) return true;
+    } catch {
+      // Ignore missing candidate dirs.
+    }
+  }
+  return false;
+}
+
+async function writeAtomicDirect(absPath: string, content: string): Promise<void> {
+  const nonce = `${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}`;
+  const tmpPath = `${absPath}.tmp.${nonce}`;
+  try {
+    await fs.writeFile(tmpPath, content, { encoding: 'utf8', flag: 'wx' });
+    await fs.rename(tmpPath, absPath);
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => undefined);
+    throw err;
+  }
+}
+
 /**
- * Safely prepares `rootDir` for initialization without ever running `rm -rf`
- * over unrelated user files or following symlinks.
+ * Pre-validates and resets Zylo-owned files inside a non-empty directory while
+ * holding an exclusive `wx` `.zylo_lock` across both deletion and rewrite so
+ * concurrent writers cannot interleave, unrelated user files are preserved, and
+ * symlinks/system directories are never touched.
  */
-async function prepareTargetDir(
+async function resetExistingWorldUnderLock(
   rootDir: string,
-  force: boolean,
+  manifest: ZyloRulesetManifest,
+  baseMap: BaseMap,
 ): Promise<{ preservedEntries: string[]; replacedExisting: boolean }> {
-  const parsedRoot = path.parse(rootDir).root;
-  if (rootDir === parsedRoot) {
-    throw new ZyloDevError('INVALID_DIR', `Refusing to initialize filesystem root "${rootDir}"`);
-  }
-
-  const rootKind = await assertNoSymlinkAt(rootDir, rootDir);
-  if (rootKind === 'file') {
-    throw new ZyloDevError('NOT_A_DIRECTORY', `Target path "${rootDir}" exists and is not a directory`);
-  }
-
-  const preservedEntries: string[] = [];
-  if (rootKind === 'missing') {
-    await fs.mkdir(rootDir, { recursive: true });
-    return { preservedEntries, replacedExisting: false };
-  }
-
-  const existingEntries = await fs.readdir(rootDir);
-  if (existingEntries.length === 0) {
-    return { preservedEntries, replacedExisting: false };
-  }
-
-  if (!force) {
-    throw new ZyloDevError(
-      'WORLD_DIR_NOT_EMPTY',
-      `Target directory "${rootDir}" is not empty. Pass --force to re-initialize Zylo world files safely.`,
-    );
+  if (await isUnsafeForceSystemDir(rootDir)) {
+    throw new ZyloDevError('INVALID_DIR', `Refusing --force on system directory "${rootDir}"`);
   }
 
   // Never steal an active or stale store lock during --force re-init.
-  const lockKind = await assertNoSymlinkAt(path.join(rootDir, LOCK_FILE), LOCK_FILE);
+  const lockPath = path.join(rootDir, LOCK_FILE);
+  const lockKind = await assertNoSymlinkAt(lockPath, LOCK_FILE);
   if (lockKind !== 'missing') {
     throw new ZyloDevError(
       'STORE_LOCKED',
@@ -212,50 +227,80 @@ async function prepareTargetDir(
     );
   }
 
-  // Pre-validate every known Zylo path before deleting a single byte.
-  const filesToDelete: string[] = [];
-  for (const fileName of WORLD_FILES) {
-    const full = path.join(rootDir, fileName);
-    const kind = await assertNoSymlinkAt(full, fileName);
-    if (kind === 'dir') {
-      throw new ZyloDevError('INVALID_DIRECTORY', `Expected file at "${fileName}", found directory`);
+  try {
+    await fs.writeFile(lockPath, `${process.pid}-${Date.now()}\n`, {
+      encoding: 'utf8',
+      flag: 'wx',
+    });
+  } catch (err) {
+    if (isEexist(err)) {
+      throw new ZyloDevError(
+        'STORE_LOCKED',
+        `Exclusive store lock "${LOCK_FILE}" is already held`,
+      );
     }
-    if (kind === 'file') {
-      filesToDelete.push(full);
-    }
+    throw err;
   }
 
-  for (const dirName of WORLD_DIRS) {
-    const fullDir = path.join(rootDir, dirName);
-    const kind = await assertNoSymlinkAt(fullDir, dirName);
-    if (kind === 'file') {
-      throw new ZyloDevError('INVALID_DIRECTORY', `Expected directory at "${dirName}", found file`);
+  try {
+    const existingEntries = await fs.readdir(rootDir);
+    const filesToDelete: string[] = [];
+
+    // Pre-validate every known Zylo path before deleting a single byte.
+    for (const fileName of WORLD_FILES) {
+      const full = path.join(rootDir, fileName);
+      const kind = await assertNoSymlinkAt(full, fileName);
+      if (kind === 'dir') {
+        throw new ZyloDevError('INVALID_DIRECTORY', `Expected file at "${fileName}", found directory`);
+      }
+      if (kind === 'file') {
+        filesToDelete.push(full);
+      }
     }
-    if (kind === 'dir') {
-      const subEntries = await fs.readdir(fullDir);
-      for (const sub of subEntries) {
-        const subFull = path.join(fullDir, sub);
-        const subKind = await assertNoSymlinkAt(subFull, `${dirName}/${sub}`);
-        if (subKind === 'file' && (sub.endsWith('.json') || sub.includes('.tmp.'))) {
-          filesToDelete.push(subFull);
+
+    for (const dirName of WORLD_DIRS) {
+      const fullDir = path.join(rootDir, dirName);
+      const kind = await assertNoSymlinkAt(fullDir, dirName);
+      if (kind === 'file') {
+        throw new ZyloDevError('INVALID_DIRECTORY', `Expected directory at "${dirName}", found file`);
+      }
+      if (kind === 'dir') {
+        const subEntries = await fs.readdir(fullDir);
+        for (const sub of subEntries) {
+          const subFull = path.join(fullDir, sub);
+          const subKind = await assertNoSymlinkAt(subFull, `${dirName}/${sub}`);
+          if (subKind === 'file' && (sub.endsWith('.json') || sub.includes('.tmp.'))) {
+            filesToDelete.push(subFull);
+          }
         }
       }
     }
-  }
 
-  const ownedNames = new Set<string>([...WORLD_FILES, ...WORLD_DIRS]);
-  for (const entry of existingEntries) {
-    if (!ownedNames.has(entry)) {
-      preservedEntries.push(entry);
+    const ownedNames = new Set<string>([...WORLD_FILES, ...WORLD_DIRS, LOCK_FILE]);
+    const preservedEntries = existingEntries.filter((entry) => !ownedNames.has(entry)).sort();
+
+    for (const filePath of filesToDelete) {
+      await fs.unlink(filePath);
     }
-  }
-  preservedEntries.sort();
 
-  for (const filePath of filesToDelete) {
-    await fs.unlink(filePath);
-  }
+    for (const dirName of WORLD_DIRS) {
+      await fs.mkdir(path.join(rootDir, dirName), { recursive: true });
+    }
+    await writeAtomicDirect(
+      path.join(rootDir, 'manifest.json'),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+    );
+    await writeAtomicDirect(
+      path.join(rootDir, 'base_map.json'),
+      `${JSON.stringify(baseMap, null, 2)}\n`,
+    );
+    await writeAtomicDirect(path.join(rootDir, 'receipts.jsonl'), '');
+    await writeAtomicDirect(path.join(rootDir, '.zylo_idempotency.json'), '{}\n');
 
-  return { preservedEntries, replacedExisting: filesToDelete.length > 0 };
+    return { preservedEntries, replacedExisting: filesToDelete.length > 0 };
+  } finally {
+    await fs.unlink(lockPath).catch(() => undefined);
+  }
 }
 
 /**
@@ -298,8 +343,11 @@ export async function initWorld(options: InitWorldOptions): Promise<InitWorldRes
   const force = options.force === true;
   const createdAt = (options.now ?? (() => new Date().toISOString()))();
 
-  const { preservedEntries, replacedExisting } = await prepareTargetDir(rootDir, force);
+  if (rootDir === path.parse(rootDir).root) {
+    throw new ZyloDevError('INVALID_DIR', `Refusing to initialize filesystem root "${rootDir}"`);
+  }
 
+  // Validate both core contracts in memory before touching disk.
   const manifest: ZyloRulesetManifest = resolveRulesetManifest(basePreset, {
     id: `manifest_${slug}`,
     name: `${title} Ruleset`,
@@ -316,10 +364,34 @@ export async function initWorld(options: InitWorldOptions): Promise<InitWorldRes
     nodes: buildStarterNodes(options.preset, title),
   });
 
-  const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(rootDir) });
-  await store.initLayout();
-  await store.writeManifest(manifest);
-  await store.writeBaseMap(baseMap);
+  const rootKind = await assertNoSymlinkAt(rootDir, rootDir);
+  if (rootKind === 'file') {
+    throw new ZyloDevError('NOT_A_DIRECTORY', `Target path "${rootDir}" exists and is not a directory`);
+  }
+
+  let preservedEntries: string[] = [];
+  let replacedExisting = false;
+
+  if (rootKind === 'dir' && (await fs.readdir(rootDir)).length > 0) {
+    if (!force) {
+      throw new ZyloDevError(
+        'WORLD_DIR_NOT_EMPTY',
+        `Target directory "${rootDir}" is not empty. Pass --force to re-initialize Zylo world files safely.`,
+      );
+    }
+    const resetRes = await resetExistingWorldUnderLock(rootDir, manifest, baseMap);
+    preservedEntries = resetRes.preservedEntries;
+    replacedExisting = resetRes.replacedExisting;
+  } else {
+    if (rootKind === 'missing') {
+      await fs.mkdir(rootDir, { recursive: true });
+      await assertNoSymlinkAt(rootDir, rootDir);
+    }
+    const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(rootDir) });
+    await store.initLayout();
+    await store.writeManifest(manifest);
+    await store.writeBaseMap(baseMap);
+  }
 
   return {
     ok: true,

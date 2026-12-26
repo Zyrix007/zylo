@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { ZYLO_GRAVITIES, ZYLO_STAGES, type ZyloGravity, type ZyloStage } from '../../dist/index.js';
+import { ZYLO_GRAVITIES, ZYLO_STAGES, type ZyloGravity, type ZyloStage } from 'zylo-core';
 import { checkWorld, type WorldCheckReport } from './check.js';
 import { ZyloDevError, initWorld } from './init.js';
 

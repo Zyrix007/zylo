@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
   ZYLO_EVENT_TYPES,
+  ZYLO_OVERLAY_ENVELOPE_MARKER,
   FileSystemPcmStore,
   GRAVITY_DEFAULTS,
   PcmStoreError,
@@ -18,7 +19,7 @@ import {
   createCurrentReport,
   createKernelLiveCounters,
   resolveEpisodeSource,
-} from '../../dist/index.js';
+} from 'zylo-core';
 import {
   ZyloDevError,
   checkWorld,
@@ -652,9 +653,7 @@ describe('zylo-dev ac_1 CLI subprocess E2E & isolation hygiene', () => {
     }
   });
 
-  it('keeps zero runtime deps and consumes zylo-core strictly via compiled public dist/ exports (no src/ or cli/ imports)', async () => {
-    const devPkg = JSON.parse(await fs.readFile(path.join(ZYLO_DEV_DIR, 'package.json'), 'utf8'));
-    assert.deepStrictEqual(Object.keys(devPkg.dependencies ?? {}), []);
+  it('keeps zero runtime deps and consumes zylo-core strictly via public package export names (no dist/, src/, or cli/ imports)', async () => {
     const rootPkg = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'package.json'), 'utf8'));
     assert.deepStrictEqual(Object.keys(rootPkg.dependencies ?? {}), []);
 
@@ -663,8 +662,209 @@ describe('zylo-dev ac_1 CLI subprocess E2E & isolation hygiene', () => {
     assert.ok(files.length > 0);
     for (const file of files) {
       const content = await fs.readFile(path.join(srcDir, file), 'utf8');
-      assert.ok(!/from\s+['"](\.\.\/)+src\//.test(content), `${file} must not import core src/`);
-      assert.ok(!/from\s+['"](\.\.\/)+cli\//.test(content), `${file} must not import root cli/`);
+      const importRegex = /from\s+['"]([^'"]+)['"]/g;
+      let match: RegExpExecArray | null;
+      while ((match = importRegex.exec(content)) !== null) {
+        const spec = match[1]!;
+        const isAllowed =
+          spec === 'zylo-core' ||
+          spec.startsWith('zylo-core/') ||
+          spec.startsWith('node:') ||
+          spec.startsWith('./');
+        assert.strictEqual(
+          isAllowed,
+          true,
+          `${file} has disallowed import "${spec}"; expected zylo-core public export, node:*, or local ./*`,
+        );
+      }
     }
+  });
+
+  it('resolves zylo-core self-reference cleanly when CLI is invoked from a different cwd', async () => {
+    await withTempDir(async (worldDir) => {
+      const res = await execFileAsync(
+        process.execPath,
+        [ZYLO_DEV_CLI, 'init', '--dir', worldDir, '--preset', 'sandbox', '--title', 'External CWD'],
+        { cwd: os.tmpdir() },
+      );
+      assert.strictEqual(JSON.parse(res.stdout).ok, true);
+      const chk = await execFileAsync(
+        process.execPath,
+        [ZYLO_DEV_CLI, 'check', '--dir', worldDir, '--strict', '--json'],
+        { cwd: os.tmpdir() },
+      );
+      assert.strictEqual(JSON.parse(chk.stdout).ok, true);
+    });
+  });
+
+  it('hardening: rejects symlinked/dangling roots, symlinked subdirs, FIFOs, invalid UTF-8, BOM, 1e309 overflow, system dirs on --force, and broken overlay envelopes', async () => {
+    await withTempDir(async (tmp) => {
+      // 1. Symlinked world root rejected by checkWorld and createNodeFsAdapter.
+      const realWorld = path.join(tmp, 'real-world');
+      await initWorld({ dir: realWorld, preset: 'sandbox' });
+      const rootLink = path.join(tmp, 'root-link');
+      await fs.symlink(realWorld, rootLink);
+
+      const chkRootLink = await checkWorld(rootLink);
+      assert.strictEqual(chkRootLink.ok, false);
+      assert.ok(chkRootLink.issues.some((i) => i.code === 'SYMLINK_REJECTED'));
+
+      const linkAdapter = createNodeFsAdapter(rootLink);
+      await assert.rejects(
+        () => linkAdapter.readFileUtf8('manifest.json'),
+        (err: unknown) => err instanceof PcmStoreError && err.code === 'INVALID_INPUT',
+      );
+
+      // 2. Dangling symlink world root rejected by initWorld and checkWorld.
+      const danglingRoot = path.join(tmp, 'dangling-root');
+      await fs.symlink(path.join(tmp, 'does-not-exist-target'), danglingRoot);
+      await assert.rejects(
+        () => initWorld({ dir: danglingRoot, preset: 'sandbox', force: true }),
+        (err: unknown) => err instanceof ZyloDevError && err.code === 'SYMLINK_REJECTED',
+      );
+      const chkDangling = await checkWorld(danglingRoot);
+      assert.strictEqual(chkDangling.ok, false);
+      assert.ok(chkDangling.issues.some((i) => i.code === 'SYMLINK_REJECTED'));
+
+      // 3. Symlinked subdirectory inside current_report/ rejected by checkWorld and initWorld --force.
+      const subLinkWorld = path.join(tmp, 'sub-link-world');
+      const outsideSub = path.join(tmp, 'outside-sub');
+      await fs.mkdir(outsideSub);
+      await initWorld({ dir: subLinkWorld, preset: 'sandbox' });
+      await fs.symlink(outsideSub, path.join(subLinkWorld, 'current_report', 'linked_sub'));
+      const chkSubLink = await checkWorld(subLinkWorld);
+      assert.strictEqual(chkSubLink.ok, false);
+      assert.ok(chkSubLink.issues.some((i) => i.code === 'SYMLINK_DETECTED' && i.path === 'current_report/linked_sub'));
+      await assert.rejects(
+        () => initWorld({ dir: subLinkWorld, preset: 'sandbox', force: true }),
+        (err: unknown) => err instanceof ZyloDevError && err.code === 'SYMLINK_REJECTED',
+      );
+
+      // 4. FIFO named pipe rejected without hanging by both checkWorld and createNodeFsAdapter.
+      const fifoWorld = path.join(tmp, 'fifo-world');
+      await initWorld({ dir: fifoWorld, preset: 'sandbox' });
+      await fs.unlink(path.join(fifoWorld, 'manifest.json'));
+      let fifoCreated = false;
+      try {
+        await execFileAsync('mkfifo', [path.join(fifoWorld, 'manifest.json')]);
+        fifoCreated = true;
+      } catch {
+        // Platform lacks mkfifo.
+      }
+      if (fifoCreated) {
+        const chkFifo = await checkWorld(fifoWorld);
+        assert.strictEqual(chkFifo.ok, false);
+        assert.ok(chkFifo.issues.some((i) => i.code === 'INVALID_ENTRY_TYPE' && i.path === 'manifest.json'));
+        const fifoAdapter = createNodeFsAdapter(fifoWorld);
+        await assert.rejects(
+          () => fifoAdapter.readFileUtf8('manifest.json'),
+          (err: unknown) => err instanceof PcmStoreError && err.code === 'INVALID_INPUT',
+        );
+      }
+
+      // 5. Invalid UTF-8 bytes & leading UTF-8 BOM rejected cleanly.
+      const encodingWorld = path.join(tmp, 'encoding-world');
+      await initWorld({ dir: encodingWorld, preset: 'sandbox' });
+      await fs.writeFile(path.join(encodingWorld, 'manifest.json'), Buffer.from([0xff, 0xfe, 0x00]));
+      const chkUtf8 = await checkWorld(encodingWorld);
+      assert.strictEqual(chkUtf8.ok, false);
+      assert.ok(chkUtf8.issues.some((i) => i.code === 'INVALID_UTF8' && i.path === 'manifest.json'));
+
+      const validManifestRaw = JSON.stringify({
+        schema_version: '1.0.0',
+        stage: 'sandbox',
+        gravity: 'freefall',
+        source_and_depth: { origin: 'blank', adherence: 'loose_inspiration' },
+        crystallization: { policy: 'personal_and_props', use_user_energy_signal: true, require_relevance_filter: true },
+        micro_checkpoint_trigger: { mode: 'turns', turn_interval: 15, energy_threshold: null },
+        handoff_note_ttl_turns: 4,
+        world_clock_mode: 'off',
+        narration_guardrails: { pov: 'second', forbid_god_modding: true, max_active_npcs_per_turn: 2 },
+        style_module: null,
+        boundary_analysis: {
+          user_energy_map: false,
+          character_drift: false,
+          divergence_ripple: false,
+          working_note_triage: true,
+          hanging_threads: false,
+          secret_room_audit: false,
+          undo_friction_signal: false,
+        },
+      });
+      await fs.writeFile(path.join(encodingWorld, 'manifest.json'), `\uFEFF${validManifestRaw}`, 'utf8');
+      const chkBom = await checkWorld(encodingWorld);
+      assert.strictEqual(chkBom.ok, false);
+      assert.ok(chkBom.issues.some((i) => i.code === 'CORRUPT_MANIFEST' && i.message.includes('BOM')));
+
+      // 6. 1e309 overflowing JSON numbers rejected across idempotency, manifest, and receipts.
+      await fs.writeFile(path.join(encodingWorld, 'manifest.json'), validManifestRaw, 'utf8');
+      await fs.writeFile(
+        path.join(encodingWorld, '.zylo_idempotency.json'),
+        '{"k":{"operation":"x","payloadHash":"h","entityId":"e","response":{"n":1e309}}}',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(encodingWorld, 'receipts.jsonl'),
+        '{"id":"r1","event_type":"x","operation":"x","timestamp":"2026-12-25T00:00:00.000Z","outcome":"success","summary":"s","state_versions":{},"extra":1e309}\n',
+        'utf8',
+      );
+      const chkOverflow = await checkWorld(encodingWorld);
+      assert.strictEqual(chkOverflow.ok, false);
+      const overflowIssues = chkOverflow.issues.filter((i) => i.code === 'INVALID_NUMBER');
+      assert.ok(overflowIssues.length >= 2, JSON.stringify(chkOverflow.issues));
+
+      // 7. System dirs (os.homedir(), os.tmpdir()) refused on --force.
+      for (const sysDir of [os.homedir(), os.tmpdir()]) {
+        await assert.rejects(
+          () => initWorld({ dir: sysDir, preset: 'sandbox', force: true }),
+          (err: unknown) => err instanceof ZyloDevError && err.code === 'INVALID_DIR',
+        );
+      }
+
+      // 8. --force preserves valid renderer.json and releases .zylo_lock cleanly.
+      const reinitWorld = path.join(tmp, 'reinit-renderer');
+      await initWorld({ dir: reinitWorld, preset: 'sandbox' });
+      const rendererJson = JSON.stringify({ schema_version: '1.0.0', type: 'text', fallback_to_text: true });
+      await fs.writeFile(path.join(reinitWorld, 'renderer.json'), rendererJson, 'utf8');
+      const reinitRes = await initWorld({
+        dir: reinitWorld,
+        preset: 'episode_mode',
+        gravity: 'deep_immersive',
+        title: 'Reset Preserving Renderer',
+        force: true,
+      });
+      assert.strictEqual(reinitRes.forced_reinit, true);
+      assert.deepStrictEqual(reinitRes.preserved_entries, ['renderer.json']);
+      assert.strictEqual(await fs.readFile(path.join(reinitWorld, 'renderer.json'), 'utf8'), rendererJson);
+      const afterEntries = await fs.readdir(reinitWorld);
+      assert.ok(!afterEntries.includes('.zylo_lock'), '.zylo_lock must be released after --force reset');
+
+      // 9. Broken zylo_overlay_v1 envelope inside selection_basis triggers REHYDRATION_FAILED.
+      const envWorld = path.join(tmp, 'broken-env-world');
+      await initWorld({ dir: envWorld, preset: 'sandbox' });
+      const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(envWorld) });
+      const base = (await store.readBaseMap())!;
+      await store.appendDecision({
+        id: 'dec_env_bad',
+        task_id: 'task_env_bad',
+        project_id: base.project_id,
+        state_version_observed: 1,
+        objective: 'broken overlay envelope',
+        options: [{ option_id: 'a', description: 'A' }],
+        chosen_option: 'a',
+        selection_basis: JSON.stringify({
+          format: ZYLO_OVERLAY_ENVELOPE_MARKER,
+          project_id: base.project_id,
+          base_map_id: base.base_map_id,
+          base_map_version: base.version,
+          entry: { entry_id: '' },
+        }),
+        evidence_refs: [],
+      });
+      const chkEnv = await checkWorld(envWorld);
+      assert.strictEqual(chkEnv.ok, false);
+      assert.strictEqual(chkEnv.store.rehydration_ok, false);
+      assert.ok(chkEnv.issues.some((i) => i.code === 'REHYDRATION_FAILED'));
+    });
   });
 });

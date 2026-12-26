@@ -5,6 +5,7 @@ import {
   PCM_MEMORY_SCOPES,
   PCM_MEMORY_TYPES,
   PCM_PRIVACY_CLASSIFICATIONS,
+  PcmStoreError,
   createBaseMap,
   mergeEffectiveWorldState,
   parseRulesetManifest,
@@ -13,8 +14,13 @@ import {
   type BaseMap,
   type PcmDecisionRecord,
   type ZyloRulesetManifest,
-} from '../../dist/index.js';
-import { createNodeFsAdapter, createReadOnlyFsAdapter, isEnoent } from './node-fs.js';
+} from 'zylo-core';
+import {
+  createNodeFsAdapter,
+  createReadOnlyFsAdapter,
+  isEnoent,
+  readUtf8RegularFileNoFollow,
+} from './node-fs.js';
 import { FORBIDDEN_KEYS, isPlainObject, scanJsonSafety, validateRendererConfig } from './renderer.js';
 
 export type CheckSeverity = 'error' | 'warning';
@@ -103,12 +109,50 @@ async function inspectEntry(fullPath: string): Promise<EntryKind> {
   }
 }
 
+async function safeReadUtf8(
+  absPath: string,
+  relPath: string,
+  issues: CheckIssue[],
+  maxBytes?: number,
+): Promise<string | null> {
+  try {
+    return await readUtf8RegularFileNoFollow(absPath, relPath, maxBytes);
+  } catch (err) {
+    if (err instanceof PcmStoreError) {
+      const code =
+        err.code === 'SYMLINK_REJECTED'
+          ? 'SYMLINK_DETECTED'
+          : err.code === 'INVALID_INPUT'
+            ? 'INVALID_ENTRY_TYPE'
+            : err.code;
+      issues.push({ code, severity: 'error', path: relPath, message: err.message });
+      return null;
+    }
+    issues.push({
+      code: 'READ_ERROR',
+      severity: 'error',
+      path: relPath,
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
 function parseStrictJson(
   raw: string,
   relPath: string,
   issues: CheckIssue[],
   corruptCode: string,
 ): { ok: true; value: unknown } | { ok: false } {
+  if (raw.charCodeAt(0) === 0xfeff) {
+    issues.push({
+      code: corruptCode,
+      severity: 'error',
+      path: relPath,
+      message: `Unexpected UTF-8 BOM in "${relPath}"`,
+    });
+    return { ok: false };
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;
@@ -165,15 +209,19 @@ export async function checkWorld(
 
   const rootDir = path.resolve(dir);
 
-  let rootStat: Awaited<ReturnType<typeof fs.stat>>;
+  let rootStat: Awaited<ReturnType<typeof fs.lstat>>;
   try {
-    rootStat = await fs.stat(rootDir);
+    rootStat = await fs.lstat(rootDir);
   } catch (err) {
     if (isEnoent(err)) {
       addIssue('MISSING_DIR', 'error', rootDir, `World directory "${rootDir}" does not exist`);
     } else {
       addIssue('UNREADABLE_DIR', 'error', rootDir, err instanceof Error ? err.message : String(err));
     }
+    return buildReport(rootDir, strict, null, null, 0, 0, 0, 0, 0, 0, 0, false, false, null, false, [], false, null, null, issues);
+  }
+  if (rootStat.isSymbolicLink()) {
+    addIssue('SYMLINK_REJECTED', 'error', rootDir, `World directory "${rootDir}" must not be a symlink`);
     return buildReport(rootDir, strict, null, null, 0, 0, 0, 0, 0, 0, 0, false, false, null, false, [], false, null, null, issues);
   }
   if (!rootStat.isDirectory()) {
@@ -210,10 +258,12 @@ export async function checkWorld(
     let holderNote = '';
     if (lockKind === 'file') {
       try {
-        const rawLock = (await fs.readFile(path.join(rootDir, LOCK_FILE), 'utf8')).trim().slice(0, 120);
+        const rawLock = (await readUtf8RegularFileNoFollow(path.join(rootDir, LOCK_FILE), LOCK_FILE, 4096))
+          .trim()
+          .slice(0, 120);
         if (rawLock.length > 0) holderNote = ` (content: ${rawLock})`;
       } catch {
-        // Leave holderNote empty if unreadable.
+        // Leave holderNote empty if unreadable or invalid UTF-8.
       }
     }
     addIssue(
@@ -234,13 +284,15 @@ export async function checkWorld(
   } else if (manifestKind !== 'file') {
     addIssue('INVALID_ENTRY_TYPE', 'error', FILE_MANIFEST, `Expected regular file at "${FILE_MANIFEST}"`);
   } else {
-    const raw = await fs.readFile(path.join(rootDir, FILE_MANIFEST), 'utf8');
-    const parsed = parseStrictJson(raw, FILE_MANIFEST, issues, 'CORRUPT_MANIFEST');
-    if (parsed.ok) {
-      try {
-        manifest = parseRulesetManifest(parsed.value);
-      } catch (err) {
-        addIssue('INVALID_MANIFEST', 'error', FILE_MANIFEST, err instanceof Error ? err.message : String(err));
+    const raw = await safeReadUtf8(path.join(rootDir, FILE_MANIFEST), FILE_MANIFEST, issues);
+    if (raw !== null) {
+      const parsed = parseStrictJson(raw, FILE_MANIFEST, issues, 'CORRUPT_MANIFEST');
+      if (parsed.ok) {
+        try {
+          manifest = parseRulesetManifest(parsed.value);
+        } catch (err) {
+          addIssue('INVALID_MANIFEST', 'error', FILE_MANIFEST, err instanceof Error ? err.message : String(err));
+        }
       }
     }
   }
@@ -255,13 +307,15 @@ export async function checkWorld(
   } else if (baseMapKind !== 'file') {
     addIssue('INVALID_ENTRY_TYPE', 'error', FILE_BASE_MAP, `Expected regular file at "${FILE_BASE_MAP}"`);
   } else {
-    const raw = await fs.readFile(path.join(rootDir, FILE_BASE_MAP), 'utf8');
-    const parsed = parseStrictJson(raw, FILE_BASE_MAP, issues, 'CORRUPT_BASE_MAP');
-    if (parsed.ok) {
-      try {
-        baseMap = createBaseMap(parsed.value);
-      } catch (err) {
-        addIssue('INVALID_BASE_MAP', 'error', FILE_BASE_MAP, err instanceof Error ? err.message : String(err));
+    const raw = await safeReadUtf8(path.join(rootDir, FILE_BASE_MAP), FILE_BASE_MAP, issues);
+    if (raw !== null) {
+      const parsed = parseStrictJson(raw, FILE_BASE_MAP, issues, 'CORRUPT_BASE_MAP');
+      if (parsed.ok) {
+        try {
+          baseMap = createBaseMap(parsed.value);
+        } catch (err) {
+          addIssue('INVALID_BASE_MAP', 'error', FILE_BASE_MAP, err instanceof Error ? err.message : String(err));
+        }
       }
     }
   }
@@ -321,7 +375,11 @@ export async function checkWorld(
 
   for (const id of dirJsonFiles.current_report) {
     const relPath = `current_report/${id}.json`;
-    const raw = await fs.readFile(path.join(rootDir, relPath), 'utf8');
+    const raw = await safeReadUtf8(path.join(rootDir, relPath), relPath, issues);
+    if (raw === null) {
+      entityCorruptionFound = true;
+      continue;
+    }
     const parsed = parseStrictJson(raw, relPath, issues, 'CORRUPT_DECISION');
     if (!parsed.ok) {
       entityCorruptionFound = true;
@@ -390,7 +448,11 @@ export async function checkWorld(
 
   for (const id of dirJsonFiles.memories) {
     const relPath = `memories/${id}.json`;
-    const raw = await fs.readFile(path.join(rootDir, relPath), 'utf8');
+    const raw = await safeReadUtf8(path.join(rootDir, relPath), relPath, issues);
+    if (raw === null) {
+      entityCorruptionFound = true;
+      continue;
+    }
     const parsed = parseStrictJson(raw, relPath, issues, 'CORRUPT_MEMORY');
     if (!parsed.ok) {
       entityCorruptionFound = true;
@@ -462,7 +524,8 @@ export async function checkWorld(
   let episodesCount = 0;
   for (const id of dirJsonFiles.episodes) {
     const relPath = `episodes/${id}.json`;
-    const raw = await fs.readFile(path.join(rootDir, relPath), 'utf8');
+    const raw = await safeReadUtf8(path.join(rootDir, relPath), relPath, issues);
+    if (raw === null) continue;
     const parsed = parseStrictJson(raw, relPath, issues, 'CORRUPT_EPISODE');
     if (!parsed.ok) continue;
     if (!verifyEpisodeClosePacket(parsed.value)) {
@@ -493,59 +556,61 @@ export async function checkWorld(
   } else if (receiptsKind !== 'file') {
     addIssue('INVALID_ENTRY_TYPE', 'error', FILE_RECEIPTS, `Expected regular file at "${FILE_RECEIPTS}"`);
   } else {
-    const raw = await fs.readFile(path.join(rootDir, FILE_RECEIPTS), 'utf8');
-    const lines = raw.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]!.trim();
-      if (!line) continue;
-      const linePath = `${FILE_RECEIPTS}:${i + 1}`;
-      const parsed = parseStrictJson(line, linePath, issues, 'CORRUPT_RECEIPT');
-      if (!parsed.ok) continue;
-      const rec = parsed.value;
-      if (!isPlainObject(rec)) {
-        addIssue('INVALID_RECEIPT', 'error', linePath, 'Receipt line must be a JSON object');
-        continue;
-      }
-      if (!isNonEmptyString(rec['id'])) {
-        addIssue('INVALID_RECEIPT', 'error', linePath, 'Receipt id must be a non-empty string');
-      } else if (seenReceiptIds.has(rec['id'])) {
-        addIssue('DUPLICATE_RECEIPT_ID', 'error', linePath, `Duplicate receipt id "${rec['id']}"`);
-      } else {
-        seenReceiptIds.add(rec['id']);
-      }
-      if (
-        !isNonEmptyString(rec['event_type']) ||
-        !isNonEmptyString(rec['operation']) ||
-        !isNonEmptyString(rec['timestamp']) ||
-        typeof rec['summary'] !== 'string' ||
-        typeof rec['outcome'] !== 'string' ||
-        !VALID_OUTCOMES.has(rec['outcome'])
-      ) {
-        addIssue('INVALID_RECEIPT', 'error', linePath, 'Receipt record is missing required fields or has invalid outcome');
-      }
-      const sv = rec['state_versions'];
-      if (!isPlainObject(sv)) {
-        addIssue('INVALID_RECEIPT', 'error', linePath, 'Receipt state_versions must be a plain object');
-      } else {
-        for (const [k, v] of Object.entries(sv)) {
-          if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) {
-            addIssue('INVALID_RECEIPT', 'error', `${linePath}.${k}`, 'state_versions entry must be an integer >= 1');
-            continue;
-          }
-          if (k.startsWith('decision:')) {
-            const decId = k.slice('decision:'.length);
-            if (!decisionIds.has(decId)) {
-              addIssue('DANGLING_RECEIPT_REF', 'warning', linePath, `Receipt references missing decision "${decId}"`);
+    const raw = await safeReadUtf8(path.join(rootDir, FILE_RECEIPTS), FILE_RECEIPTS, issues);
+    if (raw !== null) {
+      const lines = raw.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!.trim();
+        if (!line) continue;
+        const linePath = `${FILE_RECEIPTS}:${i + 1}`;
+        const parsed = parseStrictJson(line, linePath, issues, 'CORRUPT_RECEIPT');
+        if (!parsed.ok) continue;
+        const rec = parsed.value;
+        if (!isPlainObject(rec)) {
+          addIssue('INVALID_RECEIPT', 'error', linePath, 'Receipt line must be a JSON object');
+          continue;
+        }
+        if (!isNonEmptyString(rec['id'])) {
+          addIssue('INVALID_RECEIPT', 'error', linePath, 'Receipt id must be a non-empty string');
+        } else if (seenReceiptIds.has(rec['id'])) {
+          addIssue('DUPLICATE_RECEIPT_ID', 'error', linePath, `Duplicate receipt id "${rec['id']}"`);
+        } else {
+          seenReceiptIds.add(rec['id']);
+        }
+        if (
+          !isNonEmptyString(rec['event_type']) ||
+          !isNonEmptyString(rec['operation']) ||
+          !isNonEmptyString(rec['timestamp']) ||
+          typeof rec['summary'] !== 'string' ||
+          typeof rec['outcome'] !== 'string' ||
+          !VALID_OUTCOMES.has(rec['outcome'])
+        ) {
+          addIssue('INVALID_RECEIPT', 'error', linePath, 'Receipt record is missing required fields or has invalid outcome');
+        }
+        const sv = rec['state_versions'];
+        if (!isPlainObject(sv)) {
+          addIssue('INVALID_RECEIPT', 'error', linePath, 'Receipt state_versions must be a plain object');
+        } else {
+          for (const [k, v] of Object.entries(sv)) {
+            if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) {
+              addIssue('INVALID_RECEIPT', 'error', `${linePath}.${k}`, 'state_versions entry must be an integer >= 1');
+              continue;
             }
-          } else if (k.startsWith('memory:')) {
-            const memId = k.slice('memory:'.length);
-            if (!memoryIds.has(memId)) {
-              addIssue('DANGLING_RECEIPT_REF', 'warning', linePath, `Receipt references missing memory "${memId}"`);
+            if (k.startsWith('decision:')) {
+              const decId = k.slice('decision:'.length);
+              if (!decisionIds.has(decId)) {
+                addIssue('DANGLING_RECEIPT_REF', 'warning', linePath, `Receipt references missing decision "${decId}"`);
+              }
+            } else if (k.startsWith('memory:')) {
+              const memId = k.slice('memory:'.length);
+              if (!memoryIds.has(memId)) {
+                addIssue('DANGLING_RECEIPT_REF', 'warning', linePath, `Receipt references missing memory "${memId}"`);
+              }
             }
           }
         }
+        receiptsCount += 1;
       }
-      receiptsCount += 1;
     }
   }
 
@@ -559,23 +624,25 @@ export async function checkWorld(
   } else if (idemKind !== 'file') {
     addIssue('INVALID_ENTRY_TYPE', 'error', FILE_IDEMPOTENCY, `Expected regular file at "${FILE_IDEMPOTENCY}"`);
   } else {
-    const raw = await fs.readFile(path.join(rootDir, FILE_IDEMPOTENCY), 'utf8');
-    const parsed = parseStrictJson(raw, FILE_IDEMPOTENCY, issues, 'CORRUPT_IDEMPOTENCY');
-    if (parsed.ok) {
-      if (!isPlainObject(parsed.value)) {
-        addIssue('INVALID_IDEMPOTENCY', 'error', FILE_IDEMPOTENCY, `${FILE_IDEMPOTENCY} must contain a JSON object`);
-      } else {
-        for (const [k, v] of Object.entries(parsed.value)) {
-          if (
-            !isPlainObject(v) ||
-            !isNonEmptyString(v['operation']) ||
-            !isNonEmptyString(v['payloadHash']) ||
-            !isNonEmptyString(v['entityId']) ||
-            !isPlainObject(v['response'])
-          ) {
-            addIssue('INVALID_IDEMPOTENCY', 'error', `${FILE_IDEMPOTENCY}.${k}`, `Malformed idempotency entry "${k}"`);
-          } else {
-            idempotencyEntriesCount += 1;
+    const raw = await safeReadUtf8(path.join(rootDir, FILE_IDEMPOTENCY), FILE_IDEMPOTENCY, issues);
+    if (raw !== null) {
+      const parsed = parseStrictJson(raw, FILE_IDEMPOTENCY, issues, 'CORRUPT_IDEMPOTENCY');
+      if (parsed.ok) {
+        if (!isPlainObject(parsed.value)) {
+          addIssue('INVALID_IDEMPOTENCY', 'error', FILE_IDEMPOTENCY, `${FILE_IDEMPOTENCY} must contain a JSON object`);
+        } else {
+          for (const [k, v] of Object.entries(parsed.value)) {
+            if (
+              !isPlainObject(v) ||
+              !isNonEmptyString(v['operation']) ||
+              !isNonEmptyString(v['payloadHash']) ||
+              !isNonEmptyString(v['entityId']) ||
+              !isPlainObject(v['response'])
+            ) {
+              addIssue('INVALID_IDEMPOTENCY', 'error', `${FILE_IDEMPOTENCY}.${k}`, `Malformed idempotency entry "${k}"`);
+            } else {
+              idempotencyEntriesCount += 1;
+            }
           }
         }
       }
@@ -672,25 +739,29 @@ export async function checkWorld(
     addIssue('INVALID_ENTRY_TYPE', 'error', FILE_RENDERER, `Expected regular file at "${FILE_RENDERER}"`);
   } else if (rendererKind === 'file') {
     rendererPresent = true;
-    const raw = await fs.readFile(path.join(rootDir, FILE_RENDERER), 'utf8');
-    const parsed = parseStrictJson(raw, FILE_RENDERER, issues, 'CORRUPT_RENDERER');
-    if (!parsed.ok) {
+    const raw = await safeReadUtf8(path.join(rootDir, FILE_RENDERER), FILE_RENDERER, issues);
+    if (raw === null) {
       rendererValid = false;
     } else {
-      const res = validateRendererConfig(parsed.value);
-      if (!res.ok) {
+      const parsed = parseStrictJson(raw, FILE_RENDERER, issues, 'CORRUPT_RENDERER');
+      if (!parsed.ok) {
         rendererValid = false;
-        for (const ri of res.issues) {
-          addIssue(
-            `INVALID_RENDERER_${ri.code}`,
-            'error',
-            ri.path ? `${FILE_RENDERER}.${ri.path}` : FILE_RENDERER,
-            ri.message,
-          );
-        }
       } else {
-        rendererValid = true;
-        rendererType = res.value.type;
+        const res = validateRendererConfig(parsed.value);
+        if (!res.ok) {
+          rendererValid = false;
+          for (const ri of res.issues) {
+            addIssue(
+              `INVALID_RENDERER_${ri.code}`,
+              'error',
+              ri.path ? `${FILE_RENDERER}.${ri.path}` : FILE_RENDERER,
+              ri.message,
+            );
+          }
+        } else {
+          rendererValid = true;
+          rendererType = res.value.type;
+        }
       }
     }
   }

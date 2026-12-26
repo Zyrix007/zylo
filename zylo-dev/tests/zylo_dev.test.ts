@@ -867,4 +867,106 @@ describe('zylo-dev ac_1 CLI subprocess E2E & isolation hygiene', () => {
       assert.ok(chkEnv.issues.some((i) => i.code === 'REHYDRATION_FAILED'));
     });
   });
+
+  describe('zylo-dev ac_1 adversarial: pagination, concurrency & edge cases', () => {
+    it('handles >100 decisions in checkWorld pagination without crashing or losing rehydration', async () => {
+      await withTempDir(async (dir) => {
+        await initWorld({ dir, preset: 'episode_mode', title: 'Pagination World' });
+        const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+        const baseMap = (await store.readBaseMap())!;
+        const taskId = 'task_pagination';
+        for (let i = 0; i < 150; i++) {
+          await store.appendDecision({
+            task_id: taskId,
+            project_id: baseMap.project_id,
+            state_version_observed: 1,
+            objective: `objective ${i}`,
+            options: [
+              { option_id: 'a', description: 'A' },
+              { option_id: 'b', description: 'B' },
+            ],
+            chosen_option: i % 2 === 0 ? 'a' : 'b',
+            evidence_refs: [],
+          });
+        }
+        const report = await checkWorld(dir, { strict: true });
+        assert.strictEqual(report.ok, true, JSON.stringify(report.issues));
+        assert.strictEqual(report.store.decisions_count, 150);
+        assert.strictEqual(report.store.rehydration_ok, true);
+        assert.strictEqual(report.store.merge_ok, true);
+      });
+    });
+
+    it('handles >100 memories in checkWorld without crashing', async () => {
+      await withTempDir(async (dir) => {
+        await initWorld({ dir, preset: 'sandbox', title: 'Memory Pagination World' });
+        const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(dir) });
+        const baseMap = (await store.readBaseMap())!;
+        for (let i = 0; i < 150; i++) {
+          await store.createMemory({
+            content: `memory entry ${i}`,
+            type: 'working_note',
+            scope: 'task',
+            project_id: baseMap.project_id,
+            task_id: 'task_mem',
+            tags: [],
+          });
+        }
+        const report = await checkWorld(dir, { strict: true });
+        assert.strictEqual(report.ok, true, JSON.stringify(report.issues));
+        assert.strictEqual(report.store.memories_count, 150);
+        assert.strictEqual(report.store.active_memories_count, 150);
+        assert.strictEqual(report.store.rehydration_ok, true);
+      });
+    });
+
+    it('serializes concurrent init --force via exclusive lock with no corruption', async () => {
+      await withTempDir(async (dir) => {
+        await initWorld({ dir, preset: 'sandbox', title: 'Race World' });
+        const concurrency = 8;
+        const outcomes = await Promise.all(
+          Array.from({ length: concurrency }, async () => {
+            try {
+              const res = await initWorld({
+                dir,
+                preset: 'episode_mode',
+                force: true,
+              });
+              return { kind: 'ok', forced: res.forced_reinit };
+            } catch (err) {
+              if (err instanceof ZyloDevError) return { kind: 'locked', code: err.code };
+              throw err;
+            }
+          }),
+        );
+        const locked = outcomes.filter((o) => o.kind === 'locked').length;
+        const ok = outcomes.filter((o) => o.kind === 'ok').length;
+        assert.strictEqual(locked + ok, concurrency);
+        assert.ok(ok >= 1, 'at least one concurrent init --force must win the lock');
+        assert.ok(
+          outcomes.every((o) => o.kind === 'ok' || o.code === 'STORE_LOCKED'),
+          `unexpected outcome: ${JSON.stringify(outcomes)}`,
+        );
+        const report = await checkWorld(dir, { strict: true });
+        assert.strictEqual(report.ok, true, JSON.stringify(report.issues));
+        assert.ok(!report.lock.lock_present, '.zylo_lock must be released after concurrent resets');
+      });
+    });
+
+    it('rejects a world directory whose current_report/ is itself a symlink', async () => {
+      await withTempDir(async (dir) => {
+        await withTempDir(async (outside) => {
+          await initWorld({ dir, preset: 'sandbox' });
+          await fs.rmdir(path.join(dir, 'current_report'));
+          await fs.symlink(outside, path.join(dir, 'current_report'));
+          const report = await checkWorld(dir, { strict: true });
+          assert.strictEqual(report.ok, false);
+          assert.ok(
+            report.issues.some((i) => i.code === 'SYMLINK_DETECTED' && i.path === 'current_report'),
+            `expected SYMLINK_DETECTED at current_report, got: ${JSON.stringify(report.issues)}`,
+          );
+        });
+      });
+    });
+  });
 });

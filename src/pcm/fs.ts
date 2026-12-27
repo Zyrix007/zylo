@@ -3,6 +3,11 @@ import type { EpisodeClosePacket } from '../episodes/types.js';
 import type { ZyloRulesetManifest } from '../manifest/types.js';
 import { parseRulesetManifest } from '../manifest/validate.js';
 import { assertBaseMapImmutable, createBaseMap } from '../world/base-map.js';
+import {
+  projectBlindExportSnapshot,
+  type BlindExportOptions,
+  type BlindPlayerWorldView,
+} from '../world/blind.js';
 import { assertNoForbiddenKeys, deepCloneJson, isPlainObject } from '../world/shared.js';
 import type { BaseMap } from '../world/types.js';
 import {
@@ -59,6 +64,8 @@ export interface FileSystemWorldSnapshot {
   readonly memories: readonly PcmMemoryRecord[];
   readonly episodes: readonly EpisodeClosePacket[];
   readonly receipts: readonly PcmReceiptRecord[];
+  readonly blind_redacted?: true;
+  readonly blind_projection?: BlindPlayerWorldView;
 }
 
 export interface SyncToStoreResult {
@@ -573,7 +580,10 @@ export class FileSystemPcmStore implements PcmStore {
         operation: 'decision_append',
         timestamp,
         outcome: 'success',
-        summary: `Appended decision ${id} (chosen=${input.chosen_option})`,
+        summary:
+          typeof input.change_summary === 'string' && input.change_summary.trim().length > 0
+            ? input.change_summary.trim()
+            : `Appended decision ${id} (chosen=${input.chosen_option})`,
         project_id: record.project_id,
         task_id: record.task_id,
         idempotency_key: idemKey ?? null,
@@ -1156,7 +1166,7 @@ export class FileSystemPcmStore implements PcmStore {
     return match ? deepCloneJson(match) : null;
   }
 
-  async exportSnapshot(): Promise<FileSystemWorldSnapshot> {
+  async exportSnapshot(options?: BlindExportOptions): Promise<FileSystemWorldSnapshot> {
     const [manifest, baseMap, decisions, memories, episodes, receipts] = await Promise.all([
       this.readManifest(),
       this.readBaseMap(),
@@ -1165,7 +1175,7 @@ export class FileSystemPcmStore implements PcmStore {
       this.readAllEpisodePackets(),
       this.readReceiptsInternal(),
     ]);
-    return deepCloneJson({
+    const rawSnapshot: FileSystemWorldSnapshot = {
       format: 'zylo_fs_snapshot_v1',
       exported_at: this.lastTimestamp,
       manifest,
@@ -1174,7 +1184,8 @@ export class FileSystemPcmStore implements PcmStore {
       memories,
       episodes,
       receipts,
-    });
+    };
+    return projectBlindExportSnapshot(rawSnapshot, options);
   }
 
   /**

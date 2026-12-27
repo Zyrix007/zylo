@@ -196,7 +196,10 @@ export class InMemoryPcmStore implements PcmStore {
       operation: 'decision_append',
       timestamp,
       outcome: 'success',
-      summary: `Appended decision ${id} (chosen=${input.chosen_option})`,
+      summary:
+        typeof input.change_summary === 'string' && input.change_summary.trim().length > 0
+          ? input.change_summary.trim()
+          : `Appended decision ${id} (chosen=${input.chosen_option})`,
       project_id: record.project_id,
       task_id: record.task_id,
       idempotency_key: idemKey ?? null,

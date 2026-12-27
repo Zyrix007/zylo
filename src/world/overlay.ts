@@ -6,6 +6,12 @@ import {
   type WorldDeltaEvent,
 } from '../events/types.js';
 import { parseEvent } from '../events/validate.js';
+import {
+  evaluateDivergenceForManifest,
+  type DivergencePolicyDecision,
+} from '../manifest/tiers.js';
+import type { ZyloRulesetManifest } from '../manifest/types.js';
+import { parseRulesetManifest } from '../manifest/validate.js';
 import type {
   PcmDecisionRecord,
   PcmMemoryRecord,
@@ -632,6 +638,10 @@ export interface CommitOverlayEntryParams {
   readonly state_version_observed?: number;
   readonly world_time?: string | null;
   readonly model_id?: string;
+  readonly manifest?: ZyloRulesetManifest;
+  readonly explicit_what_if?: boolean;
+  readonly contradicts_canon?: boolean;
+  readonly forbidden_canon_patterns?: readonly string[];
 }
 
 export interface CommitOverlayEntryResult {
@@ -641,6 +651,7 @@ export interface CommitOverlayEntryResult {
   readonly decision?: PcmDecisionRecord;
   readonly memory?: PcmMemoryRecord;
   readonly receipt: PcmReceiptRecord;
+  readonly policy_decision?: DivergencePolicyDecision;
 }
 
 function encodeOverlayEnvelope(baseMap: BaseMap, entry: CurrentReportEntry): string {
@@ -663,12 +674,49 @@ function encodeOverlayEnvelope(baseMap: BaseMap, entry: CurrentReportEntry): str
  * overrides/ripples, `pcm_memory_create` for crystallizations), appends the
  * receipt-linked entry to a new frozen `CurrentReport`, and emits a validated
  * `ac_1` `world_delta` event.
+ *
+ * When `params.manifest` is supplied, also enforces the active 5-level
+ * Difficulty/Immersion Ladder divergence policy BEFORE writing to PCM.
  */
 export async function commitOverlayEntry(
   params: CommitOverlayEntryParams,
 ): Promise<CommitOverlayEntryResult> {
   // Dry-run local validation BEFORE writing to PCM so rejected mutations leave zero side effects.
   appendOverlayEntry(params.report, params.baseMap, params.entry);
+
+  let policyDecision: DivergencePolicyDecision | undefined;
+  if (params.manifest !== undefined) {
+    const manifest = parseRulesetManifest(params.manifest);
+    const newValueText =
+      typeof params.entry.new_value === 'string'
+        ? params.entry.new_value
+        : JSON.stringify(params.entry.new_value);
+    policyDecision = evaluateDivergenceForManifest(manifest, {
+      entry_kind: params.entry.entry_kind,
+      canon_basis: params.entry.canon_basis,
+      epistemic_status: params.entry.epistemic_status,
+      relevance_reason: params.entry.relevance_reason,
+      ...(params.explicit_what_if !== undefined
+        ? { explicit_what_if: params.explicit_what_if }
+        : {}),
+      ...(params.contradicts_canon !== undefined
+        ? { contradicts_canon: params.contradicts_canon }
+        : {}),
+      ...(params.forbidden_canon_patterns !== undefined
+        ? { forbidden_canon_patterns: params.forbidden_canon_patterns }
+        : {}),
+      new_value_text: newValueText,
+    });
+    if (!policyDecision.allowed) {
+      throw new WorldValidationError([
+        {
+          path: 'entry',
+          code: 'CROSS_FIELD_INVARIANT',
+          message: `[${policyDecision.violation_code ?? 'TIER_POLICY_REJECTED'}] ${policyDecision.reason}`,
+        },
+      ]);
+    }
+  }
 
   const envelopeJson = encodeOverlayEnvelope(params.baseMap, params.entry);
 
@@ -693,9 +741,14 @@ export async function commitOverlayEntry(
         params.entry.link.kind === 'base_map_node'
           ? `node:${params.entry.link.node_id}`
           : `gap:${params.entry.link.gap_key}`,
+        ...(policyDecision?.requires_receipt_flag
+          ? [`tier_flag:${policyDecision.tier}:${policyDecision.immersion_name}:ripple=${policyDecision.ripple_propagation}`]
+          : []),
       ],
       idempotency_key: `zylo:overlay:${params.baseMap.project_id}:${params.entry.entry_id}`,
-      change_summary: `Append ${params.entry.entry_kind} overlay entry ${params.entry.entry_id}`,
+      change_summary: policyDecision?.requires_receipt_flag
+        ? `[${policyDecision.tier}:${policyDecision.immersion_name}:ripple=${policyDecision.ripple_propagation}] Append ${params.entry.entry_kind} overlay entry ${params.entry.entry_id}`
+        : `Append ${params.entry.entry_kind} overlay entry ${params.entry.entry_id}`,
     });
     decision = decisionRes.entity;
     receipt = decisionRes.receipt;
@@ -754,5 +807,6 @@ export async function commitOverlayEntry(
     ...(decision ? { decision } : {}),
     ...(memory ? { memory } : {}),
     receipt,
+    ...(policyDecision ? { policy_decision: policyDecision } : {}),
   };
 }

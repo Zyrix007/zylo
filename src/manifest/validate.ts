@@ -1,13 +1,19 @@
 import {
   ZYLO_BOUNDARY_ANALYZER_KEYS,
+  ZYLO_CANON_ADHERENCE_LEVELS,
   ZYLO_CHECKPOINT_TRIGGER_MODES,
   ZYLO_CRYSTALLIZATION_POLICIES,
+  ZYLO_DIFFICULTY_TIERS,
+  ZYLO_DIVERGENCE_TOLERANCES,
   ZYLO_GRAVITIES,
   ZYLO_GUARDRAIL_POVS,
+  ZYLO_PACING_SOURCES,
+  ZYLO_RIPPLE_RADII,
   ZYLO_RULESET_MANIFEST_SCHEMA_VERSION,
   ZYLO_SOURCE_ADHERENCES,
   ZYLO_SOURCE_ORIGINS,
   ZYLO_STAGES,
+  ZYLO_TIER_CRYSTALLIZATION_MODES,
   ZYLO_WORLD_CLOCK_MODES,
   type ZyloRulesetManifest,
 } from './types.js';
@@ -59,6 +65,9 @@ export const MANIFEST_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
   'description',
   'stage',
   'gravity',
+  'difficulty_tier',
+  'immersion_policy',
+  'blind_mode',
   'source_and_depth',
   'crystallization',
   'micro_checkpoint_trigger',
@@ -67,6 +76,22 @@ export const MANIFEST_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
   'narration_guardrails',
   'style_module',
   'boundary_analysis',
+]);
+
+export const IMMERSION_POLICY_KEYS: ReadonlySet<string> = new Set([
+  'canon_adherence_level',
+  'divergence_tolerance',
+  'crystallization_mode',
+  'ripple_radius',
+  'pacing_source',
+]);
+
+export const BLIND_MODE_KEYS: ReadonlySet<string> = new Set([
+  'enabled',
+  'title',
+  'blurb',
+  'allow_player_opt_in',
+  'persist_on_export',
 ]);
 
 export const SOURCE_AND_DEPTH_KEYS: ReadonlySet<string> = new Set(['origin', 'adherence']);
@@ -192,6 +217,44 @@ function requireBoolean(
   if (typeof obj[key] !== 'boolean') {
     issues.push({ path, code: 'INVALID_TYPE', message: 'Expected boolean' });
   }
+}
+
+function optionalBoolean(
+  obj: Record<string, unknown>,
+  key: string,
+  basePath: string,
+  issues: ManifestValidationIssue[],
+): void {
+  if (!hasOwn(obj, key)) return;
+  const path = joinPath(basePath, key);
+  if (typeof obj[key] !== 'boolean') {
+    issues.push({ path, code: 'INVALID_TYPE', message: 'Expected boolean' });
+  }
+}
+
+function optionalEnum<T extends string>(
+  obj: Record<string, unknown>,
+  key: string,
+  allowed: readonly T[],
+  basePath: string,
+  issues: ManifestValidationIssue[],
+): T | null {
+  if (!hasOwn(obj, key)) return null;
+  const path = joinPath(basePath, key);
+  const value = obj[key];
+  if (typeof value !== 'string') {
+    issues.push({ path, code: 'INVALID_TYPE', message: 'Expected string' });
+    return null;
+  }
+  if (!allowed.includes(value as T)) {
+    issues.push({
+      path,
+      code: 'INVALID_ENUM',
+      message: `Expected one of: ${allowed.join(', ')}`,
+    });
+    return null;
+  }
+  return value as T;
 }
 
 function requireEnum<T extends string>(
@@ -411,6 +474,75 @@ export function validateRulesetManifest(
 
   requireEnum(input, 'stage', ZYLO_STAGES, '', issues);
   requireEnum(input, 'gravity', ZYLO_GRAVITIES, '', issues);
+  optionalEnum(input, 'difficulty_tier', ZYLO_DIFFICULTY_TIERS, '', issues);
+
+  if (hasOwn(input, 'immersion_policy')) {
+    const immersionPolicy = input['immersion_policy'];
+    if (!isPlainObject(immersionPolicy)) {
+      issues.push({
+        path: 'immersion_policy',
+        code: 'INVALID_TYPE',
+        message: 'Expected plain object',
+      });
+    } else {
+      checkAllowedKeys(immersionPolicy, IMMERSION_POLICY_KEYS, 'immersion_policy', issues);
+      requireEnum(
+        immersionPolicy,
+        'canon_adherence_level',
+        ZYLO_CANON_ADHERENCE_LEVELS,
+        'immersion_policy',
+        issues,
+      );
+      requireEnum(
+        immersionPolicy,
+        'divergence_tolerance',
+        ZYLO_DIVERGENCE_TOLERANCES,
+        'immersion_policy',
+        issues,
+      );
+      requireEnum(
+        immersionPolicy,
+        'crystallization_mode',
+        ZYLO_TIER_CRYSTALLIZATION_MODES,
+        'immersion_policy',
+        issues,
+      );
+      requireEnum(
+        immersionPolicy,
+        'ripple_radius',
+        ZYLO_RIPPLE_RADII,
+        'immersion_policy',
+        issues,
+      );
+      requireEnum(
+        immersionPolicy,
+        'pacing_source',
+        ZYLO_PACING_SOURCES,
+        'immersion_policy',
+        issues,
+      );
+    }
+  }
+
+  if (hasOwn(input, 'blind_mode')) {
+    const blindMode = input['blind_mode'];
+    if (blindMode !== null) {
+      if (!isPlainObject(blindMode)) {
+        issues.push({
+          path: 'blind_mode',
+          code: 'INVALID_TYPE',
+          message: 'Expected plain object or null',
+        });
+      } else {
+        checkAllowedKeys(blindMode, BLIND_MODE_KEYS, 'blind_mode', issues);
+        requireBoolean(blindMode, 'enabled', 'blind_mode', issues);
+        optionalNonEmptyString(blindMode, 'title', 'blind_mode', issues);
+        optionalNonEmptyString(blindMode, 'blurb', 'blind_mode', issues);
+        optionalBoolean(blindMode, 'allow_player_opt_in', 'blind_mode', issues);
+        optionalBoolean(blindMode, 'persist_on_export', 'blind_mode', issues);
+      }
+    }
+  }
 
   const sourceAndDepth = requireSection(input, 'source_and_depth', SOURCE_AND_DEPTH_KEYS, issues);
   if (sourceAndDepth) {

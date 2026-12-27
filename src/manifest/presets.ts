@@ -1,17 +1,28 @@
 import {
+  DEFAULT_DIFFICULTY_TIER,
+  ZYLO_DIFFICULTY_TIERS,
   ZYLO_GRAVITIES,
   ZYLO_RULESET_MANIFEST_SCHEMA_VERSION,
   ZYLO_STAGES,
   type PartialRulesetManifestInput,
+  type ZyloDifficultyTier,
   type ZyloGravity,
   type ZyloGravityDefaults,
+  type ZyloImmersionName,
   type ZyloRulesetManifest,
   type ZyloStage,
 } from './types.js';
 import {
+  DIFFICULTY_TIER_PRESETS,
+  isDifficultyTier,
+  parseDifficultyTier,
+} from './tiers.js';
+import {
+  BLIND_MODE_KEYS,
   BOUNDARY_ANALYSIS_KEYS,
   CRYSTALLIZATION_KEYS,
   FORBIDDEN_MANIFEST_KEYS,
+  IMMERSION_POLICY_KEYS,
   MANIFEST_TOP_LEVEL_KEYS,
   MICRO_CHECKPOINT_TRIGGER_KEYS,
   NARRATION_GUARDRAILS_KEYS,
@@ -268,6 +279,8 @@ export const RULESET_PRESETS: Readonly<Record<ZyloStage, ZyloRulesetManifest>> =
 });
 
 const NESTED_ALLOWED_KEYS: Record<string, ReadonlySet<string>> = {
+  immersion_policy: IMMERSION_POLICY_KEYS,
+  blind_mode: BLIND_MODE_KEYS,
   source_and_depth: SOURCE_AND_DEPTH_KEYS,
   crystallization: CRYSTALLIZATION_KEYS,
   micro_checkpoint_trigger: MICRO_CHECKPOINT_TRIGGER_KEYS,
@@ -328,6 +341,29 @@ function assertSafePartialKeys(
   }
 }
 
+function applyTierDefaults(
+  target: Record<string, unknown>,
+  tier: ZyloDifficultyTier,
+): void {
+  const spec = DIFFICULTY_TIER_PRESETS[tier];
+  target['difficulty_tier'] = tier;
+  target['immersion_policy'] = { ...spec.immersion_policy };
+  target['gravity'] = spec.gravity;
+
+  const existingSource = isPlainObject(target['source_and_depth'])
+    ? target['source_and_depth']
+    : {};
+  target['source_and_depth'] = {
+    ...existingSource,
+    adherence: spec.adherence,
+  };
+  target['crystallization'] = { ...spec.crystallization };
+  target['micro_checkpoint_trigger'] = { ...spec.micro_checkpoint_trigger };
+  target['handoff_note_ttl_turns'] = spec.handoff_note_ttl_turns;
+  target['world_clock_mode'] = spec.world_clock_mode;
+  target['boundary_analysis'] = { ...spec.boundary_analysis };
+}
+
 function applyGravityDefaults(
   target: Record<string, unknown>,
   gravity: ZyloGravity,
@@ -358,16 +394,17 @@ function mergePartialInto(
       continue;
     }
     const nextValue = patch[key];
-    if (key === 'style_module') {
+    if (key === 'style_module' || key === 'blind_mode') {
       target[key] =
         nextValue === null
           ? null
           : isPlainObject(nextValue)
-            ? deepCloneJson(nextValue, 'style_module')
+            ? deepCloneJson(nextValue, key)
             : nextValue;
       continue;
     }
     const isMergeableSection =
+      key === 'immersion_policy' ||
       key === 'source_and_depth' ||
       key === 'crystallization' ||
       key === 'micro_checkpoint_trigger' ||
@@ -402,6 +439,30 @@ function isFullManifestCandidate(obj: Record<string, unknown>): boolean {
   return requiredTop.every((key) => hasOwn(obj, key));
 }
 
+function applyRequestedTier(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+  issues: ManifestValidationIssue[],
+): void {
+  if (!hasOwn(source, 'difficulty_tier')) return;
+  const nextTier = source['difficulty_tier'];
+  if (nextTier === undefined) return;
+  if (isDifficultyTier(nextTier)) {
+    if (nextTier !== target['difficulty_tier']) {
+      applyTierDefaults(target, nextTier);
+    }
+    return;
+  }
+  issues.push({
+    path: 'difficulty_tier',
+    code: typeof nextTier === 'string' ? 'INVALID_ENUM' : 'INVALID_TYPE',
+    message:
+      typeof nextTier === 'string'
+        ? `Expected one of: ${ZYLO_DIFFICULTY_TIERS.join(', ')}`
+        : 'Expected string',
+  });
+}
+
 function applyRequestedGravity(
   target: Record<string, unknown>,
   source: Record<string, unknown>,
@@ -432,11 +493,12 @@ function applyRequestedGravity(
  *
  * Resolution precedence (lowest -> highest):
  * 1. Stage starter preset (`RULESET_PRESETS[stage]`)
- * 2. `presetOrInput.gravity` defaults (for partial inputs changing gravity)
- * 3. Explicit fields on `presetOrInput`
- * 4. `overrides.gravity` defaults (when `overrides.gravity` differs from the
- *    resolved base gravity)
- * 5. Explicit partial `overrides`
+ * 2. `presetOrInput.difficulty_tier` defaults (when provided on partial inputs)
+ * 3. `presetOrInput.gravity` defaults (when different from current gravity)
+ * 4. Explicit fields on `presetOrInput`
+ * 5. `overrides.difficulty_tier` defaults (when different from resolved tier)
+ * 6. `overrides.gravity` defaults (when different from resolved gravity)
+ * 7. Explicit partial `overrides`
  *
  * Always returns a fresh object without mutating frozen presets or inputs,
  * and rejects invalid/unknown/forbidden/undefined/contradictory configurations.
@@ -480,15 +542,46 @@ export function resolveRulesetManifest(
       const requestedStage = hasInputStage ? presetOrInput['stage'] : undefined;
       const overrideStage =
         safeOverrides && hasOwn(safeOverrides, 'stage') ? safeOverrides['stage'] : undefined;
-      const effectiveStage = hasInputStage ? requestedStage : overrideStage;
+      const inputTier = hasOwn(presetOrInput, 'difficulty_tier')
+        ? presetOrInput['difficulty_tier']
+        : undefined;
+      const overrideTier =
+        safeOverrides && hasOwn(safeOverrides, 'difficulty_tier')
+          ? safeOverrides['difficulty_tier']
+          : undefined;
+      const inferredStage = isDifficultyTier(inputTier)
+        ? DIFFICULTY_TIER_PRESETS[inputTier].default_stage
+        : isDifficultyTier(overrideTier)
+          ? DIFFICULTY_TIER_PRESETS[overrideTier].default_stage
+          : undefined;
+      const effectiveStage = hasInputStage
+        ? requestedStage
+        : overrideStage !== undefined
+          ? overrideStage
+          : inferredStage;
 
       if (!isStage(effectiveStage)) {
-        if (!hasInputStage && !(safeOverrides && hasOwn(safeOverrides, 'stage'))) {
-          issues.push({
-            path: 'stage',
-            code: 'MISSING_FIELD',
-            message: 'Required field "stage" is missing',
-          });
+        if (
+          !hasInputStage &&
+          !(safeOverrides && hasOwn(safeOverrides, 'stage')) &&
+          inferredStage === undefined
+        ) {
+          if (hasOwn(presetOrInput, 'difficulty_tier') && inputTier !== undefined && !isDifficultyTier(inputTier)) {
+            applyRequestedTier({}, presetOrInput, issues);
+          } else if (
+            safeOverrides &&
+            hasOwn(safeOverrides, 'difficulty_tier') &&
+            overrideTier !== undefined &&
+            !isDifficultyTier(overrideTier)
+          ) {
+            applyRequestedTier({}, safeOverrides, issues);
+          } else {
+            issues.push({
+              path: 'stage',
+              code: 'MISSING_FIELD',
+              message: 'Required field "stage" is missing',
+            });
+          }
         } else if (effectiveStage !== undefined) {
           issues.push({
             path: 'stage',
@@ -503,6 +596,7 @@ export function resolveRulesetManifest(
       }
 
       resolved = deepCloneJson(RULESET_PRESETS[effectiveStage]) as unknown as Record<string, unknown>;
+      applyRequestedTier(resolved, presetOrInput, issues);
       applyRequestedGravity(resolved, presetOrInput, issues);
       mergePartialInto(resolved, presetOrInput);
     }
@@ -517,6 +611,7 @@ export function resolveRulesetManifest(
   }
 
   if (safeOverrides) {
+    applyRequestedTier(resolved, safeOverrides, issues);
     applyRequestedGravity(resolved, safeOverrides, issues);
     mergePartialInto(resolved, safeOverrides);
   }
@@ -526,4 +621,41 @@ export function resolveRulesetManifest(
   }
 
   return parseRulesetManifest(resolved);
+}
+
+/**
+ * Resolves a validated `ZyloRulesetManifest` from a 5-level ladder tier ID
+ * (`L1`–`L5`) or named immersion level (`casual`–`matrix`), defaulting to `L3`
+ * (`Immersive`). Power users may supply explicit partial `overrides` to hand-tune
+ * any dial without losing tier identity.
+ */
+export function resolveRulesetManifestForTier(
+  tierOrName: ZyloDifficultyTier | ZyloImmersionName = DEFAULT_DIFFICULTY_TIER,
+  overrides?: PartialRulesetManifestInput,
+): ZyloRulesetManifest {
+  const tier = parseDifficultyTier(tierOrName);
+  if (overrides !== undefined && !isPlainObject(overrides)) {
+    throw new ZyloRulesetManifestValidationError([
+      { path: 'overrides', code: 'INVALID_TYPE', message: 'Expected plain overrides object' },
+    ]);
+  }
+  if (
+    overrides &&
+    hasOwn(overrides as Record<string, unknown>, 'difficulty_tier') &&
+    overrides.difficulty_tier !== tier
+  ) {
+    throw new ZyloRulesetManifestValidationError([
+      {
+        path: 'difficulty_tier',
+        code: 'CROSS_FIELD_INVARIANT',
+        message: `Conflicting difficulty_tier override "${String(overrides.difficulty_tier)}" for requested tier "${tier}"`,
+      },
+    ]);
+  }
+  const spec = DIFFICULTY_TIER_PRESETS[tier];
+  const base: PartialRulesetManifestInput = {
+    stage: spec.default_stage,
+    difficulty_tier: tier,
+  };
+  return resolveRulesetManifest(base, overrides);
 }

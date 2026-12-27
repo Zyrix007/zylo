@@ -618,12 +618,15 @@ describe('ac_2 Red-Team Adversarial Audit (Ruleset Manifest)', () => {
       assert.deepEqual(
         Object.keys(s.properties).sort(),
         [
+          'blind_mode',
           'boundary_analysis',
           'crystallization',
           'description',
+          'difficulty_tier',
           'gravity',
           'handoff_note_ttl_turns',
           'id',
+          'immersion_policy',
           'micro_checkpoint_trigger',
           'name',
           'narration_guardrails',
@@ -640,6 +643,8 @@ describe('ac_2 Red-Team Adversarial Audit (Ruleset Manifest)', () => {
       assert.equal(s.properties.micro_checkpoint_trigger.additionalProperties, false);
       assert.equal(s.properties.narration_guardrails.additionalProperties, false);
       assert.equal(s.properties.boundary_analysis.additionalProperties, false);
+      assert.equal(s.properties.immersion_policy.additionalProperties, false);
+      assert.equal(s.properties.blind_mode.anyOf[0].additionalProperties, false);
       assert.equal(s.properties.style_module.anyOf[0].additionalProperties, false);
 
       assert.deepEqual(s.properties.stage.enum, [...ZYLO_STAGES]);

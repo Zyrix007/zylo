@@ -43,6 +43,25 @@ One headless engine drives every style of play through a validated JSON configur
 
 The manifest also reserves an optional plug-in slot for future style/refiner modules.
 
+#### 5-Level Difficulty / Immersion Ladder (Default: `L3` Immersive)
+For one-flag presets instead of tuning every dial by hand, Zylo maps named immersion tiers (internal IDs `L1`–`L5`) to exact, testable Ruleset Manifest policies. Power users can still override any individual dial after selecting a tier.
+
+| ID | Immersion Name | Canon Adherence | Divergence Tolerance | Crystallization Mode | Ripple Radius | Pacing Source |
+|----|----------------|-----------------|----------------------|----------------------|---------------|---------------|
+| `L1` | **Casual** (`casual`) | `low` | `high` (no enforcement) | `off_or_minimal` (`off`) | `local` | `player_driven` |
+| `L2` | **Guided** (`guided`) | `medium` | `medium` (flagged in receipts) | `major_beats` (`structural_only`) | `regional` | `episode_suggested` |
+| `L3` | **Immersive** (`immersive`, *default*) | `high` | `medium` (ripples downstream) | `episode_boundaries` (`personal_and_props`) | `full` | `episode_boundaries` |
+| `L4` | **Strict Bible** (`strict`) | `very_high` | `low` (silent drift rejected; explicit what-if required) | `scene_level` (`strict`) | `deep` | `episode_strict` |
+| `L5` | **The Matrix** (`matrix`) | `maximum` | `zero` (every turn checked; zero silent drift) | `continuous` (`strict`, relevance filter off) | `total` | `engine_controlled` |
+
+#### Blind Mode (Spoiler-Free Mode)
+Creators or importers can hide original canon details from players while keeping the full immutable **Base Map** intact internally for validation, crystallization, and divergence tracking:
+
+- **Title + blurb storage:** Stored in `manifest.json` under `blind_mode` (`enabled`, `title`, `blurb`, `allow_player_opt_in`, `persist_on_export`). If `title` or `blurb` is omitted, player views fall back to neutral placeholders—never `manifest.name`, `manifest.description`, or `base_map.title`.
+- **Dual-projection filtering:** Player-facing blind views omit Base Map nodes, raw canon values, `previous_value`, `target_path`, internal IDs (`bmap_`, `dec_`, `mem_`, `rcpt_`), receipts, hidden counts, and lock metadata (`receipts_visible: false`, `lock_visible: false`).
+- **Export persistence:** Exports stay blind-redacted by default (`persist_on_export: true`, `blind_redacted: true`, stripping `base_map`, `decisions`, `memories`, `episodes`, `receipts`, `id`, `name`, `description`, and `style_module`). Creators may explicitly unlock an unredacted export with `--unlock-blind` (`creatorUnlock: true`).
+- **Player opt-in:** Players may opt into spoiler-free view or export on non-blind worlds via `--blind` / `--spoiler-free` (`playerOptIn: true`) without mutating `manifest.json` or `base_map.json`, unless the creator explicitly sets `allow_player_opt_in: false`.
+
 ### 4. Adaptive Episodes, Two-Speed Boundary Analysis, Aftermath & What-If Forking
 Continuous play is grouped into **Episodes** sourced through a 3-tier priority cascade (user-authored blueprints → lorebook/imported material → engine-generated fallbacks):
 
@@ -78,7 +97,7 @@ Every `FileSystemPcmStore` directory uses a portable, human-inspectable structur
 
 ```text
 <world-dir>/
-├── manifest.json                 # Active Ruleset Manifest (Stage × Gravity & policies)
+├── manifest.json                 # Active Ruleset Manifest (Stage × Gravity, ladder tier & blind_mode)
 ├── base_map.json                 # Immutable canonical spine (promoted only on v2+ Aftermath)
 ├── current_report/
 │   └── <decision_id>.json        # Append-only divergence & override records
@@ -104,21 +123,34 @@ Requires Node.js `>=22.13.0`.
 npm install
 npm run build:cli
 
-# Run the full end-to-end dry-run scenario into a fresh world folder
+# Run the full end-to-end dry-run scenario (defaults to L3 Immersive)
 node dist-cli/cli/run.js --mode dry-run --dir ./tmp-world
 
+# Select a ladder tier by internal ID (L1–L5) or immersion name (casual|guided|immersive|strict|matrix)
+node dist-cli/cli/run.js --mode dry-run --dir ./tmp-world --difficulty L4
+node dist-cli/cli/run.js --mode dry-run --dir ./tmp-world --immersion matrix
+
+# Create a Blind Mode (spoiler-free) world with creator title + blurb
+node dist-cli/cli/run.js --mode dry-run --dir ./tmp-blind --blind \
+  --blind-title "Letters from the Eastern Road" \
+  --blurb "A quiet business assignment begins abroad. Discover the truth through play."
+
 # Inspect manifest stage, base map ID, record counts, and merged effective state
+# (returns a spoiler-free player view on blind worlds, or opt in on non-blind worlds with --spoiler-free)
 node dist-cli/cli/run.js --mode inspect --dir ./tmp-world
+node dist-cli/cli/run.js --mode inspect --dir ./tmp-world --spoiler-free
 
 # Roll back to a specific receipt or pure Base Map state (-1)
 node dist-cli/cli/run.js --mode rollback --dir ./tmp-world --receipt <receipt-id>
 node dist-cli/cli/run.js --mode rollback --dir ./tmp-world --up-to-index -1
 
 # Export a portable single-file world snapshot (JSON)
-node dist-cli/cli/run.js --mode export --dir ./tmp-world --out ./snapshot.json
+# Blind worlds stay redacted by default; pass --unlock-blind for an explicit unredacted creator export
+node dist-cli/cli/run.js --mode export --dir ./tmp-blind --out ./blind-snapshot.json
+node dist-cli/cli/run.js --mode export --dir ./tmp-blind --unlock-blind --out ./creator-snapshot.json
 ```
 
-All modes emit strict JSON to stdout and return exit code `1` with `{ "ok": false, "error": "..." }` on stderr for invalid flags, corrupt files, or unknown selectors.
+All modes emit strict JSON to stdout and return exit code `1` with `{ "ok": false, "error": "..." }` on stderr for invalid flags, conflicting tier/blind flags, corrupt files, or unknown selectors.
 
 ---
 
@@ -128,12 +160,12 @@ All modes emit strict JSON to stdout and return exit code `1` with `{ "ok": fals
 .
 ├── src/               # Portable, zero-dependency core (zero `node:` imports)
 │   ├── events/        # Event Stream types, runtime validator & Draft 2020-12 JSON Schema
-│   ├── manifest/      # 2-dial Ruleset Manifest, 4 Stage presets, Gravity defaults & validator
+│   ├── manifest/      # 2-dial Ruleset Manifest, 4 Stage presets, 5-level ladder, validator & JSON Schema
 │   ├── pcm/           # PcmStore contract + InMemory, HttpMcp & FileSystem adapters
-│   ├── world/         # Immutable Base Map, Current Report overlay, merger, Crystallization Gate & views
+│   ├── world/         # Immutable Base Map, Current Report overlay, Crystallization Gate, Blind Mode & views
 │   ├── episodes/      # 3-tier sourcing, pacing, checkpoints, salience, clock & Boundary Analysis
 │   └── handoffs/      # Working-note TTL budgets, triggers, triage & dual-projection filtering
-├── cli/               # Node.js FS adapter + headless dry-run harness CLI
+├── cli/               # Node.js FS adapter + headless dry-run harness CLI (tier & blind flags)
 ├── tests/             # Unit, adversarial, real-story gauntlet, sync & CLI E2E test suites
 └── docs/              # Engineering notes & multi-agent workflow case study
 ```
@@ -148,14 +180,14 @@ Subpath exports published by `zylo-core` (`package.json`): `.`, `./events`, `./m
 
 ```bash
 npm install
-npm run typecheck   # tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.cli.json --noEmit
-npm run build       # compiles portable core src/ -> dist/
+npm run typecheck   # checks core, tests, cli, and zylo-dev
+npm run build       # compiles portable core src/ -> dist/ and zylo-dev/src/ -> zylo-dev/dist/
 npm run build:cli   # compiles Node FS adapter + CLI -> dist-cli/
-npm run build:tests # compiles test suite -> dist-test/
-npm test            # build + build:cli + build:tests + node --test dist-test/tests/*.test.js
+npm run build:tests # compiles core test suite -> dist-test/
+npm test            # full build + core and zylo-dev test suites
 ```
 
-Expected: **`187` tests passing across `54` suites, `0` failed.**
+Expected: **`232` tests passing across `68` suites, `0` failed** (`194` tests / `59` suites in `zylo-core`, `38` tests / `9` suites in `zylo-dev`, Node `v22.23.5`).
 
 ---
 

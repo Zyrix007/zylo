@@ -1,13 +1,19 @@
 import {
   ZYLO_BOUNDARY_ANALYZER_KEYS,
+  ZYLO_CANON_ADHERENCE_LEVELS,
   ZYLO_CHECKPOINT_TRIGGER_MODES,
   ZYLO_CRYSTALLIZATION_POLICIES,
+  ZYLO_DIFFICULTY_TIERS,
+  ZYLO_DIVERGENCE_TOLERANCES,
   ZYLO_GRAVITIES,
   ZYLO_GUARDRAIL_POVS,
+  ZYLO_PACING_SOURCES,
+  ZYLO_RIPPLE_RADII,
   ZYLO_RULESET_MANIFEST_SCHEMA_VERSION,
   ZYLO_SOURCE_ADHERENCES,
   ZYLO_SOURCE_ORIGINS,
   ZYLO_STAGES,
+  ZYLO_TIER_CRYSTALLIZATION_MODES,
   ZYLO_WORLD_CLOCK_MODES,
 } from './types.js';
 
@@ -25,6 +31,38 @@ const styleModuleSchema = {
       type: 'object',
       additionalProperties: true,
     },
+  },
+} as const;
+
+const immersionPolicySchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'canon_adherence_level',
+    'divergence_tolerance',
+    'crystallization_mode',
+    'ripple_radius',
+    'pacing_source',
+  ],
+  properties: {
+    canon_adherence_level: { enum: [...ZYLO_CANON_ADHERENCE_LEVELS] },
+    divergence_tolerance: { enum: [...ZYLO_DIVERGENCE_TOLERANCES] },
+    crystallization_mode: { enum: [...ZYLO_TIER_CRYSTALLIZATION_MODES] },
+    ripple_radius: { enum: [...ZYLO_RIPPLE_RADII] },
+    pacing_source: { enum: [...ZYLO_PACING_SOURCES] },
+  },
+} as const;
+
+const blindModeSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['enabled'],
+  properties: {
+    enabled: { type: 'boolean' },
+    title: nonEmptyString,
+    blurb: nonEmptyString,
+    allow_player_opt_in: { type: 'boolean' },
+    persist_on_export: { type: 'boolean' },
   },
 } as const;
 
@@ -70,6 +108,11 @@ export const ZYLO_RULESET_MANIFEST_JSON_SCHEMA = deepFreeze({
     description: nonEmptyString,
     stage: { enum: [...ZYLO_STAGES] },
     gravity: { enum: [...ZYLO_GRAVITIES] },
+    difficulty_tier: { enum: [...ZYLO_DIFFICULTY_TIERS] },
+    immersion_policy: immersionPolicySchema,
+    blind_mode: {
+      anyOf: [blindModeSchema, { type: 'null' }],
+    },
     source_and_depth: {
       type: 'object',
       additionalProperties: false,

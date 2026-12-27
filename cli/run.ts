@@ -1,58 +1,140 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs/promises';
 import {
+  parseDifficultyTier,
+  type ZyloDifficultyTier,
+} from '../src/index.js';
+import {
   exportWorldSnapshot,
-  inspectWorldDir,
+  inspectWorldDirForCli,
   rollbackByIndex,
   rollbackByReceipt,
   runDryRunScenario,
 } from './harness.js';
 
-const KNOWN_FLAGS = new Set(['--mode', '--dir', '--out', '--receipt', '--up-to-index']);
+const VALUE_FLAGS = new Set([
+  '--mode',
+  '--dir',
+  '--out',
+  '--receipt',
+  '--up-to-index',
+  '--difficulty',
+  '--immersion',
+  '--blind-title',
+  '--blurb',
+]);
 
-function parseFlags(args: string[]): Map<string, string> {
-  const flags = new Map<string, string>();
+const BOOLEAN_FLAGS = new Set([
+  '--blind',
+  '--spoiler-free',
+  '--unlock-blind',
+]);
+
+interface ParsedCliFlags {
+  readonly values: Map<string, string>;
+  readonly booleans: Set<string>;
+}
+
+function parseFlags(args: string[]): ParsedCliFlags {
+  const values = new Map<string, string>();
+  const booleans = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const token = args[i]!;
-    if (!KNOWN_FLAGS.has(token)) {
-      throw new Error(`Unknown flag "${token}". Allowed: ${[...KNOWN_FLAGS].join(', ')}`);
+    if (BOOLEAN_FLAGS.has(token)) {
+      if (booleans.has(token)) {
+        throw new Error(`Duplicate flag "${token}"`);
+      }
+      booleans.add(token);
+      continue;
     }
-    if (flags.has(token)) {
+    if (!VALUE_FLAGS.has(token)) {
+      throw new Error(
+        `Unknown flag "${token}". Allowed: ${[...VALUE_FLAGS, ...BOOLEAN_FLAGS].join(', ')}`,
+      );
+    }
+    if (values.has(token)) {
       throw new Error(`Duplicate flag "${token}"`);
     }
     const next = args[i + 1];
     if (next === undefined || next.startsWith('--')) {
       throw new Error(`Missing value for flag "${token}"`);
     }
-    flags.set(token, next);
+    values.set(token, next);
     i += 1;
   }
-  return flags;
+  return { values, booleans };
+}
+
+function resolveRequestedTier(values: Map<string, string>): ZyloDifficultyTier | undefined {
+  const rawDifficulty = values.get('--difficulty');
+  const rawImmersion = values.get('--immersion');
+  if (rawDifficulty !== undefined && rawImmersion !== undefined) {
+    const dTier = parseDifficultyTier(rawDifficulty);
+    const iTier = parseDifficultyTier(rawImmersion);
+    if (dTier !== iTier) {
+      throw new Error(
+        `Conflicting --difficulty "${rawDifficulty}" (${dTier}) and --immersion "${rawImmersion}" (${iTier})`,
+      );
+    }
+    return dTier;
+  }
+  if (rawDifficulty !== undefined) return parseDifficultyTier(rawDifficulty);
+  if (rawImmersion !== undefined) return parseDifficultyTier(rawImmersion);
+  return undefined;
 }
 
 async function main(): Promise<void> {
-  const flags = parseFlags(process.argv.slice(2));
-  const mode = flags.get('--mode') ?? 'dry-run';
-  const dir = flags.get('--dir');
-  const out = flags.get('--out');
+  const { values, booleans } = parseFlags(process.argv.slice(2));
+  const mode = values.get('--mode') ?? 'dry-run';
+  const dir = values.get('--dir');
+  const out = values.get('--out');
+  const requestedTier = resolveRequestedTier(values);
+  const blindFlag = booleans.has('--blind') || booleans.has('--spoiler-free');
+  const unlockBlind = booleans.has('--unlock-blind');
+  const blindTitle = values.get('--blind-title');
+  const blindBlurb = values.get('--blurb');
 
   if (!dir) {
     throw new Error('Missing required --dir <path> argument');
+  }
+  if (blindFlag && unlockBlind) {
+    throw new Error('Specify either --blind/--spoiler-free or --unlock-blind, not both');
+  }
+  if ((blindTitle !== undefined || blindBlurb !== undefined) && !blindFlag && mode !== 'inspect') {
+    throw new Error('--blind-title and --blurb require --blind or --spoiler-free');
   }
 
   let output: unknown;
   switch (mode) {
     case 'dry-run': {
-      output = await runDryRunScenario(dir);
+      if (unlockBlind) {
+        throw new Error('--unlock-blind is only valid with --mode export');
+      }
+      output = await runDryRunScenario(dir, {
+        ...(requestedTier !== undefined ? { difficultyTier: requestedTier } : {}),
+        ...(blindFlag ? { blind: true } : {}),
+        ...(blindTitle !== undefined ? { blindTitle } : {}),
+        ...(blindBlurb !== undefined ? { blindBlurb } : {}),
+      });
       break;
     }
     case 'inspect': {
-      output = await inspectWorldDir(dir);
+      if (unlockBlind) {
+        throw new Error('--unlock-blind is only valid with --mode export');
+      }
+      output = await inspectWorldDirForCli(dir, {
+        ...(blindFlag ? { playerBlindOptIn: true } : {}),
+        ...(blindTitle !== undefined ? { blindTitle } : {}),
+        ...(blindBlurb !== undefined ? { blindBlurb } : {}),
+      });
       break;
     }
     case 'rollback': {
-      const receipt = flags.get('--receipt');
-      const indexRaw = flags.get('--up-to-index');
+      if (blindFlag || unlockBlind) {
+        throw new Error('Blind flags are not supported with --mode rollback');
+      }
+      const receipt = values.get('--receipt');
+      const indexRaw = values.get('--up-to-index');
       if (receipt && indexRaw !== undefined) {
         throw new Error('Specify either --receipt or --up-to-index, not both');
       }
@@ -73,7 +155,10 @@ async function main(): Promise<void> {
       break;
     }
     case 'export': {
-      output = await exportWorldSnapshot(dir);
+      output = await exportWorldSnapshot(dir, {
+        ...(unlockBlind ? { creatorUnlock: true } : {}),
+        ...(blindFlag ? { playerOptIn: true } : {}),
+      });
       break;
     }
     default: {

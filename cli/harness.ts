@@ -1,30 +1,41 @@
 import {
+  DEFAULT_DIFFICULTY_TIER,
   FileSystemPcmStore,
   RULESET_PRESETS,
+  TIER_TO_IMMERSION,
   buildEpisodeClosePacket,
   commitOverlayEntry,
   createBaseMap,
+  createBlindModeConfig,
   createCurrentReport,
   createDualProjection,
   createKernelLiveCounters,
   executeHandoffTrigger,
   executeWorkingNoteTriage,
+  getEffectiveDifficultyTier,
   mergeEffectiveWorldState,
+  parseDifficultyTier,
   processCrystallization,
+  projectBlindPlayerWorldView,
   recordKernelSignal,
   rehydrateCurrentReportFromPcm,
   replayEffectiveWorldStateAt,
+  resolveBlindModeStatus,
   resolveEpisodeSource,
   resolveRulesetManifest,
   sweepExpiredHandoffNotes,
   validateEvent,
   verifyEpisodeClosePacket,
   type BaseMap,
+  type BlindExportOptions,
+  type BlindPlayerWorldView,
   type CurrentReport,
   type EffectiveWorldState,
   type EpisodeClosePacket,
   type FileSystemWorldSnapshot,
+  type ZyloDifficultyTier,
   type ZyloEvent,
+  type ZyloImmersionName,
   type ZyloRulesetManifest,
 } from '../src/index.js';
 import { createNodeFsAdapter } from './node-fs.js';
@@ -33,9 +44,25 @@ export const HARNESS_PROJECT_ID = 'proj_zylo_cli_demo';
 export const HARNESS_TASK_ID = 'task_zylo_cli_demo';
 export const HARNESS_SESSION_ID = 'sess_zylo_cli_demo';
 
+export interface DryRunOptions {
+  readonly difficultyTier?: ZyloDifficultyTier | ZyloImmersionName;
+  readonly blind?: boolean;
+  readonly blindTitle?: string;
+  readonly blindBlurb?: string;
+}
+
+export interface InspectOptions {
+  readonly playerBlindOptIn?: boolean;
+  readonly blindTitle?: string;
+  readonly blindBlurb?: string;
+}
+
 export interface DryRunHarnessResult {
   readonly ok: true;
   readonly root_dir: string;
+  readonly difficulty_tier: ZyloDifficultyTier;
+  readonly immersion_name: ZyloImmersionName;
+  readonly blind_mode: boolean;
   readonly episode_id: string;
   readonly events_emitted: number;
   readonly all_events_valid: boolean;
@@ -50,11 +77,15 @@ export interface DryRunHarnessResult {
   readonly rollback_divergence_count: number;
   readonly cold_restart_state_matches: boolean;
   readonly final_effective_state: EffectiveWorldState;
+  readonly blind_player_view?: BlindPlayerWorldView;
 }
 
 export interface InspectResult {
   readonly root_dir: string;
   readonly manifest_stage: string | null;
+  readonly difficulty_tier: ZyloDifficultyTier;
+  readonly immersion_name: ZyloImmersionName;
+  readonly blind_mode: boolean;
   readonly base_map_id: string | null;
   readonly decision_count: number;
   readonly active_memory_count: number;
@@ -70,12 +101,28 @@ export interface RollbackResult {
   readonly effective_state: EffectiveWorldState;
 }
 
-function makeDemoManifest(): ZyloRulesetManifest {
+function makeDemoManifest(options?: DryRunOptions): ZyloRulesetManifest {
+  const tier = options?.difficultyTier
+    ? parseDifficultyTier(options.difficultyTier)
+    : DEFAULT_DIFFICULTY_TIER;
+  const blindConfig = options?.blind
+    ? createBlindModeConfig({
+        enabled: true,
+        ...(options.blindTitle !== undefined ? { title: options.blindTitle } : { title: 'Untitled Evening' }),
+        ...(options.blindBlurb !== undefined
+          ? { blurb: options.blindBlurb }
+          : { blurb: 'An evening begins with keys in hand. Discover the truth through play.' }),
+        allow_player_opt_in: true,
+        persist_on_export: true,
+      })
+    : null;
   return resolveRulesetManifest(RULESET_PRESETS.immersive_world, {
     id: 'manifest_cli_dry_run',
     name: 'Zylo CLI Dry-Run Ruleset',
+    difficulty_tier: tier,
     handoff_note_ttl_turns: 4,
     gravity: 'deep_immersive',
+    blind_mode: blindConfig,
   });
 }
 
@@ -128,7 +175,10 @@ function makeDemoBaseMap(): BaseMap {
  *   7. Episode Close button (`ac_4` Boundary Analysis + SHA-256 + `ac_5` triage)
  *   8. Cold-restart rehydration & Rollback via receipt (`ac_3` / `ac_6`)
  */
-export async function runDryRunScenario(rootDir: string): Promise<DryRunHarnessResult> {
+export async function runDryRunScenario(
+  rootDir: string,
+  options?: DryRunOptions,
+): Promise<DryRunHarnessResult> {
   const rawSensitiveToken = 'DRYRUN_LOCAL_EXPLICIT_MARKER_001';
   const events: ZyloEvent[] = [];
   let seq = 1;
@@ -146,7 +196,9 @@ export async function runDryRunScenario(rootDir: string): Promise<DryRunHarnessR
   });
 
   await store.initLayout();
-  const manifest = makeDemoManifest();
+  const manifest = makeDemoManifest(options);
+  const effectiveTier = getEffectiveDifficultyTier(manifest);
+  const blindStatus = resolveBlindModeStatus(manifest);
   const baseMap = makeDemoBaseMap();
   await store.writeManifest(manifest);
   await store.writeBaseMap(baseMap);
@@ -386,22 +438,24 @@ export async function runDryRunScenario(rootDir: string): Promise<DryRunHarnessR
   await store.writeEpisodePacket(closePacket);
   events.push(closePacket.episode_closed_event);
 
-  const triageRes = await executeWorkingNoteTriage({
-    triage: closePacket.analyzers.working_note_triage!,
-    pcmStore: store,
-    baseMap,
-    currentReport: report,
-    manifest,
-    task_id: HARNESS_TASK_ID,
-    session_id: HARNESS_SESSION_ID,
-    episode_id: ep.episode_id,
-    current_turn: 6,
-    timestamp: '2026-12-25T14:00:35.000Z',
-    starting_sequence: seq,
-    event_id_prefix: 'evt_cli_triage',
-  });
-  report = triageRes.report;
-  events.push(...triageRes.world_delta_events);
+  if (closePacket.analyzers.working_note_triage) {
+    const triageRes = await executeWorkingNoteTriage({
+      triage: closePacket.analyzers.working_note_triage,
+      pcmStore: store,
+      baseMap,
+      currentReport: report,
+      manifest,
+      task_id: HARNESS_TASK_ID,
+      session_id: HARNESS_SESSION_ID,
+      episode_id: ep.episode_id,
+      current_turn: 6,
+      timestamp: '2026-12-25T14:00:35.000Z',
+      starting_sequence: seq,
+      event_id_prefix: 'evt_cli_triage',
+    });
+    report = triageRes.report;
+    events.push(...triageRes.world_delta_events);
+  }
 
   const sweepRes = await sweepExpiredHandoffNotes({
     pcmStore: store,
@@ -428,10 +482,23 @@ export async function runDryRunScenario(rootDir: string): Promise<DryRunHarnessR
 
   const allEventsValid = events.every((ev) => validateEvent(ev).ok);
   const receipts = await coldStore.getReceipts();
+  const blindPlayerView = blindStatus.active
+    ? projectBlindPlayerWorldView({
+        manifest,
+        baseMap: coldBase,
+        currentReport: coldReport,
+        effectiveState: coldState,
+        receipts,
+        lockPresent: false,
+      })
+    : undefined;
 
   return {
     ok: true,
     root_dir: rootDir,
+    difficulty_tier: effectiveTier,
+    immersion_name: TIER_TO_IMMERSION[effectiveTier],
+    blind_mode: blindStatus.active,
     episode_id: ep.episode_id,
     events_emitted: events.length,
     all_events_valid: allEventsValid,
@@ -446,6 +513,7 @@ export async function runDryRunScenario(rootDir: string): Promise<DryRunHarnessR
     rollback_divergence_count: rolledBack.effective_state.divergence_count,
     cold_restart_state_matches: coldMatches,
     final_effective_state: coldState,
+    ...(blindPlayerView !== undefined ? { blind_player_view: blindPlayerView } : {}),
   };
 }
 
@@ -492,9 +560,15 @@ export async function inspectWorldDir(rootDir: string): Promise<InspectResult> {
     effectiveState = mergeEffectiveWorldState(baseMap, report);
   }
 
+  const effectiveTier = manifest ? getEffectiveDifficultyTier(manifest) : DEFAULT_DIFFICULTY_TIER;
+  const blindStatus = resolveBlindModeStatus(manifest);
+
   return {
     root_dir: rootDir,
     manifest_stage: manifest?.stage ?? null,
+    difficulty_tier: effectiveTier,
+    immersion_name: TIER_TO_IMMERSION[effectiveTier],
+    blind_mode: blindStatus.active,
     base_map_id: baseMap?.base_map_id ?? null,
     decision_count: decisionCount,
     active_memory_count: activeMemoryCount,
@@ -502,6 +576,36 @@ export async function inspectWorldDir(rootDir: string): Promise<InspectResult> {
     receipt_count: receipts.length,
     effective_state: effectiveState,
   };
+}
+
+/**
+ * CLI-facing inspect helper enforcing Blind Mode (`oq_2`, `oq_3`):
+ * returns strictly `BlindPlayerWorldView` (hiding canon, counts, IDs, receipts,
+ * and lock metadata) when Blind Mode is enabled by creator or player opt-in.
+ */
+export async function inspectWorldDirForCli(
+  rootDir: string,
+  options?: InspectOptions,
+): Promise<InspectResult | BlindPlayerWorldView> {
+  const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(rootDir) });
+  const manifest = await store.readManifest();
+  const blindOpts =
+    options?.playerBlindOptIn !== undefined ? { playerOptIn: options.playerBlindOptIn } : undefined;
+  const blindStatus = resolveBlindModeStatus(manifest, blindOpts);
+  if (blindStatus.opt_in_blocked) {
+    throw new Error(
+      'Player blind-mode opt-in is disabled by creator manifest (allow_player_opt_in: false)',
+    );
+  }
+  if (blindStatus.active) {
+    return projectBlindPlayerWorldView({
+      manifest,
+      ...(blindOpts ?? {}),
+      ...(options?.blindTitle !== undefined ? { overrideTitle: options.blindTitle } : {}),
+      ...(options?.blindBlurb !== undefined ? { overrideBlurb: options.blindBlurb } : {}),
+    });
+  }
+  return inspectWorldDir(rootDir);
 }
 
 export async function rollbackByReceipt(
@@ -569,7 +673,10 @@ export async function rollbackByIndex(rootDir: string, upToIndex: number): Promi
   };
 }
 
-export async function exportWorldSnapshot(rootDir: string): Promise<FileSystemWorldSnapshot> {
+export async function exportWorldSnapshot(
+  rootDir: string,
+  options?: BlindExportOptions,
+): Promise<FileSystemWorldSnapshot> {
   const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(rootDir) });
-  return store.exportSnapshot();
+  return store.exportSnapshot(options);
 }

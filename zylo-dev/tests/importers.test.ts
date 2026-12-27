@@ -9,6 +9,7 @@ import { deflateSync } from 'node:zlib';
 import { FileSystemPcmStore } from 'zylo-core';
 import {
   MAX_IMPORT_FILE_BYTES,
+  MAX_IMPORT_TOTAL_BYTES,
   MAX_IMPORT_NODES,
   MAX_MARKDOWN_DEPTH,
   MAX_MARKDOWN_FILES,
@@ -984,6 +985,39 @@ describe('zylo-dev ac_2 Adversarial Red-Team & Proven Limits', () => {
         assert.strictEqual(res.code, 1, `Expected exit 1 for ${JSON.stringify(argv)}`);
         assert.strictEqual(JSON.parse(res.stderr).ok, false);
       }
+    });
+  });
+
+  it('proves the 64 MiB cumulative wiki dump cap (MAX_IMPORT_TOTAL_BYTES) throws IMPORT_TOO_LARGE and aborts before mutating the target', async () => {
+    await withTempDir(async (tmp) => {
+      const wikiDir = path.join(tmp, 'wiki');
+      await fs.mkdir(wikiDir, { recursive: true });
+
+      const maxFile = MAX_IMPORT_FILE_BYTES; // 16 MiB per-file cap
+
+      // 4 files at 16 MiB plus a 1-byte 5th file = 64 MiB + 1 byte, which exceeds the 64 MiB cap.
+      const cumulative = maxFile * 4 + 1;
+      assert.ok(cumulative > MAX_IMPORT_TOTAL_BYTES, `cumulative ${cumulative} must exceed cap ${MAX_IMPORT_TOTAL_BYTES}`);
+
+      // Build a single ASCII line of exactly maxFile bytes (pure ASCII => char length === byte length).
+      const line = Buffer.alloc(maxFile, 0x20); // 16 MiB of spaces
+      line[maxFile - 1] = 0x0a; // trailing newline
+      const big = line.toString('utf8');
+
+      // 4 files of exactly 16 MiB -> cumulative exactly 64 MiB (not over the cap).
+      for (let i = 0; i < 4; i++) {
+        await fs.writeFile(path.join(wikiDir, `part_${String(i).padStart(2, '0')}.md`), big);
+      }
+      // 5th file of 1 byte -> cumulative 64 MiB + 1 byte -> exceeds the cap.
+      await fs.writeFile(path.join(wikiDir, 'part_04.md'), '# x');
+
+      const outDir = path.join(tmp, 'too-big-world');
+      await assert.rejects(
+        () => importWorld({ source: wikiDir, dir: outDir }),
+        (err: unknown) => err instanceof ZyloDevError && err.code === 'IMPORT_TOO_LARGE',
+      );
+      // Import aborted during detectAndParseSource, before any target mutation: dir never created.
+      await assert.rejects(() => fs.access(outDir), (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT');
     });
   });
 });

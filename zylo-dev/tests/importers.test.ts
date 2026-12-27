@@ -16,6 +16,7 @@ import {
   MAX_PNG_CHUNKS,
   MAX_PNG_DECOMPRESSED_BYTES,
   PNG_SIGNATURE,
+  readImportTextFileNoFollow,
   ZyloDevError,
   checkWorld,
   computeCrc32,
@@ -1018,6 +1019,146 @@ describe('zylo-dev ac_2 Adversarial Red-Team & Proven Limits', () => {
       );
       // Import aborted during detectAndParseSource, before any target mutation: dir never created.
       await assert.rejects(() => fs.access(outDir), (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT');
+    });
+  });
+
+  it('boundary: JSON nesting depth exactly at MAX_IMPORT_JSON_DEPTH (32) is accepted; 33 is rejected', async () => {
+    await withTempDir(async (tmp) => {
+      // Deepest primitive at depth 32: accepted (only depth > 32 is rejected).
+      let deep32 = '1';
+      for (let i = 0; i < 31; i++) deep32 = `{"a":${deep32}}`;
+      const deep32Path = path.join(tmp, 'deep32.json');
+      await fs.writeFile(deep32Path, `{"name":"D32","description":"x","extensions":${deep32}}`);
+      const res32 = await importWorld({ source: deep32Path, dir: path.join(tmp, 'd32-world'), format: 'st-card', dryRun: true });
+      assert.strictEqual(res32.ok, true);
+      assert.ok(!res32.provenance.warnings.some((w) => w.code === 'MAX_DEPTH'), 'depth 32 must not trigger MAX_DEPTH');
+
+      // Deepest primitive at depth 33: rejected at the true boundary.
+      let deep33 = '1';
+      for (let i = 0; i < 32; i++) deep33 = `{"a":${deep33}}`;
+      const deep33Path = path.join(tmp, 'deep33.json');
+      await fs.writeFile(deep33Path, `{"name":"D33","description":"x","extensions":${deep33}}`);
+      await assert.rejects(
+        () => importWorld({ source: deep33Path, format: 'st-card', dryRun: true }),
+        (err: unknown) => err instanceof ZyloDevError && err.code === 'MAX_DEPTH',
+      );
+    });
+  });
+
+  it('boundary: PNG cumulative decompression exactly at MAX_PNG_DECOMPRESSED_BYTES (16 MiB) is accepted; over budget is rejected', async () => {
+    const cardB64 = b64Json({ name: 'Boundary', description: 'Ok', first_mes: 'hi' });
+
+    // Exactly 16 MiB decompressed in one zTXt chunk, then a tEXt chara (no further decompression).
+    const atLimitText = 'A'.repeat(MAX_PNG_DECOMPRESSED_BYTES);
+    const atLimitPng = buildSyntheticPng([makeZtxtChunk('note', atLimitText), makeTextChunk('chara', cardB64)]);
+    const atRes = extractPngCharacterCardData(atLimitPng, 'at_limit.png');
+    assert.strictEqual(atRes.totalDecompressedBytes, MAX_PNG_DECOMPRESSED_BYTES);
+
+    // One chunk over budget: rejected.
+    const overText = 'A'.repeat(MAX_PNG_DECOMPRESSED_BYTES + 1024);
+    const overPng = buildSyntheticPng([makeZtxtChunk('note', overText), makeTextChunk('chara', cardB64)]);
+    assert.throws(
+      () => extractPngCharacterCardData(overPng, 'over.png'),
+      (err: unknown) => err instanceof ZyloDevError && err.code === 'PNG_DECOMPRESSION_LIMIT',
+    );
+  });
+
+  it('boundary: PNG chunk count exactly at MAX_PNG_CHUNKS (10,000) is accepted; 10,001 is rejected', async () => {
+    const charaChunk = makeTextChunk('chara', b64Json({ name: 'Boundary', description: 'Ok', first_mes: 'hi' }));
+    const filler = makeTextChunk('filler', 'x');
+
+    // buildSyntheticPng adds IHDR and IEND automatically, so my chunks are the data chunks between them.
+    // Exactly 10,000 total chunks: IHDR + 9,997 filler + chara + IEND = 9,998 data chunks.
+    const atLimitChunks: Buffer[] = [];
+    for (let i = 0; i < 9997; i++) atLimitChunks.push(filler);
+    atLimitChunks.push(charaChunk);
+    assert.strictEqual(atLimitChunks.length, 9_998);
+    const atRes = extractPngCharacterCardData(buildSyntheticPng(atLimitChunks), 'at_limit_chunks.png');
+    assert.strictEqual(atRes.totalChunks, 10_000);
+
+    // 10,001 total chunks: IHDR + 9,998 filler + chara + IEND = 9,999 data chunks.
+    const overChunks: Buffer[] = [];
+    for (let i = 0; i < 9998; i++) overChunks.push(filler);
+    overChunks.push(charaChunk);
+    assert.strictEqual(overChunks.length, 9_999);
+    assert.throws(
+      () => extractPngCharacterCardData(buildSyntheticPng(overChunks), 'over_chunks.png'),
+      (err: unknown) => err instanceof ZyloDevError && err.code === 'PNG_TOO_MANY_CHUNKS',
+    );
+  });
+
+  it('boundary: Markdown directory with exactly MAX_MARKDOWN_FILES (500) files and recursion depth exactly MAX_MARKDOWN_DEPTH (10) are accepted', async () => {
+    await withTempDir(async (tmp) => {
+      // Exactly 500 markdown files in one directory.
+      const manyDir = path.join(tmp, 'md-500');
+      await fs.mkdir(manyDir);
+      await Promise.all(
+        Array.from({ length: MAX_MARKDOWN_FILES }, (_, i) =>
+          fs.writeFile(path.join(manyDir, `f${String(i).padStart(4, '0')}.md`), `# File ${i}\nBody ${i}\n`),
+        ),
+      );
+      const res500 = await importWorld({ source: manyDir, dir: path.join(tmp, 'md500-world'), format: 'markdown', dryRun: true });
+      assert.strictEqual(res500.ok, true);
+      assert.strictEqual(res500.provenance.source_subformat, 'markdown_directory');
+
+      // Exactly depth 10: accepted (walk rejects only depth > 10).
+      let deepDir = path.join(tmp, 'md-depth10');
+      for (let i = 0; i < MAX_MARKDOWN_DEPTH; i++) {
+        deepDir = path.join(deepDir, `d${i}`);
+      }
+      await fs.mkdir(deepDir, { recursive: true });
+      await fs.writeFile(path.join(deepDir, 'leaf.md'), '# Leaf at depth 10\n');
+      const res10 = await importWorld({ source: path.join(tmp, 'md-depth10'), dir: path.join(tmp, 'md-depth10-world'), format: 'markdown', dryRun: true });
+      assert.strictEqual(res10.ok, true);
+    });
+  });
+
+  it('boundary: Lorebook with exactly MAX_IMPORT_NODES (5,000) entries imports OK; 5,001 is rejected', async () => {
+    await withTempDir(async (tmp) => {
+      // Exactly 5,000 entries: accepted.
+      const atLimitPath = path.join(tmp, 'at_limit_lore.json');
+      const atEntries = Array.from({ length: MAX_IMPORT_NODES }, (_, i) => ({
+        name: `E${i}`,
+        keys: [`k${i}`],
+        content: 'x',
+      }));
+      await fs.writeFile(atLimitPath, JSON.stringify({ entries: atEntries }));
+      const res = await importWorld({ source: atLimitPath, dir: path.join(tmp, 'lore5000-world'), format: 'lorebook', dryRun: true });
+      assert.strictEqual(res.ok, true);
+      assert.strictEqual(res.provenance.node_counts.total, MAX_IMPORT_NODES);
+
+      // 5,001 entries: rejected at the true boundary.
+      const overLimitPath = path.join(tmp, 'over_limit_lore.json');
+      const overEntries = Array.from({ length: MAX_IMPORT_NODES + 1 }, (_, i) => ({
+        name: `E${i}`,
+        keys: [`k${i}`],
+        content: 'x',
+      }));
+      await fs.writeFile(overLimitPath, JSON.stringify({ entries: overEntries }));
+      await assert.rejects(
+        () => importWorld({ source: overLimitPath, format: 'lorebook', dryRun: true }),
+        (err: unknown) => err instanceof ZyloDevError && err.code === 'TOO_MANY_NODES',
+      );
+    });
+  });
+
+  it('boundary: file read exactly at MAX_IMPORT_FILE_BYTES (16 MiB) is accepted; one byte over is rejected', async () => {
+    await withTempDir(async (tmp) => {
+      // Exactly 16 MiB: accepted at the read boundary.
+      const atLimitPath = path.join(tmp, 'at_limit.txt');
+      await fs.writeFile(atLimitPath, Buffer.alloc(MAX_IMPORT_FILE_BYTES, 0x20));
+      const atText = await readImportTextFileNoFollow(atLimitPath, 'at_limit.txt', MAX_IMPORT_FILE_BYTES);
+      assert.strictEqual(atText.length, MAX_IMPORT_FILE_BYTES);
+
+      // One byte over: rejected.
+      const overLimitPath = path.join(tmp, 'over_limit.txt');
+      const fh = await fs.open(overLimitPath, 'w');
+      await fh.truncate(MAX_IMPORT_FILE_BYTES + 1);
+      await fh.close();
+      await assert.rejects(
+        () => readImportTextFileNoFollow(overLimitPath, 'over_limit.txt', MAX_IMPORT_FILE_BYTES),
+        (err: unknown) => err instanceof ZyloDevError && err.code === 'FILE_TOO_LARGE',
+      );
     });
   });
 });

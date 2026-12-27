@@ -1,0 +1,34 @@
+// gothic-encounters — G1 corpus (Dracula 1897 novel canon). Structured Perchance export.
+output
+  [time]. [place]. [event] [omen]
+
+time
+  Midnight
+  The hour before dawn
+  Dusk, with the sun bleeding into the sea
+
+place
+  The churchyard at Whitby, above the harbour
+  The Borgo Pass, where the road forks toward the castle
+  The ruins of Carfax Abbey
+  Aboard the Demeter, somewhere off the Dogger Bank
+
+event
+  [creature] [action]
+  A coach with no driver [action]
+
+creature
+  A great bat
+  A wolf, escaped from the zoo
+  A figure in white, bending over a sleeping child
+  The Count himself, young and strong today
+
+action
+  circles the abbey ruins
+  waits where the path narrows
+  vanishes when the crucifix is raised
+
+omen
+  The dogs will not stop howling.
+  Garlic flowers hang at every window.
+  Somewhere, a box of earth is being counted.

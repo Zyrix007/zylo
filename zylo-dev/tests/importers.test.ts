@@ -1142,6 +1142,69 @@ describe('zylo-dev ac_2 Adversarial Red-Team & Proven Limits', () => {
     });
   });
 
+  it('g1_c happy path: init -> import all 4 Dracula corpus formats -> check --strict exit 0; corruption -> structured diagnostics', async () => {
+    await withTempDir(async (tmp) => {
+      const corpusRoot = path.resolve(import.meta.dirname, '..', 'tests', '__g1_corpus__');
+
+      const minaCard = path.join(corpusRoot, 'cards', 'mina-murray.v2.json');
+      const draculaCard = path.join(corpusRoot, 'cards', 'count-dracula.v3.json');
+      const perchanceTxt = path.join(corpusRoot, 'perchance', 'gothic-encounters.txt');
+      const wikiDir = path.join(corpusRoot, 'wiki');
+
+      // 1. Init base world (sandbox preset, immersive world for wiki)
+      const baseDir = path.join(tmp, 'g1-base');
+      await initWorld({ dir: baseDir, preset: 'immersive_world' });
+      const baseCheck = await checkWorld(baseDir, { strict: true });
+      assert.strictEqual(baseCheck.ok, true, `base check failed: ${JSON.stringify(baseCheck.issues)}`);
+
+      // 2. Import each of the 4 corpus formats into its own world dir, then check --strict.
+      const imports = [
+        { name: 'st-card-v2-mina', source: minaCard, format: 'st-card' as const },
+        { name: 'st-card-v3-dracula', source: draculaCard, format: 'st-card' as const },
+        { name: 'perchance', source: perchanceTxt, format: 'perchance' as const },
+        { name: 'markdown-wiki', source: wikiDir, format: 'markdown' as const },
+      ];
+
+      for (const imp of imports) {
+        const worldDir = path.join(tmp, `g1-${imp.name}`);
+        const res = await importWorld({ source: imp.source, dir: worldDir, format: imp.format });
+        assert.strictEqual(res.ok, true, `${imp.name}: import returned ok=false`);
+        assert.strictEqual(res.source_format, imp.format, `${imp.name}: unexpected source_format`);
+        assert.ok(
+          res.base_map.nodes && Object.keys(res.base_map.nodes).length > 0,
+          `${imp.name}: imported zero nodes`,
+        );
+        assert.ok(res.provenance.base_map_id, `${imp.name}: missing base_map_id`);
+        assert.ok(res.provenance.manifest_id, `${imp.name}: missing manifest_id`);
+
+        // Core world files exist after import
+        const manifestPath = path.join(worldDir, 'manifest.json');
+        const baseMapPath = path.join(worldDir, 'base_map.json');
+        const reportPath = path.join(worldDir, 'import_report.json');
+        await fs.access(manifestPath);
+        await fs.access(baseMapPath);
+        await fs.access(reportPath);
+
+        const chk = await checkWorld(worldDir, { strict: true });
+        assert.strictEqual(chk.ok, true, `${imp.name}: check --strict failed: ${JSON.stringify(chk.issues)}`);
+      }
+
+      // 3. Immutability: re-importing into a non-empty dir without --force is rejected
+      await assert.rejects(
+        () => importWorld({ source: minaCard, dir: path.join(tmp, 'g1-st-card-v2-mina'), format: 'st-card' }),
+        (err: unknown) => err instanceof ZyloDevError && err.code === 'WORLD_DIR_NOT_EMPTY',
+      );
+
+      // 4. Corruption -> structured non-zero diagnostics (INVALID_JSON, not a generic throw)
+      const corruptCard = path.join(tmp, 'corrupt.json');
+      await fs.writeFile(corruptCard, '{not valid json');
+      await assert.rejects(
+        () => importWorld({ source: corruptCard, format: 'st-card', dryRun: true }),
+        (err: unknown) => err instanceof ZyloDevError && err.code === 'INVALID_JSON'
+      );
+    });
+  });
+
   it('boundary: file read exactly at MAX_IMPORT_FILE_BYTES (16 MiB) is accepted; one byte over is rejected', async () => {
     await withTempDir(async (tmp) => {
       // Exactly 16 MiB: accepted at the read boundary.

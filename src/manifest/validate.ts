@@ -1,4 +1,7 @@
 import {
+  MAX_BLIND_WARNING_GATES,
+  MIN_BLIND_WARNING_GATES,
+  ZYLO_BLIND_REVEAL_TRIGGER_KINDS,
   ZYLO_BOUNDARY_ANALYZER_KEYS,
   ZYLO_CANON_ADHERENCE_LEVELS,
   ZYLO_CHECKPOINT_TRIGGER_MODES,
@@ -92,6 +95,26 @@ export const BLIND_MODE_KEYS: ReadonlySet<string> = new Set([
   'blurb',
   'allow_player_opt_in',
   'persist_on_export',
+  'warning_gates',
+  'reveal_rules',
+]);
+
+export const BLIND_WARNING_GATE_KEYS: ReadonlySet<string> = new Set([
+  'gate_id',
+  'step_index',
+  'title',
+  'warning',
+  'acknowledge_label',
+]);
+
+export const BLIND_REVEAL_RULE_KEYS: ReadonlySet<string> = new Set([
+  'reveal_id',
+  'trigger_kind',
+  'trigger_ref',
+  'label',
+  'summary',
+  'target_path',
+  'node_id',
 ]);
 
 export const SOURCE_AND_DEPTH_KEYS: ReadonlySet<string> = new Set(['origin', 'adherence']);
@@ -540,6 +563,120 @@ export function validateRulesetManifest(
         optionalNonEmptyString(blindMode, 'blurb', 'blind_mode', issues);
         optionalBoolean(blindMode, 'allow_player_opt_in', 'blind_mode', issues);
         optionalBoolean(blindMode, 'persist_on_export', 'blind_mode', issues);
+
+        if (hasOwn(blindMode, 'warning_gates')) {
+          const gates = blindMode['warning_gates'];
+          if (!Array.isArray(gates)) {
+            issues.push({
+              path: 'blind_mode.warning_gates',
+              code: 'INVALID_TYPE',
+              message: 'Expected array of warning gate objects',
+            });
+          } else {
+            if (gates.length < MIN_BLIND_WARNING_GATES || gates.length > MAX_BLIND_WARNING_GATES) {
+              issues.push({
+                path: 'blind_mode.warning_gates',
+                code: 'OUT_OF_RANGE',
+                message: `warning_gates must contain between ${MIN_BLIND_WARNING_GATES} and ${MAX_BLIND_WARNING_GATES} sequential steps`,
+              });
+            }
+            const seenGateIds = new Set<string>();
+            for (let i = 0; i < gates.length; i++) {
+              const gate = gates[i];
+              const gPath = `blind_mode.warning_gates[${i}]`;
+              if (!isPlainObject(gate)) {
+                issues.push({
+                  path: gPath,
+                  code: 'INVALID_TYPE',
+                  message: 'Expected plain warning gate object',
+                });
+                continue;
+              }
+              checkAllowedKeys(gate, BLIND_WARNING_GATE_KEYS, gPath, issues);
+              requireNonEmptyString(gate, 'gate_id', gPath, issues);
+              const gateId = typeof gate['gate_id'] === 'string' ? gate['gate_id'] : null;
+              if (gateId !== null && gateId.trim().length > 0) {
+                if (seenGateIds.has(gateId)) {
+                  issues.push({
+                    path: `${gPath}.gate_id`,
+                    code: 'CROSS_FIELD_INVARIANT',
+                    message: `Duplicate gate_id "${gateId}"`,
+                  });
+                }
+                seenGateIds.add(gateId);
+              }
+              const step = requirePositiveSafeInt(gate, 'step_index', gPath, issues);
+              if (step !== null) {
+                if (step > MAX_BLIND_WARNING_GATES) {
+                  issues.push({
+                    path: `${gPath}.step_index`,
+                    code: 'OUT_OF_RANGE',
+                    message: `step_index must be <= ${MAX_BLIND_WARNING_GATES}`,
+                  });
+                } else if (step !== i + 1) {
+                  issues.push({
+                    path: `${gPath}.step_index`,
+                    code: 'CROSS_FIELD_INVARIANT',
+                    message: `warning_gates must be strictly sequential 1..${gates.length}; expected step_index ${i + 1}, got ${step}`,
+                  });
+                }
+              }
+              requireNonEmptyString(gate, 'title', gPath, issues);
+              requireNonEmptyString(gate, 'warning', gPath, issues);
+              optionalNonEmptyString(gate, 'acknowledge_label', gPath, issues);
+            }
+          }
+        }
+
+        if (hasOwn(blindMode, 'reveal_rules')) {
+          const rules = blindMode['reveal_rules'];
+          if (!Array.isArray(rules)) {
+            issues.push({
+              path: 'blind_mode.reveal_rules',
+              code: 'INVALID_TYPE',
+              message: 'Expected array of reveal rule objects',
+            });
+          } else {
+            const seenRevealIds = new Set<string>();
+            for (let i = 0; i < rules.length; i++) {
+              const rule = rules[i];
+              const rPath = `blind_mode.reveal_rules[${i}]`;
+              if (!isPlainObject(rule)) {
+                issues.push({
+                  path: rPath,
+                  code: 'INVALID_TYPE',
+                  message: 'Expected plain reveal rule object',
+                });
+                continue;
+              }
+              checkAllowedKeys(rule, BLIND_REVEAL_RULE_KEYS, rPath, issues);
+              requireNonEmptyString(rule, 'reveal_id', rPath, issues);
+              const revealId = typeof rule['reveal_id'] === 'string' ? rule['reveal_id'] : null;
+              if (revealId !== null && revealId.trim().length > 0) {
+                if (seenRevealIds.has(revealId)) {
+                  issues.push({
+                    path: `${rPath}.reveal_id`,
+                    code: 'CROSS_FIELD_INVARIANT',
+                    message: `Duplicate reveal_id "${revealId}"`,
+                  });
+                }
+                seenRevealIds.add(revealId);
+              }
+              requireEnum(
+                rule,
+                'trigger_kind',
+                ZYLO_BLIND_REVEAL_TRIGGER_KINDS,
+                rPath,
+                issues,
+              );
+              requireNonEmptyString(rule, 'trigger_ref', rPath, issues);
+              requireNonEmptyString(rule, 'label', rPath, issues);
+              requireNonEmptyString(rule, 'summary', rPath, issues);
+              optionalNonEmptyString(rule, 'target_path', rPath, issues);
+              optionalNonEmptyString(rule, 'node_id', rPath, issues);
+            }
+          }
+        }
       }
     }
   }

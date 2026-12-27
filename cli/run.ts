@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs/promises';
 import {
+  MAX_BLIND_WARNING_GATES,
+  MIN_BLIND_WARNING_GATES,
   parseDifficultyTier,
   type ZyloDifficultyTier,
 } from '../src/index.js';
 import {
+  acknowledgeBlindGateCli,
   exportWorldSnapshot,
+  getBlindGateAuditCli,
   inspectWorldDirForCli,
   rollbackByIndex,
   rollbackByReceipt,
@@ -22,6 +26,9 @@ const VALUE_FLAGS = new Set([
   '--immersion',
   '--blind-title',
   '--blurb',
+  '--blind-gates',
+  '--gate-id',
+  '--step',
 ]);
 
 const BOOLEAN_FLAGS = new Set([
@@ -83,6 +90,17 @@ function resolveRequestedTier(values: Map<string, string>): ZyloDifficultyTier |
   return undefined;
 }
 
+function parsePositiveBoundedInt(raw: string, flagName: string, min: number, max: number): number {
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`${flagName} must be an integer between ${min} and ${max}`);
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < min || n > max) {
+    throw new Error(`${flagName} must be an integer between ${min} and ${max}`);
+  }
+  return n;
+}
+
 async function main(): Promise<void> {
   const { values, booleans } = parseFlags(process.argv.slice(2));
   const mode = values.get('--mode') ?? 'dry-run';
@@ -93,6 +111,7 @@ async function main(): Promise<void> {
   const unlockBlind = booleans.has('--unlock-blind');
   const blindTitle = values.get('--blind-title');
   const blindBlurb = values.get('--blurb');
+  const blindGatesRaw = values.get('--blind-gates');
 
   if (!dir) {
     throw new Error('Missing required --dir <path> argument');
@@ -103,6 +122,9 @@ async function main(): Promise<void> {
   if ((blindTitle !== undefined || blindBlurb !== undefined) && !blindFlag && mode !== 'inspect') {
     throw new Error('--blind-title and --blurb require --blind or --spoiler-free');
   }
+  if (blindGatesRaw !== undefined && (!blindFlag || mode !== 'dry-run')) {
+    throw new Error('--blind-gates requires --mode dry-run with --blind or --spoiler-free');
+  }
 
   let output: unknown;
   switch (mode) {
@@ -110,11 +132,21 @@ async function main(): Promise<void> {
       if (unlockBlind) {
         throw new Error('--unlock-blind is only valid with --mode export');
       }
+      const blindGates =
+        blindGatesRaw !== undefined
+          ? parsePositiveBoundedInt(
+              blindGatesRaw,
+              '--blind-gates',
+              MIN_BLIND_WARNING_GATES,
+              MAX_BLIND_WARNING_GATES,
+            )
+          : undefined;
       output = await runDryRunScenario(dir, {
         ...(requestedTier !== undefined ? { difficultyTier: requestedTier } : {}),
         ...(blindFlag ? { blind: true } : {}),
         ...(blindTitle !== undefined ? { blindTitle } : {}),
         ...(blindBlurb !== undefined ? { blindBlurb } : {}),
+        ...(blindGates !== undefined ? { blindGates } : {}),
       });
       break;
     }
@@ -127,6 +159,31 @@ async function main(): Promise<void> {
         ...(blindTitle !== undefined ? { blindTitle } : {}),
         ...(blindBlurb !== undefined ? { blindBlurb } : {}),
       });
+      break;
+    }
+    case 'ack-gate': {
+      if (blindFlag || unlockBlind) {
+        throw new Error('Blind flags are not supported with --mode ack-gate');
+      }
+      const gateId = values.get('--gate-id');
+      const stepRaw = values.get('--step');
+      if (!gateId || stepRaw === undefined) {
+        throw new Error('ack-gate mode requires --gate-id <id> and --step <1-6>');
+      }
+      const step = parsePositiveBoundedInt(
+        stepRaw,
+        '--step',
+        MIN_BLIND_WARNING_GATES,
+        MAX_BLIND_WARNING_GATES,
+      );
+      output = await acknowledgeBlindGateCli(dir, gateId, step);
+      break;
+    }
+    case 'gate-audit': {
+      if (blindFlag || unlockBlind) {
+        throw new Error('Blind flags are not supported with --mode gate-audit');
+      }
+      output = await getBlindGateAuditCli(dir);
       break;
     }
     case 'rollback': {
@@ -162,7 +219,9 @@ async function main(): Promise<void> {
       break;
     }
     default: {
-      throw new Error(`Unknown --mode "${mode}". Expected: dry-run | inspect | rollback | export`);
+      throw new Error(
+        `Unknown --mode "${mode}". Expected: dry-run | inspect | ack-gate | gate-audit | rollback | export`,
+      );
     }
   }
 

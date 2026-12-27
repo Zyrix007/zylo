@@ -54,13 +54,13 @@ For one-flag presets instead of tuning every dial by hand, Zylo maps named immer
 | `L4` | **Strict Bible** (`strict`) | `very_high` | `low` (silent drift rejected; explicit what-if required) | `scene_level` (`strict`) | `deep` | `episode_strict` |
 | `L5` | **The Matrix** (`matrix`) | `maximum` | `zero` (every turn checked; zero silent drift) | `continuous` (`strict`, relevance filter off) | `total` | `engine_controlled` |
 
-#### Blind Mode (Spoiler-Free Mode)
+#### 3-Layer Blind Mode (Spoiler-Free Mode)
 Creators or importers can hide original canon details from players while keeping the full immutable **Base Map** intact internally for validation, crystallization, and divergence tracking:
 
-- **Title + blurb storage:** Stored in `manifest.json` under `blind_mode` (`enabled`, `title`, `blurb`, `allow_player_opt_in`, `persist_on_export`). If `title` or `blurb` is omitted, player views fall back to neutral placeholders—never `manifest.name`, `manifest.description`, or `base_map.title`.
-- **Dual-projection filtering:** Player-facing blind views omit Base Map nodes, raw canon values, `previous_value`, `target_path`, internal IDs (`bmap_`, `dec_`, `mem_`, `rcpt_`), receipts, hidden counts, and lock metadata (`receipts_visible: false`, `lock_visible: false`).
-- **Export persistence:** Exports stay blind-redacted by default (`persist_on_export: true`, `blind_redacted: true`, stripping `base_map`, `decisions`, `memories`, `episodes`, `receipts`, `id`, `name`, `description`, and `style_module`). Creators may explicitly unlock an unredacted export with `--unlock-blind` (`creatorUnlock: true`).
-- **Player opt-in:** Players may opt into spoiler-free view or export on non-blind worlds via `--blind` / `--spoiler-free` (`playerOptIn: true`) without mutating `manifest.json` or `base_map.json`, unless the creator explicitly sets `allow_player_opt_in: false`.
+- **Layer 1 — Choice (Default Off):** Stored in `manifest.json` under `blind_mode` (`enabled`, `title`, `blurb`, `allow_player_opt_in`, `persist_on_export`). If `title` or `blurb` is omitted, player views fall back to neutral placeholders—never `manifest.name`, `manifest.description`, or `base_map.title`. Players may also opt into spoiler-free view or export on non-blind worlds via `--blind` / `--spoiler-free` (`playerOptIn: true`) without mutating `manifest.json` or `base_map.json`, unless the creator explicitly sets `allow_player_opt_in: false`.
+- **Layer 2 — Sequential Warning Gates (Soft Lock):** Creators can attach `1`–`6` sequential `warning_gates` (recommended `2`–`3`) that must be acknowledged **strictly in order** before Blind Mode can be lifted. Each acknowledgement writes an auditable `zylo_blind_gate_ack_v1` decision and receipt to `PcmStore`. Out-of-order (`OUT_OF_ORDER_GATE`) and duplicate (`DUPLICATE_GATE_ACK`) requests fail with zero writes; unacked or forged/reused receipts fail export unlocks (`BLIND_GATE_LOCKED` / `BLIND_GATE_RECEIPT_MISSING`). Player views expose only `next_gate` (never future gates or receipt IDs), while the audit view (`--mode gate-audit`) shows full step status and receipt IDs.
+- **Layer 3 — Progressive Reveals:** Creators can attach `reveal_rules` tied to `crystallization`, `milestone`, or `event` triggers (`scene_change.to_scene_id`, `episode_closed.episode_id`, `world_delta.target_path` / `delta_id`, `micro_checkpoint.checkpoint_id`). Locked rules stay completely hidden from player views and are stripped from redacted exports; when a beat triggers in play, the engine auto-unlocks only the safe `{ label, summary, discovered_turn? }` entry with zero internal IDs or target paths.
+- **Dual-projection & export persistence:** Player-facing blind views omit Base Map nodes, raw canon values, `previous_value`, `target_path`, internal IDs (`bmap_`, `dec_`, `mem_`, `rcpt_`), receipts, hidden counts, and lock metadata (`receipts_visible: false`, `lock_visible: false`). Exports stay blind-redacted by default (`persist_on_export: true`, `blind_redacted: true`, stripping `reveal_rules`, `base_map`, `decisions`, `memories`, `episodes`, `receipts`, `id`, `name`, `description`, and `style_module` while preserving `warning_gates`). Creators may explicitly unlock an unredacted export with `--unlock-blind` (`creatorUnlock: true`) once all Layer 2 gates are acknowledged.
 
 ### 4. Adaptive Episodes, Two-Speed Boundary Analysis, Aftermath & What-If Forking
 Continuous play is grouped into **Episodes** sourced through a 3-tier priority cascade (user-authored blueprints → lorebook/imported material → engine-generated fallbacks):
@@ -130,8 +130,8 @@ node dist-cli/cli/run.js --mode dry-run --dir ./tmp-world
 node dist-cli/cli/run.js --mode dry-run --dir ./tmp-world --difficulty L4
 node dist-cli/cli/run.js --mode dry-run --dir ./tmp-world --immersion matrix
 
-# Create a Blind Mode (spoiler-free) world with creator title + blurb
-node dist-cli/cli/run.js --mode dry-run --dir ./tmp-blind --blind \
+# Create a Blind Mode (spoiler-free) world with creator title + blurb and optional 1–6 warning gates
+node dist-cli/cli/run.js --mode dry-run --dir ./tmp-blind --blind --blind-gates 3 \
   --blind-title "Letters from the Eastern Road" \
   --blurb "A quiet business assignment begins abroad. Discover the truth through play."
 
@@ -140,12 +140,20 @@ node dist-cli/cli/run.js --mode dry-run --dir ./tmp-blind --blind \
 node dist-cli/cli/run.js --mode inspect --dir ./tmp-world
 node dist-cli/cli/run.js --mode inspect --dir ./tmp-world --spoiler-free
 
+# Acknowledge Layer 2 warning gates strictly in order (receipt IDs omitted from player output)
+node dist-cli/cli/run.js --mode ack-gate --dir ./tmp-blind --gate-id gate_1 --step 1
+node dist-cli/cli/run.js --mode ack-gate --dir ./tmp-blind --gate-id gate_2 --step 2
+node dist-cli/cli/run.js --mode ack-gate --dir ./tmp-blind --gate-id gate_3 --step 3
+
+# Audit-only Layer 2 gate status including recorded receipt IDs
+node dist-cli/cli/run.js --mode gate-audit --dir ./tmp-blind
+
 # Roll back to a specific receipt or pure Base Map state (-1)
 node dist-cli/cli/run.js --mode rollback --dir ./tmp-world --receipt <receipt-id>
 node dist-cli/cli/run.js --mode rollback --dir ./tmp-world --up-to-index -1
 
 # Export a portable single-file world snapshot (JSON)
-# Blind worlds stay redacted by default; pass --unlock-blind for an explicit unredacted creator export
+# Blind worlds stay redacted by default; pass --unlock-blind once all warning gates are acknowledged
 node dist-cli/cli/run.js --mode export --dir ./tmp-blind --out ./blind-snapshot.json
 node dist-cli/cli/run.js --mode export --dir ./tmp-blind --unlock-blind --out ./creator-snapshot.json
 ```
@@ -187,7 +195,7 @@ npm run build:tests # compiles core test suite -> dist-test/
 npm test            # full build + core and zylo-dev test suites
 ```
 
-Expected: **`232` tests passing across `68` suites, `0` failed** (`194` tests / `59` suites in `zylo-core`, `38` tests / `9` suites in `zylo-dev`, Node `v22.23.5`).
+Expected: **`242` tests passing across `70` suites, `0` failed** (`204` tests / `61` suites in `zylo-core`, `38` tests / `9` suites in `zylo-dev`, Node `v22.23.5`).
 
 ---
 

@@ -215,12 +215,52 @@ export interface ZyloImmersionPolicy {
   readonly pacing_source: ZyloPacingSource;
 }
 
+export const MIN_BLIND_WARNING_GATES = 1 as const;
+export const MAX_BLIND_WARNING_GATES = 6 as const;
+export const RECOMMENDED_BLIND_WARNING_GATES = [2, 3] as const;
+
+export const ZYLO_BLIND_REVEAL_TRIGGER_KINDS = [
+  'crystallization',
+  'milestone',
+  'event',
+] as const;
+
+export type ZyloBlindRevealTriggerKind = (typeof ZYLO_BLIND_REVEAL_TRIGGER_KINDS)[number];
+
+/**
+ * Layer 2 (Gates): sequential creator warning step that must be acknowledged
+ * in strict order (1..N, recorded in PCM receipts) before lifting Blind Mode.
+ */
+export interface ZyloBlindWarningGate {
+  readonly gate_id: string;
+  readonly step_index: number;
+  readonly title: string;
+  readonly warning: string;
+  readonly acknowledge_label?: string;
+}
+
+/**
+ * Layer 3 (Reveals): condition-based progressive reveal unlocking safe
+ * player-facing canon text when a crystallization, milestone, or event occurs.
+ */
+export interface ZyloBlindRevealRule {
+  readonly reveal_id: string;
+  readonly trigger_kind: ZyloBlindRevealTriggerKind;
+  readonly trigger_ref: string;
+  readonly label: string;
+  readonly summary: string;
+  readonly target_path?: string;
+  readonly node_id?: string;
+}
+
 export interface ZyloBlindModeConfig {
   readonly enabled: boolean;
   readonly title?: string;
   readonly blurb?: string;
   readonly allow_player_opt_in?: boolean;
   readonly persist_on_export?: boolean;
+  readonly warning_gates?: readonly ZyloBlindWarningGate[];
+  readonly reveal_rules?: readonly ZyloBlindRevealRule[];
 }
 
 export interface ZyloRulesetManifest {

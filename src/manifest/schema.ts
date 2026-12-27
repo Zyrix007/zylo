@@ -1,4 +1,7 @@
 import {
+  MAX_BLIND_WARNING_GATES,
+  MIN_BLIND_WARNING_GATES,
+  ZYLO_BLIND_REVEAL_TRIGGER_KINDS,
   ZYLO_BOUNDARY_ANALYZER_KEYS,
   ZYLO_CANON_ADHERENCE_LEVELS,
   ZYLO_CHECKPOINT_TRIGGER_MODES,
@@ -53,6 +56,38 @@ const immersionPolicySchema = {
   },
 } as const;
 
+const blindWarningGateSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['gate_id', 'step_index', 'title', 'warning'],
+  properties: {
+    gate_id: nonEmptyString,
+    step_index: {
+      type: 'integer',
+      minimum: MIN_BLIND_WARNING_GATES,
+      maximum: MAX_BLIND_WARNING_GATES,
+    },
+    title: nonEmptyString,
+    warning: nonEmptyString,
+    acknowledge_label: nonEmptyString,
+  },
+} as const;
+
+const blindRevealRuleSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['reveal_id', 'trigger_kind', 'trigger_ref', 'label', 'summary'],
+  properties: {
+    reveal_id: nonEmptyString,
+    trigger_kind: { enum: [...ZYLO_BLIND_REVEAL_TRIGGER_KINDS] },
+    trigger_ref: nonEmptyString,
+    label: nonEmptyString,
+    summary: nonEmptyString,
+    target_path: nonEmptyString,
+    node_id: nonEmptyString,
+  },
+} as const;
+
 const blindModeSchema = {
   type: 'object',
   additionalProperties: false,
@@ -63,6 +98,16 @@ const blindModeSchema = {
     blurb: nonEmptyString,
     allow_player_opt_in: { type: 'boolean' },
     persist_on_export: { type: 'boolean' },
+    warning_gates: {
+      type: 'array',
+      minItems: MIN_BLIND_WARNING_GATES,
+      maxItems: MAX_BLIND_WARNING_GATES,
+      items: blindWarningGateSchema,
+    },
+    reveal_rules: {
+      type: 'array',
+      items: blindRevealRuleSchema,
+    },
   },
 } as const;
 

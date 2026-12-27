@@ -4,8 +4,10 @@ import type { ZyloRulesetManifest } from '../manifest/types.js';
 import { parseRulesetManifest } from '../manifest/validate.js';
 import { assertBaseMapImmutable, createBaseMap } from '../world/base-map.js';
 import {
+  deriveBlindGateProgressFromAudit,
   projectBlindExportSnapshot,
   type BlindExportOptions,
+  type BlindGateProgress,
   type BlindPlayerWorldView,
 } from '../world/blind.js';
 import { assertNoForbiddenKeys, deepCloneJson, isPlainObject } from '../world/shared.js';
@@ -1164,6 +1166,15 @@ export class FileSystemPcmStore implements PcmStore {
     const receipts = await this.readReceiptsInternal();
     const match = receipts.find((r) => r.id === safe);
     return match ? deepCloneJson(match) : null;
+  }
+
+  async readBlindGateProgress(): Promise<BlindGateProgress> {
+    const [manifest, decisions, receipts] = await Promise.all([
+      this.readManifest(),
+      this.readAllDecisions(),
+      this.readReceiptsInternal(),
+    ]);
+    return deriveBlindGateProgressFromAudit(manifest, decisions, receipts);
   }
 
   async exportSnapshot(options?: BlindExportOptions): Promise<FileSystemWorldSnapshot> {

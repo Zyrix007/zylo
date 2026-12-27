@@ -3,6 +3,7 @@ import {
   FileSystemPcmStore,
   RULESET_PRESETS,
   TIER_TO_IMMERSION,
+  acknowledgeBlindWarningGate,
   buildEpisodeClosePacket,
   commitOverlayEntry,
   createBaseMap,
@@ -12,6 +13,7 @@ import {
   createKernelLiveCounters,
   executeHandoffTrigger,
   executeWorkingNoteTriage,
+  getBlindGateAuditView,
   getEffectiveDifficultyTier,
   mergeEffectiveWorldState,
   parseDifficultyTier,
@@ -28,11 +30,13 @@ import {
   verifyEpisodeClosePacket,
   type BaseMap,
   type BlindExportOptions,
+  type BlindGateAuditView,
   type BlindPlayerWorldView,
   type CurrentReport,
   type EffectiveWorldState,
   type EpisodeClosePacket,
   type FileSystemWorldSnapshot,
+  type ZyloBlindWarningGate,
   type ZyloDifficultyTier,
   type ZyloEvent,
   type ZyloImmersionName,
@@ -49,12 +53,24 @@ export interface DryRunOptions {
   readonly blind?: boolean;
   readonly blindTitle?: string;
   readonly blindBlurb?: string;
+  readonly blindGates?: number;
 }
 
 export interface InspectOptions {
   readonly playerBlindOptIn?: boolean;
   readonly blindTitle?: string;
   readonly blindBlurb?: string;
+}
+
+export interface AckGateCliResult {
+  readonly ok: true;
+  readonly gate_id: string;
+  readonly step_index: number;
+  readonly total_gates: number;
+  readonly acknowledged_count: number;
+  readonly unlocked: boolean;
+  readonly remaining_gates: number;
+  readonly receipt_recorded: true;
 }
 
 export interface DryRunHarnessResult {
@@ -101,10 +117,59 @@ export interface RollbackResult {
   readonly effective_state: EffectiveWorldState;
 }
 
+function buildSampleWarningGates(count: number): readonly ZyloBlindWarningGate[] {
+  const templates: readonly { title: string; warning: string; ack: string }[] = [
+    {
+      title: 'Spoiler Warning',
+      warning: 'Lifting Blind Mode reveals hidden story canon intended to be discovered through play.',
+      ack: 'I understand spoilers will be visible',
+    },
+    {
+      title: 'Irreversible Discovery',
+      warning: 'Knowing the full Base Map upfront may reduce surprise and immersion in this session.',
+      ack: 'I accept reduced surprise',
+    },
+    {
+      title: 'Creator Soft Lock',
+      warning: 'Final confirmation: unlock creator canon view and unredacted snapshot exports.',
+      ack: 'Confirm final unlock',
+    },
+    {
+      title: 'Timeline Details Ahead',
+      warning: 'Unredacted views include future plot events and canonical endings.',
+      ack: 'Proceed to plot details',
+    },
+    {
+      title: 'Audit Records Ahead',
+      warning: 'Creator exports also include receipts and decision lineage records.',
+      ack: 'Proceed to audit records',
+    },
+    {
+      title: 'Final Unlock Confirmation',
+      warning: 'All creator warnings complete. Confirm to lift the Blind Mode soft lock.',
+      ack: 'Lift Blind Mode now',
+    },
+  ];
+  const out: ZyloBlindWarningGate[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = templates[i]!;
+    out.push({
+      gate_id: `gate_${i + 1}`,
+      step_index: i + 1,
+      title: t.title,
+      warning: t.warning,
+      acknowledge_label: t.ack,
+    });
+  }
+  return out;
+}
+
 function makeDemoManifest(options?: DryRunOptions): ZyloRulesetManifest {
   const tier = options?.difficultyTier
     ? parseDifficultyTier(options.difficultyTier)
     : DEFAULT_DIFFICULTY_TIER;
+  const warningGates =
+    options?.blindGates !== undefined ? buildSampleWarningGates(options.blindGates) : undefined;
   const blindConfig = options?.blind
     ? createBlindModeConfig({
         enabled: true,
@@ -114,6 +179,7 @@ function makeDemoManifest(options?: DryRunOptions): ZyloRulesetManifest {
           : { blurb: 'An evening begins with keys in hand. Discover the truth through play.' }),
         allow_player_opt_in: true,
         persist_on_export: true,
+        ...(warningGates !== undefined ? { warning_gates: warningGates } : {}),
       })
     : null;
   return resolveRulesetManifest(RULESET_PRESETS.immersive_world, {
@@ -598,14 +664,64 @@ export async function inspectWorldDirForCli(
     );
   }
   if (blindStatus.active) {
+    const gateProgress = await store.readBlindGateProgress();
     return projectBlindPlayerWorldView({
       manifest,
       ...(blindOpts ?? {}),
+      gateProgress,
       ...(options?.blindTitle !== undefined ? { overrideTitle: options.blindTitle } : {}),
       ...(options?.blindBlurb !== undefined ? { overrideBlurb: options.blindBlurb } : {}),
     });
   }
   return inspectWorldDir(rootDir);
+}
+
+/**
+ * Layer 2 (Gates): acknowledges the next sequential warning gate in order,
+ * persisting a PCM decision + receipt. Omits receipt IDs from the player reply.
+ */
+export async function acknowledgeBlindGateCli(
+  rootDir: string,
+  gateId: string,
+  stepIndex: number,
+): Promise<AckGateCliResult> {
+  const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(rootDir) });
+  const manifest = await store.readManifest();
+  if (!manifest) throw new Error('manifest.json not found in world directory');
+  const progress = await store.readBlindGateProgress();
+  const baseMap = await store.readBaseMap();
+  const ackRes = await acknowledgeBlindWarningGate({
+    pcmStore: store,
+    manifest,
+    progress,
+    gate_id: gateId,
+    step_index: stepIndex,
+    project_id: baseMap?.project_id ?? HARNESS_PROJECT_ID,
+    task_id: HARNESS_TASK_ID,
+    state_version_observed: baseMap?.version ?? 1,
+  });
+  return {
+    ok: true,
+    gate_id: gateId,
+    step_index: stepIndex,
+    total_gates: ackRes.progress.total_gates,
+    acknowledged_count: ackRes.progress.acknowledged_gate_ids.length,
+    unlocked: ackRes.unlocked,
+    remaining_gates: ackRes.remaining_gates,
+    receipt_recorded: true,
+  };
+}
+
+/**
+ * Audit-only view showing Layer 2 warning-gate status and receipt IDs.
+ */
+export async function getBlindGateAuditCli(rootDir: string): Promise<BlindGateAuditView> {
+  const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(rootDir) });
+  const [manifest, progress] = await Promise.all([
+    store.readManifest(),
+    store.readBlindGateProgress(),
+  ]);
+  return getBlindGateAuditView(manifest, progress);
 }
 
 export async function rollbackByReceipt(
@@ -678,5 +794,11 @@ export async function exportWorldSnapshot(
   options?: BlindExportOptions,
 ): Promise<FileSystemWorldSnapshot> {
   const store = new FileSystemPcmStore({ fs: createNodeFsAdapter(rootDir) });
-  return store.exportSnapshot(options);
+  const gateProgress =
+    options?.gateProgress ??
+    (options?.creatorUnlock === true ? await store.readBlindGateProgress() : undefined);
+  return store.exportSnapshot({
+    ...(options ?? {}),
+    ...(gateProgress !== undefined ? { gateProgress } : {}),
+  });
 }

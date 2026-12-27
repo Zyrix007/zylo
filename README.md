@@ -19,6 +19,20 @@ Zylo addresses all four by storing structured world truth outside the prompt, fi
 
 ---
 
+## The Philosophy: Engine vs. Storyteller
+
+Zylo is deliberately **not** a writer. Every session splits responsibility cleanly between two roles:
+
+| Role | Who owns it | What it does |
+|------|-------------|--------------|
+| **The Engine** (Rulebook & DM's Notes) | **Zylo** | Holds hard facts, canon lore, world state, timelines, divergences, privacy filters, and boundaries. Ruthless about facts—never writes prose. |
+| **The Storyteller** (Voice & Soul) | **Your AI Model** | Brings the voice, pacing, emotion, sensory descriptions, dialogue, and the *"why"* behind every moment. |
+
+- **How they balance:** Zylo protects the lore—blocking silent drift, contradictory history, and hallucinations—while the model stays completely free to improvise and create within those boundaries.
+- **Why this matters:** When an LLM has to memorize an entire novel, wiki, or 200-turn transcript inside its context window, token budgets bloat and character voice flattens. Offloading world truth to Zylo frees the model's context window so it can spend 100% of its attention on being a great storyteller.
+
+---
+
 ## Core Concepts
 
 ### 1. Immutable Base Map + Current Report Diff Overlay

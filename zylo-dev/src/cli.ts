@@ -33,6 +33,27 @@ import {
   type RendererType,
 } from './renderer.js';
 import { REPLAY_MAX_DELAY_MS, replayAdapterEvents, type ReplayResult } from './replay.js';
+import { startLanHost } from './lan-host.js';
+import { runPlayTurn } from './play.js';
+import {
+  COMPUTE_BACKENDS,
+  VECTOR_BACKENDS,
+  buildDefaultProfile,
+  listProfiles,
+  loadProfile,
+  parseSafeJsonText,
+  redactProfileForOutput,
+  saveProfile,
+  type ComputeBackend,
+  type VectorBackend,
+} from './profiles.js';
+import type { LadderTier } from './router.js';
+import {
+  SWARM_MAX_TIMEOUT_MS,
+  SWARM_MIN_TIMEOUT_MS,
+  runEphemeralMicroTask,
+} from './swarm.js';
+import { buildBaseMapVectorDocs, openLocalVectorStore } from './vector-store.js';
 
 interface ParsedArgs {
   readonly command: string;
@@ -40,6 +61,8 @@ interface ParsedArgs {
   readonly valueFlags: Map<string, string>;
   readonly boolFlags: Set<string>;
 }
+
+const VALID_LADDER_TIERS: readonly LadderTier[] = ['L1', 'L2', 'L3', 'L4', 'L5'];
 
 const VALUE_FLAGS = new Set([
   '--dir',
@@ -58,6 +81,23 @@ const VALUE_FLAGS = new Set([
   '--events',
   '--delay-ms',
   '--target',
+  '--profile',
+  '--profiles-dir',
+  '--prompt',
+  '--task',
+  '--ladder',
+  '--vector-db',
+  '--top-k',
+  '--backend',
+  '--timeout-ms',
+  '--runner',
+  '--runner-args-json',
+  '--auth-token-env',
+  '--query',
+  '--api-base-url',
+  '--api-model',
+  '--api-key-env',
+  '--model',
 ]);
 const BOOL_FLAGS = new Set([
   '--force',
@@ -67,6 +107,9 @@ const BOOL_FLAGS = new Set([
   '--silent',
   '--no-fallback',
   '--preview-text',
+  '--combo',
+  '--air-gap',
+  '--no-vectors',
 ]);
 
 const INIT_VALUE_FLAGS = new Set(['--dir', '--preset', '--gravity', '--title']);
@@ -93,21 +136,90 @@ const ADAPTER_REPLAY_BOOL_FLAGS = new Set(['--preview-text', '--json', '--silent
 const ADAPTER_SERVE_VALUE_FLAGS = new Set(['--dir', '--transport', '--host', '--port', '--heartbeat-ms']);
 const ADAPTER_SERVE_BOOL_FLAGS = new Set(['--json', '--silent']);
 
+const PLAY_VALUE_FLAGS = new Set([
+  '--dir',
+  '--profile',
+  '--profiles-dir',
+  '--prompt',
+  '--task',
+  '--ladder',
+  '--vector-db',
+  '--top-k',
+]);
+const PLAY_BOOL_FLAGS = new Set(['--combo', '--air-gap', '--dry-run', '--no-vectors', '--json', '--silent']);
+
+const TASK_VALUE_FLAGS = new Set([
+  '--dir',
+  '--task',
+  '--prompt',
+  '--profile',
+  '--profiles-dir',
+  '--timeout-ms',
+  '--runner',
+  '--runner-args-json',
+]);
+const TASK_BOOL_FLAGS = new Set(['--dry-run', '--json', '--silent']);
+
+const PROFILE_INIT_VALUE_FLAGS = new Set([
+  '--name',
+  '--profiles-dir',
+  '--dir',
+  '--backend',
+  '--model',
+  '--api-base-url',
+  '--api-model',
+  '--api-key-env',
+]);
+const PROFILE_INIT_BOOL_FLAGS = new Set(['--force', '--json', '--silent']);
+const PROFILE_SHOW_VALUE_FLAGS = new Set(['--name', '--profiles-dir', '--dir']);
+const PROFILE_SHOW_BOOL_FLAGS = new Set(['--json', '--silent']);
+const PROFILE_LIST_VALUE_FLAGS = new Set(['--profiles-dir', '--dir']);
+const PROFILE_LIST_BOOL_FLAGS = new Set(['--json', '--silent']);
+
+const VECTOR_INDEX_VALUE_FLAGS = new Set(['--dir', '--vector-db', '--backend']);
+const VECTOR_INDEX_BOOL_FLAGS = new Set(['--json', '--silent']);
+const VECTOR_QUERY_VALUE_FLAGS = new Set(['--dir', '--vector-db', '--backend', '--query', '--top-k']);
+const VECTOR_QUERY_BOOL_FLAGS = new Set(['--json', '--silent']);
+
+const HOST_VALUE_FLAGS = new Set([
+  '--dir',
+  '--host',
+  '--port',
+  '--heartbeat-ms',
+  '--profile',
+  '--profiles-dir',
+  '--auth-token-env',
+]);
+const HOST_BOOL_FLAGS = new Set(['--json', '--silent']);
+
+const TOP_LEVEL_COMMANDS = new Set([
+  'init',
+  'check',
+  'import',
+  'adapter',
+  'play',
+  'task',
+  'spawn',
+  'profile',
+  'vector',
+  'host',
+]);
+
 function parseCliArgs(argv: readonly string[]): ParsedArgs {
   if (argv.length === 0) {
     throw new ZyloDevError(
       'INVALID_ARGS',
-      'Missing command. Expected: init | check | import | adapter (or --help)',
+      'Missing command. Expected: init | check | import | adapter | play | task | spawn | profile | vector | host (or --help)',
     );
   }
   const command = argv[0]!;
   if (command === '--help' || command === '-h') {
     return { command: 'help', valueFlags: new Map(), boolFlags: new Set() };
   }
-  if (command !== 'init' && command !== 'check' && command !== 'import' && command !== 'adapter') {
+  if (!TOP_LEVEL_COMMANDS.has(command)) {
     throw new ZyloDevError(
       'UNKNOWN_COMMAND',
-      `Unknown command "${command}". Expected: init | check | import | adapter`,
+      `Unknown command "${command}". Expected: init | check | import | adapter | play | task | spawn | profile | vector | host`,
     );
   }
 
@@ -145,6 +257,45 @@ function parseCliArgs(argv: readonly string[]): ParsedArgs {
       allowedValues = ADAPTER_SERVE_VALUE_FLAGS;
       allowedBools = ADAPTER_SERVE_BOOL_FLAGS;
     }
+  } else if (command === 'profile') {
+    const sub = argv[1];
+    if (!sub || sub === '--help' || sub === '-h') {
+      if (!sub) {
+        throw new ZyloDevError('INVALID_ARGS', 'Missing profile subcommand. Expected: init | show | list');
+      }
+      return { command: 'help', valueFlags: new Map(), boolFlags: new Set() };
+    }
+    if (sub !== 'init' && sub !== 'show' && sub !== 'list') {
+      throw new ZyloDevError('UNKNOWN_SUBCOMMAND', `Unknown profile subcommand "${sub}". Expected: init | show | list`);
+    }
+    subcommand = sub;
+    startIndex = 2;
+    allowedValues = sub === 'init' ? PROFILE_INIT_VALUE_FLAGS : sub === 'show' ? PROFILE_SHOW_VALUE_FLAGS : PROFILE_LIST_VALUE_FLAGS;
+    allowedBools = sub === 'init' ? PROFILE_INIT_BOOL_FLAGS : sub === 'show' ? PROFILE_SHOW_BOOL_FLAGS : PROFILE_LIST_BOOL_FLAGS;
+  } else if (command === 'vector') {
+    const sub = argv[1];
+    if (!sub || sub === '--help' || sub === '-h') {
+      if (!sub) {
+        throw new ZyloDevError('INVALID_ARGS', 'Missing vector subcommand. Expected: index | query');
+      }
+      return { command: 'help', valueFlags: new Map(), boolFlags: new Set() };
+    }
+    if (sub !== 'index' && sub !== 'query') {
+      throw new ZyloDevError('UNKNOWN_SUBCOMMAND', `Unknown vector subcommand "${sub}". Expected: index | query`);
+    }
+    subcommand = sub;
+    startIndex = 2;
+    allowedValues = sub === 'index' ? VECTOR_INDEX_VALUE_FLAGS : VECTOR_QUERY_VALUE_FLAGS;
+    allowedBools = sub === 'index' ? VECTOR_INDEX_BOOL_FLAGS : VECTOR_QUERY_BOOL_FLAGS;
+  } else if (command === 'play') {
+    allowedValues = PLAY_VALUE_FLAGS;
+    allowedBools = PLAY_BOOL_FLAGS;
+  } else if (command === 'task' || command === 'spawn') {
+    allowedValues = TASK_VALUE_FLAGS;
+    allowedBools = TASK_BOOL_FLAGS;
+  } else if (command === 'host') {
+    allowedValues = HOST_VALUE_FLAGS;
+    allowedBools = HOST_BOOL_FLAGS;
   } else {
     allowedValues =
       command === 'init'
@@ -230,10 +381,19 @@ function formatHelp(): string {
     '  zylo-dev adapter init --type <text|vn|threejs|godot> --dir <world-dir> [--name <name>] [--transport <ndjson_stdio|http_sse|websocket>] [--host <127.0.0.1|localhost>] [--port <1024-65535>] [--heartbeat-ms <n>] [--no-fallback] [--force] [--json] [--silent]',
     '  zylo-dev adapter replay --dir <world-dir> [--events <file.jsonl>] [--delay-ms <n>] [--target <ws://127.0.0.1:PORT>] [--preview-text] [--json] [--silent]',
     '  zylo-dev adapter serve --dir <world-dir> [--transport <ndjson_stdio|http_sse|websocket>] [--host <127.0.0.1|localhost>] [--port <0|1024-65535>] [--heartbeat-ms <n>] [--json] [--silent]',
+    '  zylo-dev profile init --name <name> [--profiles-dir <dir>] [--dir <world-dir>] [--backend <auto|vulkan|opencl|cpu>] [--model <name>] [--api-base-url <url>] [--api-model <name>] [--api-key-env <VAR>] [--force] [--json] [--silent]',
+    '  zylo-dev profile show --name <name> [--profiles-dir <dir>] [--dir <world-dir>] [--json] [--silent]',
+    '  zylo-dev profile list [--profiles-dir <dir>] [--dir <world-dir>] [--json] [--silent]',
+    '  zylo-dev vector index --dir <world-dir> [--vector-db <path>] [--backend <auto|sqlite|json>] [--json] [--silent]',
+    '  zylo-dev vector query --dir <world-dir> --query <text> [--top-k <n>] [--vector-db <path>] [--backend <auto|sqlite|json>] [--json] [--silent]',
+    '  zylo-dev play --dir <world-dir> [--profile <name>] [--profiles-dir <dir>] [--prompt <text>] [--task <class>] [--ladder <L1-L5>] [--combo] [--air-gap] [--dry-run] [--no-vectors] [--vector-db <path>] [--top-k <n>] [--json] [--silent]',
+    '  zylo-dev task|spawn --dir <world-dir> --task <name> [--prompt <text>] [--profile <name>] [--profiles-dir <dir>] [--timeout-ms <n>] [--runner <path>] [--runner-args-json <json>] [--dry-run] [--json] [--silent]',
+    '  zylo-dev host --dir <world-dir> [--host <ip>] [--port <0|1024-65535>] [--heartbeat-ms <n>] [--profile <name>] [--profiles-dir <dir>] [--auth-token-env <VAR>] [--json] [--silent]',
     '',
     'Output semantics:',
     '  --json    Emit strictly valid JSON on stdout (compact when combined with --silent).',
     '  --silent  Suppress stdout on success (exit 0). Intended for Tauri button launches.',
+    '  play      In text mode, System (Observer) emits to stderr and Intern prose emits to stdout.',
     '',
   ].join('\n');
 }
@@ -516,6 +676,332 @@ async function main(): Promise<void> {
     await new Promise<void>((resolve) => {
       const done = (): void => {
         void wsBridge.close().finally(resolve);
+      };
+      process.once('SIGINT', done);
+      process.once('SIGTERM', done);
+    });
+    return;
+  }
+
+  if (parsed.command === 'profile') {
+    const jsonOutput = parsed.boolFlags.has('--json');
+    const silent = parsed.boolFlags.has('--silent');
+    const profilesDir = parsed.valueFlags.get('--profiles-dir');
+    const worldDir = parsed.valueFlags.get('--dir');
+
+    if (parsed.subcommand === 'list') {
+      const names = await listProfiles({
+        ...(profilesDir !== undefined ? { profilesDir } : {}),
+        ...(worldDir !== undefined ? { worldDir } : {}),
+      });
+      if (jsonOutput) {
+        writeJsonOutput({ ok: true, profiles: names }, silent);
+      } else if (!silent) {
+        process.stdout.write(names.length > 0 ? `Observing.\nProfiles: ${names.join(', ')}\n` : 'Observing.\nNo profiles configured.\n');
+      }
+      return;
+    }
+
+    const name = parsed.valueFlags.get('--name');
+    if (!name) {
+      throw new ZyloDevError('MISSING_FLAG', 'Missing required --name <profile-name> argument');
+    }
+
+    if (parsed.subcommand === 'show') {
+      const loaded = await loadProfile(name, {
+        ...(profilesDir !== undefined ? { profilesDir } : {}),
+        ...(worldDir !== undefined ? { worldDir } : {}),
+      });
+      const redacted = redactProfileForOutput(loaded.profile);
+      if (jsonOutput) {
+        writeJsonOutput({ ok: true, path: loaded.path, profile: redacted }, silent);
+      } else if (!silent) {
+        process.stdout.write(
+          `Observing.\nProfile: ${redacted.name} (${redacted.routing.mode})\n  path: ${loaded.path}\n  local: ${redacted.local.model} [${redacted.local.backend}]\n  api: ${redacted.api.model} (key configured: ${redacted.api.api_key_configured})\n`,
+        );
+      }
+      return;
+    }
+
+    const backendRaw = parsed.valueFlags.get('--backend') ?? 'auto';
+    if (!COMPUTE_BACKENDS.includes(backendRaw as ComputeBackend)) {
+      throw new ZyloDevError('INVALID_BACKEND', `Invalid --backend "${backendRaw}". Expected: ${COMPUTE_BACKENDS.join(', ')}`);
+    }
+    const model = parsed.valueFlags.get('--model');
+    const apiBaseUrl = parsed.valueFlags.get('--api-base-url');
+    const apiModel = parsed.valueFlags.get('--api-model');
+    const apiKeyEnv = parsed.valueFlags.get('--api-key-env');
+    const draft = buildDefaultProfile(name, {
+      backend: backendRaw as ComputeBackend,
+      ...(model !== undefined ? { model } : {}),
+      ...(apiBaseUrl !== undefined ? { apiBaseUrl } : {}),
+      ...(apiModel !== undefined ? { apiModel } : {}),
+      ...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
+    });
+    const saved = await saveProfile(draft, {
+      ...(profilesDir !== undefined ? { profilesDir } : {}),
+      ...(worldDir !== undefined ? { worldDir } : {}),
+      force: parsed.boolFlags.has('--force'),
+    });
+    const redacted = redactProfileForOutput(saved.profile);
+    if (jsonOutput) {
+      writeJsonOutput({ ok: true, path: saved.path, profile: redacted }, silent);
+    } else if (!silent) {
+      process.stdout.write(`Observing.\nProfile written: ${saved.path}\nWaiting for input.\n`);
+    }
+    return;
+  }
+
+  if (parsed.command === 'vector') {
+    const dir = parsed.valueFlags.get('--dir');
+    if (!dir) {
+      throw new ZyloDevError('MISSING_FLAG', 'Missing required --dir <world-dir> argument');
+    }
+    const jsonOutput = parsed.boolFlags.has('--json');
+    const silent = parsed.boolFlags.has('--silent');
+    const vectorDb = parsed.valueFlags.get('--vector-db');
+    const backendRaw = parsed.valueFlags.get('--backend') ?? 'auto';
+    if (!VECTOR_BACKENDS.includes(backendRaw as VectorBackend)) {
+      throw new ZyloDevError('INVALID_BACKEND', `Invalid --backend "${backendRaw}". Expected: ${VECTOR_BACKENDS.join(', ')}`);
+    }
+    const resolvedDir = path.resolve(dir);
+    const ro = createReadOnlyFsAdapter(createNodeFsAdapter(resolvedDir));
+    const baseMapRaw = await ro.readFileUtf8('base_map.json');
+    if (baseMapRaw === null) {
+      throw new ZyloDevError('INVALID_WORLD', 'Target directory must contain base_map.json');
+    }
+    const baseMap = createBaseMap(parseSafeJsonText(baseMapRaw, 'base_map.json'));
+
+    const store = await openLocalVectorStore({
+      worldDir: resolvedDir,
+      ...(vectorDb !== undefined ? { dbPath: vectorDb } : {}),
+      backend: backendRaw as VectorBackend,
+    });
+    try {
+      if (parsed.subcommand === 'index') {
+        const docs = buildBaseMapVectorDocs(baseMap);
+        const upserted = docs.length > 0 ? await store.upsertMany(docs) : 0;
+        const count = await store.count();
+        const res = {
+          ok: true,
+          backend: store.backend,
+          db_path: store.db_path,
+          vss_extension_loaded: store.vss_extension_loaded,
+          upserted_count: upserted,
+          total_count: count,
+          read_only_canon: true,
+        };
+        if (jsonOutput) {
+          writeJsonOutput(res, silent);
+        } else if (!silent) {
+          process.stdout.write(`Observing.\nIndexed ${upserted} nodes (${store.backend}). Total: ${count}. Canon untouched.\n`);
+        }
+        return;
+      }
+
+      const queryText = parsed.valueFlags.get('--query');
+      if (!queryText) {
+        throw new ZyloDevError('MISSING_FLAG', 'Missing required --query <text> argument');
+      }
+      const topKRaw = parsed.valueFlags.get('--top-k');
+      const topK = topKRaw !== undefined ? parseBoundedIntFlag(topKRaw, '--top-k', 1, 50) : 4;
+      const hits = await store.query(queryText, { topK });
+      const res = {
+        ok: true,
+        backend: store.backend,
+        db_path: store.db_path,
+        query: queryText,
+        hits,
+        read_only_canon: true,
+      };
+      if (jsonOutput) {
+        writeJsonOutput(res, silent);
+      } else if (!silent) {
+        process.stdout.write(`Observing.\nHits: ${hits.length} (${store.backend}).\n`);
+        for (const h of hits) {
+          process.stdout.write(`  [${h.score}] ${h.id}: ${h.text.slice(0, 140)}\n`);
+        }
+      }
+      return;
+    } finally {
+      await store.close();
+    }
+  }
+
+  if (parsed.command === 'play') {
+    const dir = parsed.valueFlags.get('--dir');
+    if (!dir) {
+      throw new ZyloDevError('MISSING_FLAG', 'Missing required --dir <world-dir> argument');
+    }
+    const ladderRaw = parsed.valueFlags.get('--ladder');
+    if (ladderRaw !== undefined && !VALID_LADDER_TIERS.includes(ladderRaw as LadderTier)) {
+      throw new ZyloDevError('INVALID_LADDER', `Invalid --ladder "${ladderRaw}". Expected: ${VALID_LADDER_TIERS.join(', ')}`);
+    }
+    const topKRaw = parsed.valueFlags.get('--top-k');
+    const topK = topKRaw !== undefined ? parseBoundedIntFlag(topKRaw, '--top-k', 1, 50) : undefined;
+    const jsonOutput = parsed.boolFlags.has('--json');
+    const silent = parsed.boolFlags.has('--silent');
+    const profileName = parsed.valueFlags.get('--profile');
+    const profilesDir = parsed.valueFlags.get('--profiles-dir');
+    const prompt = parsed.valueFlags.get('--prompt');
+    const task = parsed.valueFlags.get('--task');
+    const vectorDbPath = parsed.valueFlags.get('--vector-db');
+
+    const result = await runPlayTurn({
+      dir,
+      ...(profileName !== undefined ? { profileName } : {}),
+      ...(profilesDir !== undefined ? { profilesDir } : {}),
+      ...(prompt !== undefined ? { prompt } : {}),
+      ...(task !== undefined ? { task } : {}),
+      ...(ladderRaw !== undefined ? { ladder: ladderRaw as LadderTier } : {}),
+      ...(parsed.boolFlags.has('--combo') ? { forceCombo: true } : {}),
+      ...(parsed.boolFlags.has('--air-gap') ? { forceAirGap: true } : {}),
+      ...(parsed.boolFlags.has('--dry-run') ? { dryRun: true } : {}),
+      ...(parsed.boolFlags.has('--no-vectors') ? { useVectors: false } : {}),
+      ...(vectorDbPath !== undefined ? { vectorDbPath } : {}),
+      ...(topK !== undefined ? { topK } : {}),
+    });
+
+    if (jsonOutput) {
+      writeJsonOutput(result, silent);
+    } else if (!silent) {
+      // Strict POSIX stream separation: System (Zylo Observer) -> stderr, Intern (AI) -> stdout.
+      for (const line of result.system.messages) {
+        process.stderr.write(`[system] ${line}\n`);
+      }
+      if (result.intern.text) {
+        process.stdout.write(`${result.intern.text}\n`);
+      }
+    }
+    if (!result.ok) {
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (parsed.command === 'task' || parsed.command === 'spawn') {
+    const dir = parsed.valueFlags.get('--dir');
+    if (!dir) {
+      throw new ZyloDevError('MISSING_FLAG', 'Missing required --dir <world-dir> argument');
+    }
+    const task = parsed.valueFlags.get('--task');
+    if (!task) {
+      throw new ZyloDevError('MISSING_FLAG', 'Missing required --task <name> argument');
+    }
+    const timeoutRaw = parsed.valueFlags.get('--timeout-ms');
+    const timeoutMs =
+      timeoutRaw !== undefined
+        ? parseBoundedIntFlag(timeoutRaw, '--timeout-ms', SWARM_MIN_TIMEOUT_MS, SWARM_MAX_TIMEOUT_MS)
+        : undefined;
+    const argsJsonRaw = parsed.valueFlags.get('--runner-args-json');
+    let runnerArgs: string[] | undefined;
+    if (argsJsonRaw !== undefined) {
+      const parsedArgs: unknown = parseSafeJsonText(argsJsonRaw, '--runner-args-json');
+      if (!Array.isArray(parsedArgs) || !parsedArgs.every((x) => typeof x === 'string')) {
+        throw new ZyloDevError('INVALID_ARGS', '--runner-args-json must be a JSON array of strings');
+      }
+      runnerArgs = parsedArgs;
+    }
+    const prompt = parsed.valueFlags.get('--prompt');
+    const profileName = parsed.valueFlags.get('--profile');
+    const profilesDir = parsed.valueFlags.get('--profiles-dir');
+    const runner = parsed.valueFlags.get('--runner');
+    const jsonOutput = parsed.boolFlags.has('--json');
+    const silent = parsed.boolFlags.has('--silent');
+
+    const result = await runEphemeralMicroTask({
+      dir,
+      task,
+      ...(prompt !== undefined ? { prompt } : {}),
+      ...(profileName !== undefined ? { profileName } : {}),
+      ...(profilesDir !== undefined ? { profilesDir } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(runner !== undefined ? { runner } : {}),
+      ...(runnerArgs !== undefined ? { runnerArgs } : {}),
+      dryRun: parsed.boolFlags.has('--dry-run'),
+    });
+
+    if (jsonOutput) {
+      writeJsonOutput(result, silent);
+    } else if (!silent) {
+      for (const line of result.system_messages) {
+        process.stderr.write(`[system] ${line}\n`);
+      }
+      if (result.result_json !== null) {
+        process.stdout.write(`${JSON.stringify(result.result_json, null, 2)}\n`);
+      } else if (result.raw_text) {
+        process.stdout.write(`${result.raw_text}\n`);
+      }
+    }
+    if (!result.ok) {
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (parsed.command === 'host') {
+    const dir = parsed.valueFlags.get('--dir');
+    if (!dir) {
+      throw new ZyloDevError('MISSING_FLAG', 'Missing required --dir <world-dir> argument');
+    }
+    const jsonOutput = parsed.boolFlags.has('--json');
+    const silent = parsed.boolFlags.has('--silent');
+    const profileName = parsed.valueFlags.get('--profile');
+    const profilesDir = parsed.valueFlags.get('--profiles-dir');
+    let profileHost = '0.0.0.0';
+    let profilePort = 7420;
+    let profileAuthEnv: string | null = null;
+    if (profileName) {
+      const loaded = await loadProfile(profileName, {
+        ...(profilesDir !== undefined ? { profilesDir } : {}),
+        worldDir: dir,
+      });
+      profileHost = loaded.profile.lan_host.host;
+      profilePort = loaded.profile.lan_host.port;
+      profileAuthEnv = loaded.profile.lan_host.auth_token_env;
+    }
+    const host = parsed.valueFlags.get('--host') ?? profileHost;
+    const portRaw = parsed.valueFlags.get('--port');
+    const port = portRaw !== undefined ? parseBoundedIntFlag(portRaw, '--port', 0, 65_535) : profilePort;
+    assertValidPort(port);
+    const hbRaw = parsed.valueFlags.get('--heartbeat-ms');
+    const heartbeatIntervalMs =
+      hbRaw !== undefined ? parseBoundedIntFlag(hbRaw, '--heartbeat-ms', IPC_MIN_HEARTBEAT_MS, IPC_MAX_HEARTBEAT_MS) : IPC_DEFAULT_HEARTBEAT_MS;
+    const authTokenEnv = parsed.valueFlags.get('--auth-token-env') ?? profileAuthEnv;
+
+    const handle = await startLanHost({
+      dir,
+      host,
+      port,
+      heartbeatIntervalMs,
+      authTokenEnv,
+    });
+    if (jsonOutput) {
+      writeJsonOutput(
+        {
+          ok: true,
+          mode: 'lan_host',
+          ws_url: handle.url,
+          sse_url: handle.sseUrl,
+          health_url: handle.healthUrl,
+          state_url: handle.stateUrl,
+          host: handle.host,
+          port: handle.port,
+          auth_required: handle.authRequired,
+          read_only_canon: true,
+          warnings: handle.warnings,
+        },
+        silent,
+      );
+    } else if (!silent) {
+      process.stdout.write(`Observing.\nLAN host ready: ${handle.url}\nSSE: ${handle.sseUrl}\nHealth: ${handle.healthUrl}\nState: ${handle.stateUrl}\n`);
+      for (const w of handle.warnings) {
+        process.stderr.write(`[system] ${w}\n`);
+      }
+    }
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        void handle.close().finally(resolve);
       };
       process.once('SIGINT', done);
       process.once('SIGTERM', done);

@@ -123,20 +123,26 @@ function encodeClientFrame(opcode: number, payload: Buffer, opts?: { masked?: bo
   return Buffer.concat([header, mask, out]);
 }
 
+const EXPECTED_DROP_CODES = new Set(['ECONNRESET', 'EPIPE', 'ERR_STREAM_PREMATURE_CLOSE']);
+
 interface TestWsClient {
   readonly socket: Socket;
   readonly jsonMessages: Array<Record<string, unknown>>;
   readonly ctrlPongs: string[];
+  readonly errors: readonly NodeJS.ErrnoException[];
+  readonly closed: Promise<void>;
   sendJson(obj: unknown): void;
   sendCtrlPing(payload: string): void;
   sendCtrlPong(payload: string): void;
-  close(): void;
+  drop(): Promise<void>;
+  close(): Promise<void>;
 }
 
 async function connectTestWsClient(wsUrl: string): Promise<TestWsClient> {
   const u = new URL(wsUrl);
   const key = randomBytes(16).toString('base64');
   const expected = createHash('sha1').update(`${key}${WS_GUID}`).digest('base64');
+  const socketErrors: NodeJS.ErrnoException[] = [];
 
   const socket = await new Promise<Socket>((resolve, reject) => {
     const req = http.request({
@@ -151,6 +157,9 @@ async function connectTestWsClient(wsUrl: string): Promise<TestWsClient> {
       },
     });
     req.on('upgrade', (res, sock) => {
+      sock.on('error', (err: NodeJS.ErrnoException) => {
+        socketErrors.push(err);
+      });
       assert.strictEqual(res.headers['sec-websocket-accept'], expected);
       resolve(sock);
     });
@@ -158,28 +167,56 @@ async function connectTestWsClient(wsUrl: string): Promise<TestWsClient> {
     req.end();
   });
 
+  const closed = socket.closed
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => {
+        socket.once('close', () => resolve());
+      });
+
   const jsonMessages: Array<Record<string, unknown>> = [];
   const ctrlPongs: string[] = [];
   let buf: Buffer = Buffer.alloc(0);
+
+  const safeWriteFrame = (frame: Buffer): void => {
+    if (!socket.destroyed && socket.writable) {
+      socket.write(frame, () => {
+        // Peer resets are observed via socket 'error' listener.
+      });
+    }
+  };
 
   const client: TestWsClient = {
     socket,
     jsonMessages,
     ctrlPongs,
+    errors: socketErrors,
+    closed,
     sendJson(obj) {
-      socket.write(encodeClientFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8')));
+      safeWriteFrame(encodeClientFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8')));
     },
     sendCtrlPing(payload) {
-      socket.write(encodeClientFrame(0x9, Buffer.from(payload, 'utf8')));
+      safeWriteFrame(encodeClientFrame(0x9, Buffer.from(payload, 'utf8')));
     },
     sendCtrlPong(payload) {
-      socket.write(encodeClientFrame(0xa, Buffer.from(payload, 'utf8')));
+      safeWriteFrame(encodeClientFrame(0xa, Buffer.from(payload, 'utf8')));
     },
-    close() {
+    async drop() {
       if (!socket.destroyed) {
-        socket.write(encodeClientFrame(0x8, Buffer.alloc(0)));
+        socket.destroy();
+      }
+      await closed;
+    },
+    async close() {
+      if (!socket.destroyed && socket.writable) {
+        safeWriteFrame(encodeClientFrame(0x8, Buffer.alloc(0)));
         socket.end();
       }
+      const timer = setTimeout(() => {
+        if (!socket.destroyed) socket.destroy();
+      }, 250);
+      timer.unref();
+      await closed;
+      clearTimeout(timer);
     },
   };
 
@@ -523,10 +560,16 @@ describe('zylo-dev AC3: read-only subscribers, IPC & WebSocket heartbeat under l
     const bridge = await startHttpSseBridge({ port: 0, heartbeatIntervalMs: 5000, maxMissedHeartbeats: 2 });
     try {
       const sseChunks: string[] = [];
+      const sseErrors: NodeJS.ErrnoException[] = [];
       const req = http.get(bridge.url, (res) => {
         assert.strictEqual(res.statusCode, 200);
         res.setEncoding('utf8');
         res.on('data', (d: string) => sseChunks.push(d));
+        res.on('error', (err: NodeJS.ErrnoException) => sseErrors.push(err));
+      });
+      req.on('error', (err: NodeJS.ErrnoException) => sseErrors.push(err));
+      const reqClosed = new Promise<void>((resolve) => {
+        req.once('close', () => resolve());
       });
       await new Promise((r) => setTimeout(r, 40));
 
@@ -575,8 +618,13 @@ describe('zylo-dev AC3: read-only subscribers, IPC & WebSocket heartbeat under l
           body: 'x'.repeat(5000),
         }).catch(() => null);
         assert.ok(bigRes === null || bigRes.status === 413);
+        assert.strictEqual(sseErrors.length, 0, `Unexpected SSE error before teardown: ${sseErrors.map((e) => e.code).join(',')}`);
       } finally {
         req.destroy();
+        await reqClosed;
+        for (const err of sseErrors) {
+          assert.ok(EXPECTED_DROP_CODES.has(err.code ?? ''), `Unexpected SSE teardown error: ${err.code}`);
+        }
         await fs.rm(dir, { recursive: true, force: true });
       }
     } finally {
@@ -592,6 +640,8 @@ describe('zylo-dev AC3: read-only subscribers, IPC & WebSocket heartbeat under l
     const bridge = await startWebSocketBridge({ port: 0, heartbeatIntervalMs: 80, maxMissedHeartbeats: 5 });
     const dir = await makeTempDir('zylo-ac3-ws-');
     const clients: TestWsClient[] = [];
+    const rejectedClients: TestWsClient[] = [];
+    const droppedPromises: Promise<void>[] = [];
     try {
       await initWorld({ dir, preset: 'immersive_world', title: 'Load World' });
       const baseEvents = buildSyntheticReplayStream(
@@ -603,10 +653,10 @@ describe('zylo-dev AC3: read-only subscribers, IPC & WebSocket heartbeat under l
         clients.push(await connectTestWsClient(bridge.url));
       }
 
-      // Send 200 rapid events while interleaved pings execute; kill 2 clients mid-stream.
+      // Send 200 rapid events while interleaved pings execute; intentionally drop 2 clients mid-stream.
       for (let i = 0; i < 200; i++) {
-        if (i === 50) clients[8]!.socket.destroy();
-        if (i === 120) clients[9]!.socket.destroy();
+        if (i === 50) droppedPromises.push(clients[8]!.drop());
+        if (i === 120) droppedPromises.push(clients[9]!.drop());
         if (i % 40 === 0) {
           clients[0]!.sendJson({ kind: 'ping', seq: i + 1 });
           clients[0]!.sendCtrlPing(`cp_${i}`);
@@ -616,12 +666,28 @@ describe('zylo-dev AC3: read-only subscribers, IPC & WebSocket heartbeat under l
         bridge.emitEvent({ ...template, event_id: `ev_load_${i}`, sequence: i + 1 });
       }
 
+      await Promise.all(droppedPromises);
       // Wait briefly for frames & heartbeats to flush across all 8 survivors.
       await new Promise((r) => setTimeout(r, 200));
 
       for (let c = 0; c < 8; c++) {
         const eventCount = clients[c]!.jsonMessages.filter((m) => m['kind'] === 'event').length;
         assert.strictEqual(eventCount, 200, `Healthy client ${c} missed events: got ${eventCount}`);
+        assert.strictEqual(
+          clients[c]!.errors.length,
+          0,
+          `Healthy client ${c} hit unexpected socket error: ${clients[c]!.errors.map((e) => e.code).join(',')}`,
+        );
+      }
+      // Dropped clients must terminate gracefully (ECONNRESET/EPIPE allowed and captured, never unhandled).
+      for (const idx of [8, 9]) {
+        assert.strictEqual(clients[idx]!.socket.destroyed || clients[idx]!.socket.closed, true);
+        for (const err of clients[idx]!.errors) {
+          assert.ok(
+            EXPECTED_DROP_CODES.has(err.code ?? ''),
+            `Dropped client ${idx} hit unexpected error code: ${err.code}`,
+          );
+        }
       }
       assert.ok(clients[0]!.jsonMessages.some((m) => m['kind'] === 'pong' && m['seq'] === 1));
       assert.ok(clients[0]!.ctrlPongs.includes('cp_0'));
@@ -635,18 +701,34 @@ describe('zylo-dev AC3: read-only subscribers, IPC & WebSocket heartbeat under l
       const httpRes = await fetch(`http://127.0.0.1:${bridge.port}/`);
       assert.strictEqual(httpRes.status, 426);
 
-      // Unmasked frame & fragmented frame are rejected cleanly by server
+      // Unmasked frame & fragmented frame are rejected cleanly by server (ECONNRESET on forced close is expected).
       const badClient = await connectTestWsClient(bridge.url);
+      rejectedClients.push(badClient);
       badClient.socket.write(encodeClientFrame(0x1, Buffer.from('{}', 'utf8'), { masked: false }));
       await new Promise((r) => setTimeout(r, 40));
+      await badClient.closed;
       assert.strictEqual(badClient.socket.destroyed || badClient.socket.closed, true);
+      for (const err of badClient.errors) {
+        assert.ok(EXPECTED_DROP_CODES.has(err.code ?? ''), `badClient unexpected error: ${err.code}`);
+      }
 
       const fragClient = await connectTestWsClient(bridge.url);
+      rejectedClients.push(fragClient);
       fragClient.socket.write(encodeClientFrame(0x1, Buffer.from('{"kind":', 'utf8'), { fin: false }));
       await new Promise((r) => setTimeout(r, 40));
+      await fragClient.closed;
       assert.strictEqual(fragClient.socket.destroyed || fragClient.socket.closed, true);
+      for (const err of fragClient.errors) {
+        assert.ok(EXPECTED_DROP_CODES.has(err.code ?? ''), `fragClient unexpected error: ${err.code}`);
+      }
     } finally {
-      for (const c of clients) c.close();
+      await Promise.all(droppedPromises);
+      await Promise.all([...clients, ...rejectedClients].map((c) => c.close()));
+      for (const c of [...clients, ...rejectedClients]) {
+        for (const err of c.errors) {
+          assert.ok(EXPECTED_DROP_CODES.has(err.code ?? ''), `Unexpected WS teardown error: ${err.code}`);
+        }
+      }
       await bridge.close();
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -697,8 +779,16 @@ describe('zylo-dev AC3: Zero-Token Replay Simulator & WS end-to-end delivery', (
         await new Promise((r) => setTimeout(r, 60));
         const received = subscriber.jsonMessages.filter((m) => m['kind'] === 'event');
         assert.strictEqual(received.length, 7);
+        assert.strictEqual(
+          subscriber.errors.length,
+          0,
+          `Replay subscriber hit unexpected socket error: ${subscriber.errors.map((e) => e.code).join(',')}`,
+        );
       } finally {
-        subscriber.close();
+        await subscriber.close();
+        for (const err of subscriber.errors) {
+          assert.ok(EXPECTED_DROP_CODES.has(err.code ?? ''), `Replay subscriber teardown error: ${err.code}`);
+        }
         await bridge.close();
       }
 

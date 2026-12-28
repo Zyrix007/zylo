@@ -387,12 +387,28 @@ async function sendEventsToLoopbackWs(
     req.end();
   });
 
+  let closing = false;
+  let closeErr: NodeJS.ErrnoException | null = null;
+  const closed = new Promise<void>((resolve) => {
+    socket.once('close', () => resolve());
+  });
+  const onSocketError = (err: NodeJS.ErrnoException): void => {
+    if (closing && (err.code === 'ECONNRESET' || err.code === 'EPIPE')) {
+      return;
+    }
+    closeErr = err;
+  };
+  socket.on('error', onSocketError);
+  // Drain server greeting ("status: ready") and close-handshake frames so closing never leaves unread bytes that trigger TCP RST.
+  socket.resume();
+
   try {
     let sent = 0;
     for (let i = 0; i < events.length; i++) {
       if (delayMs > 0 && i > 0) {
         await new Promise((r) => setTimeout(r, delayMs));
       }
+      if (closeErr) throw closeErr;
       const frame = encodeClientMaskedTextFrame(JSON.stringify({ kind: 'event', event: events[i] }));
       await new Promise<void>((resolve, reject) => {
         socket.write(frame, (err) => (err ? reject(err) : resolve()));
@@ -400,11 +416,26 @@ async function sendEventsToLoopbackWs(
       sent += 1;
     }
     // Brief masked close frame (opcode 0x8)
-    const closeMask = randomBytes(4);
-    socket.write(Buffer.concat([Buffer.from([0x88, 0x80]), closeMask]));
+    closing = true;
+    if (!socket.destroyed && socket.writable) {
+      const closeMask = randomBytes(4);
+      socket.write(Buffer.concat([Buffer.from([0x88, 0x80]), closeMask]), () => {
+        // Ignore write errors caused by peer closing simultaneously.
+      });
+    }
     return sent;
   } finally {
-    socket.end();
+    closing = true;
+    if (!socket.destroyed) {
+      socket.end();
+    }
+    const timer = setTimeout(() => {
+      if (!socket.destroyed) socket.destroy();
+    }, 250);
+    timer.unref();
+    await closed;
+    clearTimeout(timer);
+    socket.off('error', onSocketError);
   }
 }
 

@@ -1,4 +1,6 @@
+export * from './adapter.js';
 export * from './check.js';
+export * from './graphics.js';
 export * from './import.js';
 export * from './import-card.js';
 export * from './import-common.js';
@@ -7,5 +9,7 @@ export * from './import-markdown.js';
 export * from './import-perchance.js';
 export * from './import-png.js';
 export * from './init.js';
+export * from './ipc.js';
 export * from './node-fs.js';
 export * from './renderer.js';
+export * from './replay.js';

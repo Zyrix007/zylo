@@ -15,7 +15,10 @@ import {
   type ZyloRulesetManifest,
   type ZyloStage,
 } from 'zylo-core';
+import { ZyloDevError } from './errors.js';
 import { createNodeFsAdapter, isEexist, isEnoent } from './node-fs.js';
+
+export { ZyloDevError };
 
 export interface InitWorldOptions {
   readonly dir: string;
@@ -38,16 +41,6 @@ export interface InitWorldResult {
   readonly created_files: readonly string[];
   readonly forced_reinit: boolean;
   readonly preserved_entries: readonly string[];
-}
-
-export class ZyloDevError extends Error {
-  readonly code: string;
-
-  constructor(code: string, message: string) {
-    super(`zylo-dev error [${code}]: ${message}`);
-    this.name = 'ZyloDevError';
-    this.code = code;
-  }
 }
 
 export const WORLD_DIRS = ['current_report', 'memories', 'episodes'] as const;

@@ -1,5 +1,5 @@
 import type { BaseMapNodeKind, JsonValue } from 'zylo-core';
-import { ZyloDevError } from './init.js';
+import { ZyloDevError } from './errors.js';
 import { isPlainObject } from './renderer.js';
 import {
   asciiCompare,
@@ -13,8 +13,8 @@ import {
   type PreservedFieldRecord,
   type SourceFileRecord,
   type UnsupportedFieldRecord,
-} from './import-common.js';
-import { ImportNodeRegistry as NodeRegistry } from './import-common.js';
+} from './import-core.js';
+import { ImportNodeRegistry as NodeRegistry } from './import-core.js';
 
 const KNOWN_BOOK_META_KEYS = new Set([
   'name',

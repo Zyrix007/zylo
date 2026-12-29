@@ -38,6 +38,7 @@ import { startLanHost } from './lan-host.js';
 import { runPlayTurn } from './play.js';
 import {
   COMPUTE_BACKENDS,
+  PROVIDER_CONTENT_TIERS,
   VECTOR_BACKENDS,
   buildDefaultProfile,
   listProfiles,
@@ -46,9 +47,11 @@ import {
   redactProfileForOutput,
   saveProfile,
   type ComputeBackend,
+  type ProviderContentTier,
   type VectorBackend,
 } from './profiles.js';
 import type { LadderTier } from './router.js';
+import { DEFAULT_SOAK_BASE_URL, DEFAULT_SOAK_MODEL, DEFAULT_SOAK_TURNS, runOnDeviceSoak } from './soak.js';
 import {
   SWARM_MAX_TIMEOUT_MS,
   SWARM_MIN_TIMEOUT_MS,
@@ -102,6 +105,11 @@ const VALUE_FLAGS = new Set([
   '--turns',
   '--swarm-count',
   '--corpus',
+  '--base-url',
+  '--provider-tier',
+  '--genre',
+  '--situation',
+  '--active-character',
 ]);
 const BOOL_FLAGS = new Set([
   '--force',
@@ -114,6 +122,9 @@ const BOOL_FLAGS = new Set([
   '--combo',
   '--air-gap',
   '--no-vectors',
+  '--stub',
+  '--heavy-reasoning',
+  '--episode-boundary',
 ]);
 
 const INIT_VALUE_FLAGS = new Set(['--dir', '--preset', '--gravity', '--title']);
@@ -149,8 +160,21 @@ const PLAY_VALUE_FLAGS = new Set([
   '--ladder',
   '--vector-db',
   '--top-k',
+  '--provider-tier',
+  '--genre',
+  '--situation',
+  '--active-character',
 ]);
-const PLAY_BOOL_FLAGS = new Set(['--combo', '--air-gap', '--dry-run', '--no-vectors', '--json', '--silent']);
+const PLAY_BOOL_FLAGS = new Set([
+  '--combo',
+  '--air-gap',
+  '--dry-run',
+  '--no-vectors',
+  '--heavy-reasoning',
+  '--episode-boundary',
+  '--json',
+  '--silent',
+]);
 
 const TASK_VALUE_FLAGS = new Set([
   '--dir',
@@ -199,6 +223,9 @@ const HOST_BOOL_FLAGS = new Set(['--json', '--silent']);
 const GAUNTLET_VALUE_FLAGS = new Set(['--dir', '--corpus', '--turns', '--swarm-count', '--timeout-ms']);
 const GAUNTLET_BOOL_FLAGS = new Set(['--json', '--silent']);
 
+const SOAK_VALUE_FLAGS = new Set(['--dir', '--turns', '--base-url', '--model', '--timeout-ms', '--report']);
+const SOAK_BOOL_FLAGS = new Set(['--stub', '--json', '--silent']);
+
 const TOP_LEVEL_COMMANDS = new Set([
   'init',
   'check',
@@ -211,6 +238,7 @@ const TOP_LEVEL_COMMANDS = new Set([
   'vector',
   'host',
   'gauntlet',
+  'soak',
 ]);
 
 function parseCliArgs(argv: readonly string[]): ParsedArgs {
@@ -307,6 +335,9 @@ function parseCliArgs(argv: readonly string[]): ParsedArgs {
   } else if (command === 'gauntlet') {
     allowedValues = GAUNTLET_VALUE_FLAGS;
     allowedBools = GAUNTLET_BOOL_FLAGS;
+  } else if (command === 'soak') {
+    allowedValues = SOAK_VALUE_FLAGS;
+    allowedBools = SOAK_BOOL_FLAGS;
   } else {
     allowedValues =
       command === 'init'
@@ -397,10 +428,11 @@ function formatHelp(): string {
     '  zylo-dev profile list [--profiles-dir <dir>] [--dir <world-dir>] [--json] [--silent]',
     '  zylo-dev vector index --dir <world-dir> [--vector-db <path>] [--backend <auto|sqlite|json>] [--json] [--silent]',
     '  zylo-dev vector query --dir <world-dir> --query <text> [--top-k <n>] [--vector-db <path>] [--backend <auto|sqlite|json>] [--json] [--silent]',
-    '  zylo-dev play --dir <world-dir> [--profile <name>] [--profiles-dir <dir>] [--prompt <text>] [--task <class>] [--ladder <L1-L5>] [--combo] [--air-gap] [--dry-run] [--no-vectors] [--vector-db <path>] [--top-k <n>] [--json] [--silent]',
+    '  zylo-dev play --dir <world-dir> [--profile <name>] [--profiles-dir <dir>] [--prompt <text>] [--task <class>] [--ladder <L1-L5>] [--provider-tier <permissive|standard|strict>] [--genre <name>] [--situation <name>] [--active-character <id,id>] [--heavy-reasoning] [--episode-boundary] [--combo] [--air-gap] [--dry-run] [--no-vectors] [--vector-db <path>] [--top-k <n>] [--json] [--silent]',
     '  zylo-dev task|spawn --dir <world-dir> --task <name> [--prompt <text>] [--profile <name>] [--profiles-dir <dir>] [--timeout-ms <n>] [--runner <path>] [--runner-args-json <json>] [--dry-run] [--json] [--silent]',
     '  zylo-dev host --dir <world-dir> [--host <ip>] [--port <0|1024-65535>] [--heartbeat-ms <n>] [--profile <name>] [--profiles-dir <dir>] [--auth-token-env <VAR>] [--json] [--silent]',
     '  zylo-dev gauntlet [--dir <world-dir>] [--corpus <dir>] [--turns <n>] [--swarm-count <n>] [--timeout-ms <n>] [--json] [--silent]',
+    '  zylo-dev soak [--dir <world-dir>] [--turns <50|100|500>] [--base-url <url>] [--model <name>] [--timeout-ms <n>] [--report <path>] [--stub] [--json] [--silent]',
     '',
     'Output semantics:',
     '  --json    Emit strictly valid JSON on stdout (compact when combined with --silent).',
@@ -858,6 +890,23 @@ async function main(): Promise<void> {
     const prompt = parsed.valueFlags.get('--prompt');
     const task = parsed.valueFlags.get('--task');
     const vectorDbPath = parsed.valueFlags.get('--vector-db');
+    const providerTierRaw = parsed.valueFlags.get('--provider-tier');
+    if (
+      providerTierRaw !== undefined &&
+      !PROVIDER_CONTENT_TIERS.includes(providerTierRaw as ProviderContentTier)
+    ) {
+      throw new ZyloDevError(
+        'INVALID_PROVIDER_TIER',
+        `Invalid --provider-tier "${providerTierRaw}". Expected: ${PROVIDER_CONTENT_TIERS.join(', ')}`,
+      );
+    }
+    const genre = parsed.valueFlags.get('--genre');
+    const situation = parsed.valueFlags.get('--situation');
+    const activeCharRaw = parsed.valueFlags.get('--active-character');
+    const activeCharacterIds =
+      activeCharRaw !== undefined
+        ? activeCharRaw.split(',').map((s) => s.trim()).filter(Boolean)
+        : undefined;
 
     const result = await runPlayTurn({
       dir,
@@ -866,6 +915,12 @@ async function main(): Promise<void> {
       ...(prompt !== undefined ? { prompt } : {}),
       ...(task !== undefined ? { task } : {}),
       ...(ladderRaw !== undefined ? { ladder: ladderRaw as LadderTier } : {}),
+      ...(providerTierRaw !== undefined ? { providerTierOverride: providerTierRaw as ProviderContentTier } : {}),
+      ...(genre !== undefined ? { genre } : {}),
+      ...(situation !== undefined ? { situation } : {}),
+      ...(activeCharacterIds !== undefined ? { activeCharacterIds } : {}),
+      ...(parsed.boolFlags.has('--heavy-reasoning') ? { heavyReasoning: true } : {}),
+      ...(parsed.boolFlags.has('--episode-boundary') ? { isEpisodeBoundary: true } : {}),
       ...(parsed.boolFlags.has('--combo') ? { forceCombo: true } : {}),
       ...(parsed.boolFlags.has('--air-gap') ? { forceAirGap: true } : {}),
       ...(parsed.boolFlags.has('--dry-run') ? { dryRun: true } : {}),
@@ -1065,6 +1120,57 @@ async function main(): Promise<void> {
           `  sqlite_integrity: ${report.endurance.sqlite_integrity}`,
           `  ws_heartbeat_drops: ${report.endurance.ws_heartbeat_drops}`,
           ...report.gaps.map((g) => `  gap: ${g}`),
+          '',
+        ].join('\n'),
+      );
+    }
+    if (report.status !== 'PASS') {
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (parsed.command === 'soak') {
+    const dir = parsed.valueFlags.get('--dir');
+    const turnsRaw = parsed.valueFlags.get('--turns');
+    const baseUrl = parsed.valueFlags.get('--base-url') ?? DEFAULT_SOAK_BASE_URL;
+    const model = parsed.valueFlags.get('--model') ?? DEFAULT_SOAK_MODEL;
+    const timeoutRaw = parsed.valueFlags.get('--timeout-ms');
+    const reportPath = parsed.valueFlags.get('--report');
+    const stub = parsed.boolFlags.has('--stub');
+    const jsonOutput = parsed.boolFlags.has('--json');
+    const silent = parsed.boolFlags.has('--silent');
+
+    const turns = turnsRaw !== undefined ? parseBoundedIntFlag(turnsRaw, '--turns', 1, 5000) : DEFAULT_SOAK_TURNS;
+    const timeoutMs = timeoutRaw !== undefined ? parseBoundedIntFlag(timeoutRaw, '--timeout-ms', 100, 300_000) : undefined;
+
+    const report = await runOnDeviceSoak({
+      ...(dir !== undefined ? { dir } : {}),
+      turns,
+      baseUrl,
+      model,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(reportPath !== undefined ? { reportPath } : {}),
+      stub,
+    });
+
+    if (jsonOutput) {
+      writeJsonOutput(report, silent);
+    } else if (!silent) {
+      process.stdout.write(
+        [
+          'Observing.',
+          `Soak status: ${report.status} (${report.honest_status})`,
+          `  mode: ${report.mode}`,
+          `  on_device_verified: ${report.on_device_verified}`,
+          `  turns: ${report.turns_completed}/${report.turns_requested} (failed: ${report.turns_failed})`,
+          `  latency_ms: min=${report.latency_ms.min} p50=${report.latency_ms.p50} p95=${report.latency_ms.p95} max=${report.latency_ms.max}`,
+          `  rss_mb: start=${report.memory_rss_mb.start} peak=${report.memory_rss_mb.peak} end=${report.memory_rss_mb.end}`,
+          `  thinking_blocks_stripped: ${report.thinking_blocks_stripped}`,
+          `  observer_violations: ${report.observer_violations}`,
+          `  base_map_immutable: ${report.base_map_immutable}`,
+          ...report.open_questions.map((oq) => `  open_question: ${oq}`),
+          ...report.caveats.map((c) => `  caveat: ${c}`),
           '',
         ].join('\n'),
       );

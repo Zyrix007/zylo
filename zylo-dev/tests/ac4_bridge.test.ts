@@ -486,20 +486,33 @@ describe('zylo-dev AC4: Combo Routing, Dry-Run, Stream Separation & Air-Gap Degr
         { profilesDir, worldDir },
       );
 
-      // 1. Cheap task (formatting / L1) -> local only
-      const cheapRoute = classifyInternRoute((await loadProfile('combo-test', { profilesDir })).profile, {
+      // 1. Local-first routing per mem_intern_capability_profile: L1, L2, L4, L5, prose -> local by default
+      const loadedCombo = (await loadProfile('combo-test', { profilesDir })).profile;
+      const cheapRoute = classifyInternRoute(loadedCombo, {
         task: 'formatting',
         ladder: 'L1',
         apiKeyPresent: true,
       });
       assert.strictEqual(cheapRoute.target, 'local');
+      const l4LocalRoute = classifyInternRoute(loadedCombo, {
+        task: 'canon_l4',
+        ladder: 'L4',
+        apiKeyPresent: true,
+      });
+      assert.strictEqual(l4LocalRoute.target, 'local');
+      const l5LocalRoute = classifyInternRoute(loadedCombo, {
+        task: 'canon_l5',
+        ladder: 'L5',
+        apiKeyPresent: true,
+      });
+      assert.strictEqual(l5LocalRoute.target, 'local');
 
-      // 2. Heavy task (L5) with combo -> both local + API simultaneously
+      // 2. Explicit heavy-reasoning task (deep_reasoning) with combo -> both local + API simultaneously
       const comboRes = await runPlayTurn({
         dir: worldDir,
         profileName: 'combo-test',
         profilesDir,
-        task: 'canon_l5',
+        task: 'deep_reasoning',
         ladder: 'L5',
         prompt: 'Inspect the blue brass lantern at the archive door.',
         env: { ZYLO_TEST_BYOM_KEY: secret },
@@ -518,7 +531,7 @@ describe('zylo-dev AC4: Combo Routing, Dry-Run, Stream Separation & Air-Gap Degr
 
       // 3. Dry-run CLI --json, --silent, --json --silent, and text stream separation
       const dryJson = await runCli(
-        ['play', '--dir', worldDir, '--profile', 'combo-test', '--profiles-dir', profilesDir, '--ladder', 'L4', '--prompt', 'Open archive.', '--dry-run', '--json'],
+        ['play', '--dir', worldDir, '--profile', 'combo-test', '--profiles-dir', profilesDir, '--ladder', 'L4', '--heavy-reasoning', '--prompt', 'Open archive.', '--dry-run', '--json'],
         { ZYLO_TEST_BYOM_KEY: secret },
       );
       assert.strictEqual(dryJson.code, 0, dryJson.stderr);
@@ -564,7 +577,7 @@ describe('zylo-dev AC4: Combo Routing, Dry-Run, Stream Separation & Air-Gap Degr
         dir: worldDir,
         profileName: 'combo-test',
         profilesDir,
-        task: 'canon_l5',
+        task: 'deep_reasoning',
         ladder: 'L5',
         prompt: 'Stay alive offline.',
         env: { ZYLO_TEST_BYOM_KEY: secret },
@@ -590,7 +603,7 @@ describe('zylo-dev AC4: Combo Routing, Dry-Run, Stream Separation & Air-Gap Degr
         dir: worldDir,
         profileName: 'combo-test',
         profilesDir,
-        task: 'canon_l5',
+        task: 'deep_reasoning',
         ladder: 'L5',
         forceAirGap: true,
         prompt: 'Offline play.',
@@ -606,7 +619,7 @@ describe('zylo-dev AC4: Combo Routing, Dry-Run, Stream Separation & Air-Gap Degr
         dir: worldDir,
         profileName: 'combo-test',
         profilesDir,
-        task: 'canon_l5',
+        task: 'deep_reasoning',
         prompt: 'Total blackout.',
         fetchFn: async () => {
           throw new Error('ENETUNREACH offline');

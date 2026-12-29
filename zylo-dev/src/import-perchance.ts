@@ -1,5 +1,5 @@
 import type { JsonValue } from 'zylo-core';
-import { ZyloDevError } from './init.js';
+import { ZyloDevError } from './errors.js';
 import { isPlainObject } from './renderer.js';
 import {
   ImportNodeRegistry,
@@ -13,7 +13,7 @@ import {
   type PreservedFieldRecord,
   type SourceFileRecord,
   type UnsupportedFieldRecord,
-} from './import-common.js';
+} from './import-core.js';
 
 const KNOWN_PERCHANCE_ROOT_KEYS = new Set([
   'name',

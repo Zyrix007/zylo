@@ -110,6 +110,7 @@ const VALUE_FLAGS = new Set([
   '--genre',
   '--situation',
   '--active-character',
+  '--checkpoint-dir',
 ]);
 const BOOL_FLAGS = new Set([
   '--force',
@@ -123,6 +124,7 @@ const BOOL_FLAGS = new Set([
   '--air-gap',
   '--no-vectors',
   '--stub',
+  '--resume',
   '--heavy-reasoning',
   '--episode-boundary',
 ]);
@@ -223,8 +225,16 @@ const HOST_BOOL_FLAGS = new Set(['--json', '--silent']);
 const GAUNTLET_VALUE_FLAGS = new Set(['--dir', '--corpus', '--turns', '--swarm-count', '--timeout-ms']);
 const GAUNTLET_BOOL_FLAGS = new Set(['--json', '--silent']);
 
-const SOAK_VALUE_FLAGS = new Set(['--dir', '--turns', '--base-url', '--model', '--timeout-ms', '--report']);
-const SOAK_BOOL_FLAGS = new Set(['--stub', '--json', '--silent']);
+const SOAK_VALUE_FLAGS = new Set([
+  '--dir',
+  '--turns',
+  '--base-url',
+  '--model',
+  '--timeout-ms',
+  '--report',
+  '--checkpoint-dir',
+]);
+const SOAK_BOOL_FLAGS = new Set(['--stub', '--resume', '--json', '--silent']);
 
 const TOP_LEVEL_COMMANDS = new Set([
   'init',
@@ -432,7 +442,7 @@ function formatHelp(): string {
     '  zylo-dev task|spawn --dir <world-dir> --task <name> [--prompt <text>] [--profile <name>] [--profiles-dir <dir>] [--timeout-ms <n>] [--runner <path>] [--runner-args-json <json>] [--dry-run] [--json] [--silent]',
     '  zylo-dev host --dir <world-dir> [--host <ip>] [--port <0|1024-65535>] [--heartbeat-ms <n>] [--profile <name>] [--profiles-dir <dir>] [--auth-token-env <VAR>] [--json] [--silent]',
     '  zylo-dev gauntlet [--dir <world-dir>] [--corpus <dir>] [--turns <n>] [--swarm-count <n>] [--timeout-ms <n>] [--json] [--silent]',
-    '  zylo-dev soak [--dir <world-dir>] [--turns <50|100|500>] [--base-url <url>] [--model <name>] [--timeout-ms <n>] [--report <path>] [--stub] [--json] [--silent]',
+    '  zylo-dev soak [--dir <world-dir>] [--turns <50|100|500>] [--base-url <url>] [--model <name>] [--timeout-ms <n>] [--report <path>] [--checkpoint-dir <dir>] [--resume] [--stub] [--json] [--silent]',
     '',
     'Output semantics:',
     '  --json    Emit strictly valid JSON on stdout (compact when combined with --silent).',
@@ -1137,6 +1147,8 @@ async function main(): Promise<void> {
     const model = parsed.valueFlags.get('--model') ?? DEFAULT_SOAK_MODEL;
     const timeoutRaw = parsed.valueFlags.get('--timeout-ms');
     const reportPath = parsed.valueFlags.get('--report');
+    const checkpointDir = parsed.valueFlags.get('--checkpoint-dir');
+    const resume = parsed.boolFlags.has('--resume');
     const stub = parsed.boolFlags.has('--stub');
     const jsonOutput = parsed.boolFlags.has('--json');
     const silent = parsed.boolFlags.has('--silent');
@@ -1151,7 +1163,10 @@ async function main(): Promise<void> {
       model,
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(reportPath !== undefined ? { reportPath } : {}),
+      ...(checkpointDir !== undefined ? { checkpointDir } : {}),
+      resume,
       stub,
+      silent,
     });
 
     if (jsonOutput) {
@@ -1164,6 +1179,8 @@ async function main(): Promise<void> {
           `  mode: ${report.mode}`,
           `  on_device_verified: ${report.on_device_verified}`,
           `  turns: ${report.turns_completed}/${report.turns_requested} (failed: ${report.turns_failed})`,
+          `  resumed_from_turn: ${report.resumed_from_turn ?? 'none'} (resume_count: ${report.resume_count})`,
+          ...(report.checkpoint_dir !== null ? [`  checkpoint_dir: ${report.checkpoint_dir}`] : []),
           `  latency_ms: min=${report.latency_ms.min} p50=${report.latency_ms.p50} p95=${report.latency_ms.p95} max=${report.latency_ms.max}`,
           `  rss_mb: start=${report.memory_rss_mb.start} peak=${report.memory_rss_mb.peak} end=${report.memory_rss_mb.end}`,
           `  thinking_blocks_stripped: ${report.thinking_blocks_stripped}`,

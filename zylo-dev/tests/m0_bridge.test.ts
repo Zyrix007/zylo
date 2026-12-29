@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -961,9 +961,303 @@ describe('M0 ac_5: Soak Runner Prep (Linux Loopback Stub Only — Honesty Bounda
         () => runOnDeviceSoak({ dir: tmpWorld, turns: 1, stub: true, reportPath: path.join(tmpWorld, 'rep.json') }),
         /IMMUTABLE_PATH/,
       );
+      await assert.rejects(
+        () => runOnDeviceSoak({ dir: tmpWorld, turns: 1, stub: true, checkpointDir: path.join(tmpWorld, 'cp') }),
+        /IMMUTABLE_PATH/,
+      );
     } finally {
       await fs.rm(tmpWorld, { recursive: true, force: true });
     }
+  });
+
+  it('writes per-turn checkpoint.jsonl, atomic state.json, and partial IN_PROGRESS report during run (default sibling .state dir)', async () => {
+    const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), 'zylo-m0-soak-cp-'));
+    const reportPath = path.join(tmpBase, 'soak-report.json');
+    const defaultCpDir = `${reportPath}.state`;
+    let midRunChecked = false;
+    let reqCount = 0;
+
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        reqCount += 1;
+        if (reqCount === 3) {
+          void (async () => {
+            const state = JSON.parse(await fs.readFile(path.join(defaultCpDir, 'state.json'), 'utf8')) as {
+              last_completed_turn: number;
+            };
+            const partial = JSON.parse(await fs.readFile(reportPath, 'utf8')) as {
+              status: string;
+              turns_completed: number;
+              last_completed_turn: number;
+            };
+            const lines = (await fs.readFile(path.join(defaultCpDir, 'checkpoint.jsonl'), 'utf8'))
+              .trim()
+              .split('\n');
+            assert.strictEqual(state.last_completed_turn, 2);
+            assert.strictEqual(partial.status, 'IN_PROGRESS');
+            assert.strictEqual(partial.turns_completed, 2);
+            assert.strictEqual(partial.last_completed_turn, 2);
+            assert.strictEqual(lines.length, 2);
+            midRunChecked = true;
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ choices: [{ message: { content: 'Turn 3 ok.' } }], usage: { total_tokens: 10 } }));
+          })().catch((err) => {
+            res.statusCode = 500;
+            res.end(String(err));
+          });
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { content: `Turn ${reqCount} ok.` } }],
+            usage: { total_tokens: 10 },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const report = await runOnDeviceSoak({
+        turns: 4,
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        model: 'gemma-4-e4b-it',
+        reportPath,
+        silent: true,
+        installSignalHandlers: false,
+      });
+      assert.strictEqual(midRunChecked, true);
+      assert.strictEqual(report.status, 'PASS');
+      assert.strictEqual(report.turns_completed, 4);
+      assert.strictEqual(report.last_completed_turn, 4);
+      assert.strictEqual(report.resumed_from_turn, null);
+      assert.strictEqual(report.resume_count, 0);
+      assert.strictEqual(report.checkpoint_dir, defaultCpDir);
+
+      const finalOnDisk = JSON.parse(await fs.readFile(reportPath, 'utf8')) as { status: string; turns_completed: number };
+      assert.strictEqual(finalOnDisk.status, 'PASS');
+      assert.strictEqual(finalOnDisk.turns_completed, 4);
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+      await fs.rm(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it('flushes on SIGTERM at turn 5, recovers from truncated trailing JSONL, resumes cleanly to turn 10 with zero duplicates, and guards mismatches', async () => {
+    const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), 'zylo-m0-soak-resume-'));
+    const reportPath = path.join(tmpBase, 'soak.json');
+    const checkpointDir = path.join(tmpBase, 'cp-dir');
+    const completedPromptTurns: number[] = [];
+    let holdTurn6: (() => void) | null = null;
+    let firstRun = true;
+
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c: Buffer) => {
+        raw += c.toString('utf8');
+      });
+      req.on('end', () => {
+        const body = JSON.parse(raw || '{}') as { messages?: Array<{ content?: string }> };
+        const usr = body.messages?.[1]?.content ?? '';
+        const match = usr.match(/\[Turn (\d+)\]/);
+        const turnNum = match ? Number(match[1]) : -1;
+
+        if (firstRun && turnNum === 6) {
+          // Hold turn 6 open briefly so SIGTERM arrives cleanly mid-turn after turn 5 flushed.
+          holdTurn6 = () => {
+            res.destroy();
+          };
+          return;
+        }
+        completedPromptTurns.push(turnNum);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { content: `Observed turn ${turnNum}.` } }],
+            usage: { total_tokens: 12 },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}/v1`;
+
+    try {
+      // Phase 1: run CLI child until turn 5 completes, then send real SIGTERM while turn 6 is in flight.
+      const run1 = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
+        const child = spawn(
+          process.execPath,
+          [
+            CLI_ENTRY,
+            'soak',
+            '--turns', '10',
+            '--base-url', baseUrl,
+            '--model', 'gemma-4-e4b-it',
+            '--report', reportPath,
+            '--checkpoint-dir', checkpointDir,
+            '--json',
+          ],
+          { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'] },
+        );
+        let stderr = '';
+        let sentSigterm = false;
+        child.stderr.on('data', (chunk: Buffer) => {
+          stderr += chunk.toString('utf8');
+          if (!sentSigterm && stderr.includes('[soak] turn 5/10 ok')) {
+            sentSigterm = true;
+            setTimeout(() => {
+              child.kill('SIGTERM');
+            }, 30);
+          }
+        });
+        child.on('close', (code) => {
+          if (holdTurn6) holdTurn6();
+          resolve({ code, stderr });
+        });
+      });
+
+      assert.strictEqual(run1.code, 143, `Expected SIGTERM exit 143, got ${run1.code}; stderr=${run1.stderr}`);
+      assert.ok(run1.stderr.includes('interrupted by SIGTERM at turn 5/10'));
+      assertObserverTone(run1.stderr.trim().split('\n'));
+
+      const partial = JSON.parse(await fs.readFile(reportPath, 'utf8')) as {
+        status: string;
+        turns_completed: number;
+        last_completed_turn: number;
+      };
+      assert.strictEqual(partial.status, 'IN_PROGRESS');
+      assert.strictEqual(partial.turns_completed, 5);
+      assert.strictEqual(partial.last_completed_turn, 5);
+
+      // Simulate abrupt OS kill leaving a truncated trailing line in checkpoint.jsonl.
+      await fs.appendFile(path.join(checkpointDir, 'checkpoint.jsonl'), '{"turn":6,"ok":tr', 'utf8');
+
+      // Mismatch guard: wrong --model must fail loudly.
+      await assert.rejects(
+        () =>
+          runOnDeviceSoak({
+            turns: 10,
+            baseUrl,
+            model: 'other-model',
+            reportPath,
+            checkpointDir,
+            resume: true,
+            silent: true,
+            installSignalHandlers: false,
+          }),
+        /CHECKPOINT_MISMATCH/,
+      );
+
+      // Mismatch guard: --resume without persistent dir/report/checkpoint-dir fails.
+      await assert.rejects(
+        () => runOnDeviceSoak({ turns: 10, stub: true, resume: true, installSignalHandlers: false }),
+        /INVALID_ARGS/,
+      );
+
+      // Phase 2: resume cleanly to turn 10.
+      firstRun = false;
+      const resumed = await execFileAsync(
+        process.execPath,
+        [
+          CLI_ENTRY,
+          'soak',
+          '--turns', '10',
+          '--base-url', baseUrl,
+          '--model', 'gemma-4-e4b-it',
+          '--report', reportPath,
+          '--checkpoint-dir', checkpointDir,
+          '--resume',
+          '--json',
+        ],
+        { cwd: REPO_ROOT, maxBuffer: 4 * 1024 * 1024 },
+      );
+
+      const finalReport = JSON.parse(resumed.stdout) as {
+        status: string;
+        turns_requested: number;
+        turns_completed: number;
+        last_completed_turn: number;
+        resumed_from_turn: number | null;
+        resume_count: number;
+        base_map_immutable: boolean;
+      };
+      assert.strictEqual(finalReport.status, 'PASS');
+      assert.strictEqual(finalReport.turns_requested, 10);
+      assert.strictEqual(finalReport.turns_completed, 10);
+      assert.strictEqual(finalReport.last_completed_turn, 10);
+      assert.strictEqual(finalReport.resumed_from_turn, 5);
+      assert.strictEqual(finalReport.resume_count, 1);
+      assert.strictEqual(finalReport.base_map_immutable, true);
+
+      // Verify zero duplicate execution of turns 1..10.
+      assert.deepStrictEqual(completedPromptTurns, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      const jsonlLines = (await fs.readFile(path.join(checkpointDir, 'checkpoint.jsonl'), 'utf8'))
+        .trim()
+        .split('\n')
+        .map((l) => (JSON.parse(l) as { turn: number }).turn);
+      assert.deepStrictEqual(jsonlLines, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+      // Verify Observer persona on resumed stderr progress lines (turns 6..10 only).
+      const resumedLines = resumed.stderr
+        .split('\n')
+        .filter((l) => l.startsWith('[soak] '));
+      assert.strictEqual(resumedLines.length, 5);
+      assertObserverTone(resumedLines);
+
+      // Mutating base_map.json after checkpoint must trigger BASE_MAP_MUTATED on resume.
+      const baseMapPath = path.join(checkpointDir, 'world', 'base_map.json');
+      await fs.appendFile(baseMapPath, '\n', 'utf8');
+      await assert.rejects(
+        () =>
+          runOnDeviceSoak({
+            turns: 10,
+            baseUrl,
+            model: 'gemma-4-e4b-it',
+            reportPath,
+            checkpointDir,
+            resume: true,
+            silent: true,
+            installSignalHandlers: false,
+          }),
+        /BASE_MAP_MUTATED/,
+      );
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+      await fs.rm(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it('emits Observer-voice progress lines to stderr without polluting --json stdout, and suppresses them under --silent', async () => {
+    const loud = await execFileAsync(
+      process.execPath,
+      [CLI_ENTRY, 'soak', '--turns', '5', '--stub', '--json'],
+      { cwd: REPO_ROOT, maxBuffer: 4 * 1024 * 1024 },
+    );
+    const parsedLoud = JSON.parse(loud.stdout) as { status: string; turns_completed: number };
+    assert.strictEqual(parsedLoud.status, 'PASS');
+    assert.strictEqual(parsedLoud.turns_completed, 5);
+    const progressLines = loud.stderr.split('\n').filter((l) => l.startsWith('[soak] '));
+    assert.strictEqual(progressLines.length, 5);
+    assert.ok(progressLines[0]!.startsWith('[soak] turn 1/5 ok latency_ms='));
+    assert.ok(progressLines[4]!.startsWith('[soak] turn 5/5 ok latency_ms='));
+    assertObserverTone(progressLines);
+
+    const quiet = await execFileAsync(
+      process.execPath,
+      [CLI_ENTRY, 'soak', '--turns', '2', '--stub', '--json', '--silent'],
+      { cwd: REPO_ROOT, maxBuffer: 4 * 1024 * 1024 },
+    );
+    assert.strictEqual(quiet.stdout.trim().includes('\n'), false);
+    const parsedQuiet = JSON.parse(quiet.stdout) as { status: string; turns_completed: number };
+    assert.strictEqual(parsedQuiet.status, 'PASS');
+    assert.strictEqual(parsedQuiet.turns_completed, 2);
+    assert.strictEqual(quiet.stderr.includes('[soak] '), false);
   });
 });
 

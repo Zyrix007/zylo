@@ -32,6 +32,7 @@ import {
   type RendererTransportMode,
   type RendererType,
 } from './renderer.js';
+import { runCrucibleGauntlet } from './gauntlet.js';
 import { REPLAY_MAX_DELAY_MS, replayAdapterEvents, type ReplayResult } from './replay.js';
 import { startLanHost } from './lan-host.js';
 import { runPlayTurn } from './play.js';
@@ -98,6 +99,9 @@ const VALUE_FLAGS = new Set([
   '--api-model',
   '--api-key-env',
   '--model',
+  '--turns',
+  '--swarm-count',
+  '--corpus',
 ]);
 const BOOL_FLAGS = new Set([
   '--force',
@@ -192,6 +196,9 @@ const HOST_VALUE_FLAGS = new Set([
 ]);
 const HOST_BOOL_FLAGS = new Set(['--json', '--silent']);
 
+const GAUNTLET_VALUE_FLAGS = new Set(['--dir', '--corpus', '--turns', '--swarm-count', '--timeout-ms']);
+const GAUNTLET_BOOL_FLAGS = new Set(['--json', '--silent']);
+
 const TOP_LEVEL_COMMANDS = new Set([
   'init',
   'check',
@@ -203,13 +210,14 @@ const TOP_LEVEL_COMMANDS = new Set([
   'profile',
   'vector',
   'host',
+  'gauntlet',
 ]);
 
 function parseCliArgs(argv: readonly string[]): ParsedArgs {
   if (argv.length === 0) {
     throw new ZyloDevError(
       'INVALID_ARGS',
-      'Missing command. Expected: init | check | import | adapter | play | task | spawn | profile | vector | host (or --help)',
+      'Missing command. Expected: init | check | import | adapter | play | task | spawn | profile | vector | host | gauntlet (or --help)',
     );
   }
   const command = argv[0]!;
@@ -219,7 +227,7 @@ function parseCliArgs(argv: readonly string[]): ParsedArgs {
   if (!TOP_LEVEL_COMMANDS.has(command)) {
     throw new ZyloDevError(
       'UNKNOWN_COMMAND',
-      `Unknown command "${command}". Expected: init | check | import | adapter | play | task | spawn | profile | vector | host`,
+      `Unknown command "${command}". Expected: init | check | import | adapter | play | task | spawn | profile | vector | host | gauntlet`,
     );
   }
 
@@ -296,6 +304,9 @@ function parseCliArgs(argv: readonly string[]): ParsedArgs {
   } else if (command === 'host') {
     allowedValues = HOST_VALUE_FLAGS;
     allowedBools = HOST_BOOL_FLAGS;
+  } else if (command === 'gauntlet') {
+    allowedValues = GAUNTLET_VALUE_FLAGS;
+    allowedBools = GAUNTLET_BOOL_FLAGS;
   } else {
     allowedValues =
       command === 'init'
@@ -389,6 +400,7 @@ function formatHelp(): string {
     '  zylo-dev play --dir <world-dir> [--profile <name>] [--profiles-dir <dir>] [--prompt <text>] [--task <class>] [--ladder <L1-L5>] [--combo] [--air-gap] [--dry-run] [--no-vectors] [--vector-db <path>] [--top-k <n>] [--json] [--silent]',
     '  zylo-dev task|spawn --dir <world-dir> --task <name> [--prompt <text>] [--profile <name>] [--profiles-dir <dir>] [--timeout-ms <n>] [--runner <path>] [--runner-args-json <json>] [--dry-run] [--json] [--silent]',
     '  zylo-dev host --dir <world-dir> [--host <ip>] [--port <0|1024-65535>] [--heartbeat-ms <n>] [--profile <name>] [--profiles-dir <dir>] [--auth-token-env <VAR>] [--json] [--silent]',
+    '  zylo-dev gauntlet [--dir <world-dir>] [--corpus <dir>] [--turns <n>] [--swarm-count <n>] [--timeout-ms <n>] [--json] [--silent]',
     '',
     'Output semantics:',
     '  --json    Emit strictly valid JSON on stdout (compact when combined with --silent).',
@@ -1006,6 +1018,60 @@ async function main(): Promise<void> {
       process.once('SIGINT', done);
       process.once('SIGTERM', done);
     });
+    return;
+  }
+
+  if (parsed.command === 'gauntlet') {
+    const dir = parsed.valueFlags.get('--dir');
+    const corpusDir = parsed.valueFlags.get('--corpus');
+    const turnsRaw = parsed.valueFlags.get('--turns');
+    const swarmRaw = parsed.valueFlags.get('--swarm-count');
+    const timeoutRaw = parsed.valueFlags.get('--timeout-ms');
+    const jsonOutput = parsed.boolFlags.has('--json');
+    const silent = parsed.boolFlags.has('--silent');
+
+    const enduranceTurns =
+      turnsRaw !== undefined ? parseBoundedIntFlag(turnsRaw, '--turns', 1, 5000) : 500;
+    const swarmCount =
+      swarmRaw !== undefined ? parseBoundedIntFlag(swarmRaw, '--swarm-count', 1, 200) : 50;
+    const swarmTimeoutMs =
+      timeoutRaw !== undefined
+        ? parseBoundedIntFlag(timeoutRaw, '--timeout-ms', SWARM_MIN_TIMEOUT_MS, SWARM_MAX_TIMEOUT_MS)
+        : 5_000;
+
+    const report = await runCrucibleGauntlet({
+      ...(dir !== undefined ? { worldDir: dir } : {}),
+      ...(corpusDir !== undefined ? { corpusDir } : {}),
+      enduranceTurns,
+      swarmCount,
+      swarmTimeoutMs,
+    });
+
+    if (jsonOutput) {
+      writeJsonOutput(report, silent);
+    } else if (!silent) {
+      process.stdout.write(
+        [
+          'Observing.',
+          `Crucible status: ${report.status}`,
+          `  turns: ${report.turns}`,
+          `  canon_violations_rejected: ${report.canon_violations_rejected}`,
+          `  spoilers_blocked: ${report.spoilers_blocked}`,
+          `  memory_retrievals: ${report.memory_retrievals}`,
+          `  swarm_executions: ${report.swarm_executions}`,
+          `  api_calls: ${report.api_calls}`,
+          `  observer_violations: ${report.observer_violations}`,
+          `  base_map_immutable: ${report.base_map_immutable}`,
+          `  sqlite_integrity: ${report.endurance.sqlite_integrity}`,
+          `  ws_heartbeat_drops: ${report.endurance.ws_heartbeat_drops}`,
+          ...report.gaps.map((g) => `  gap: ${g}`),
+          '',
+        ].join('\n'),
+      );
+    }
+    if (report.status !== 'PASS') {
+      process.exit(1);
+    }
     return;
   }
 

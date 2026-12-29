@@ -1,5 +1,6 @@
 export * from './adapter.js';
 export * from './check.js';
+export * from './gauntlet.js';
 export * from './graphics.js';
 export * from './import.js';
 export * from './import-card.js';

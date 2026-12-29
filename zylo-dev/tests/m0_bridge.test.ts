@@ -929,8 +929,9 @@ describe('M0 ac_5: Soak Runner Prep (Linux Loopback Stub Only — Honesty Bounda
       api_calls: number;
       base_map_immutable: boolean;
       observer_violations: number;
+      thinking_blocks_observed: boolean;
       thinking_blocks_stripped: number;
-      environment: { thinking_params_sent: boolean };
+      environment: { timeout_ms: number; thinking_params_sent: boolean };
       open_questions: string[];
     };
     assert.strictEqual(report.status, 'PASS');
@@ -942,7 +943,9 @@ describe('M0 ac_5: Soak Runner Prep (Linux Loopback Stub Only — Honesty Bounda
     assert.strictEqual(report.api_calls, 0);
     assert.strictEqual(report.base_map_immutable, true);
     assert.strictEqual(report.observer_violations, 0);
+    assert.strictEqual(report.thinking_blocks_observed, true);
     assert.ok(report.thinking_blocks_stripped >= 2);
+    assert.strictEqual(report.environment.timeout_ms, 240_000);
     assert.strictEqual(report.environment.thinking_params_sent, false);
     assert.ok(report.open_questions.includes('oq_ac4_termux_recheck'));
     assert.ok(report.open_questions.includes('oq_crucible_termux_soak'));
@@ -1258,6 +1261,98 @@ describe('M0 ac_5: Soak Runner Prep (Linux Loopback Stub Only — Honesty Bounda
     assert.strictEqual(parsedQuiet.status, 'PASS');
     assert.strictEqual(parsedQuiet.turns_completed, 2);
     assert.strictEqual(quiet.stderr.includes('[soak] '), false);
+  });
+
+  it('wires custom --timeout-ms into local request timeout, aborts slow turns when exceeded, reports thinking_blocks_observed accurately, and rejects out-of-range timeouts', async () => {
+    const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), 'zylo-m0-soak-timeout-'));
+    const cpDir = path.join(tmpBase, 'cp');
+    let delayMs = 0;
+    let includeThink = false;
+
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        const respond = () => {
+          if (res.writableEnded || res.destroyed) return;
+          const content = includeThink
+            ? '<think>Deliberating briefly.</think>Lantern steady.'
+            : 'Lantern steady.';
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ choices: [{ message: { content } }], usage: { total_tokens: 10 } }));
+        };
+        if (delayMs > 0) {
+          setTimeout(respond, delayMs);
+        } else {
+          respond();
+        }
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}/v1`;
+
+    try {
+      // 1. Custom --timeout-ms 180000 wired to profile & report; zero <think> -> thinking_blocks_observed: false.
+      const customRes = await execFileAsync(
+        process.execPath,
+        [CLI_ENTRY, 'soak', '--turns', '1', '--base-url', baseUrl, '--timeout-ms', '180000', '--checkpoint-dir', cpDir, '--json', '--silent'],
+        { cwd: REPO_ROOT, maxBuffer: 4 * 1024 * 1024 },
+      );
+      const customReport = JSON.parse(customRes.stdout) as {
+        status: string;
+        thinking_blocks_observed: boolean;
+        thinking_blocks_stripped: number;
+        environment: { timeout_ms: number };
+      };
+      assert.strictEqual(customReport.status, 'PASS');
+      assert.strictEqual(customReport.environment.timeout_ms, 180_000);
+      assert.strictEqual(customReport.thinking_blocks_observed, false);
+      assert.strictEqual(customReport.thinking_blocks_stripped, 0);
+
+      const savedProf = JSON.parse(await fs.readFile(path.join(cpDir, 'profiles', 'soak-local.json'), 'utf8')) as {
+        local: { timeout_ms: number };
+      };
+      assert.strictEqual(savedProf.local.timeout_ms, 180_000);
+
+      // 2. Text mode prints timeout_ms and thinking_blocks_observed when <think> is present.
+      includeThink = true;
+      const textRes = await execFileAsync(
+        process.execPath,
+        [CLI_ENTRY, 'soak', '--turns', '1', '--base-url', baseUrl, '--timeout-ms', '200000'],
+        { cwd: REPO_ROOT, maxBuffer: 4 * 1024 * 1024 },
+      );
+      assert.ok(textRes.stdout.includes('timeout_ms: 200000'));
+      assert.ok(textRes.stdout.includes('thinking_blocks_observed: true (stripped: 1)'));
+
+      // 3. Tight timeout actually aborts a slow local turn (proves end-to-end AbortController wiring).
+      includeThink = false;
+      delayMs = 400;
+      const timedOutReport = await runOnDeviceSoak({
+        turns: 1,
+        baseUrl,
+        timeoutMs: 120,
+        silent: true,
+        installSignalHandlers: false,
+      });
+      assert.strictEqual(timedOutReport.status, 'FAIL');
+      assert.strictEqual(timedOutReport.turns_failed, 1);
+      assert.strictEqual(timedOutReport.environment.timeout_ms, 120);
+      assert.strictEqual(timedOutReport.thinking_blocks_observed, false);
+
+      // 4. Reject out-of-range timeoutMs.
+      await assert.rejects(
+        () => runOnDeviceSoak({ turns: 1, stub: true, timeoutMs: 50, installSignalHandlers: false }),
+        /INVALID_ARGS/,
+      );
+      await assert.rejects(
+        () => runOnDeviceSoak({ turns: 1, stub: true, timeoutMs: 300_001, installSignalHandlers: false }),
+        /INVALID_ARGS/,
+      );
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+      await fs.rm(tmpBase, { recursive: true, force: true });
+    }
   });
 });
 

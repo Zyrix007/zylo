@@ -24,7 +24,6 @@ import { ZyloDevError } from './errors.js';
 import { initWorld } from './init.js';
 import { runPlayTurn } from './play.js';
 import {
-  DEFAULT_LOCAL_TIMEOUT_MS,
   buildDefaultProfile,
   isLoopbackHostname,
   parseSafeJsonText,
@@ -34,6 +33,9 @@ import {
 export const DEFAULT_SOAK_TURNS = 100;
 export const DEFAULT_SOAK_BASE_URL = 'http://127.0.0.1:8000/v1';
 export const DEFAULT_SOAK_MODEL = 'gemma-4-e4b-it';
+export const DEFAULT_SOAK_TIMEOUT_MS = 240_000;
+export const SOAK_MIN_TIMEOUT_MS = 100;
+export const SOAK_MAX_TIMEOUT_MS = 300_000;
 export const SOAK_CHECKPOINT_SCHEMA_VERSION = '1.0.0';
 
 const CHECKPOINT_JSONL_FILE = 'checkpoint.jsonl';
@@ -142,6 +144,7 @@ export interface SoakReport {
   readonly base_map_immutable: boolean;
   readonly observer_violations: number;
   readonly canon_violations_rejected: number;
+  readonly thinking_blocks_observed: boolean;
   readonly thinking_blocks_stripped: number;
   readonly thinking_chars_stripped: number;
   readonly rate_limit_429_count: number;
@@ -172,6 +175,7 @@ export interface SoakReport {
     readonly is_android_termux: boolean;
     readonly base_url: string;
     readonly model: string;
+    readonly timeout_ms: number;
     readonly thinking_params_sent: false;
   };
   readonly open_questions: readonly string[];
@@ -460,7 +464,17 @@ export async function runOnDeviceSoak(options: SoakOptions = {}): Promise<SoakRe
   if (!Number.isSafeInteger(turnsRequested) || turnsRequested < 1 || turnsRequested > 5000) {
     throw new ZyloDevError('INVALID_ARGS', '--turns must be an integer between 1 and 5000');
   }
-  const timeoutMs = options.timeoutMs ?? DEFAULT_LOCAL_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_SOAK_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(timeoutMs) ||
+    timeoutMs < SOAK_MIN_TIMEOUT_MS ||
+    timeoutMs > SOAK_MAX_TIMEOUT_MS
+  ) {
+    throw new ZyloDevError(
+      'INVALID_ARGS',
+      `--timeout-ms must be an integer between ${SOAK_MIN_TIMEOUT_MS} and ${SOAK_MAX_TIMEOUT_MS}`,
+    );
+  }
   const stub = Boolean(options.stub);
   const resume = Boolean(options.resume);
   const silent = Boolean(options.silent);
@@ -755,6 +769,7 @@ export async function runOnDeviceSoak(options: SoakOptions = {}): Promise<SoakRe
         base_map_immutable: baseMapImmutable,
         observer_violations: observerViolations,
         canon_violations_rejected: canonViolationsRejected,
+        thinking_blocks_observed: thinkingBlocksStripped > 0,
         thinking_blocks_stripped: thinkingBlocksStripped,
         thinking_chars_stripped: thinkingCharsStripped,
         rate_limit_429_count: rateLimit429Count,
@@ -785,6 +800,7 @@ export async function runOnDeviceSoak(options: SoakOptions = {}): Promise<SoakRe
           is_android_termux: isAndroidTermux,
           base_url: baseUrl,
           model,
+          timeout_ms: timeoutMs,
           thinking_params_sent: false,
         },
         open_questions: openQuestions,

@@ -51,7 +51,15 @@ import {
   type VectorBackend,
 } from './profiles.js';
 import type { LadderTier } from './router.js';
-import { DEFAULT_SOAK_BASE_URL, DEFAULT_SOAK_MODEL, DEFAULT_SOAK_TURNS, runOnDeviceSoak } from './soak.js';
+import {
+  DEFAULT_SOAK_BASE_URL,
+  DEFAULT_SOAK_MODEL,
+  DEFAULT_SOAK_TIMEOUT_MS,
+  DEFAULT_SOAK_TURNS,
+  SOAK_MAX_TIMEOUT_MS,
+  SOAK_MIN_TIMEOUT_MS,
+  runOnDeviceSoak,
+} from './soak.js';
 import {
   SWARM_MAX_TIMEOUT_MS,
   SWARM_MIN_TIMEOUT_MS,
@@ -442,7 +450,7 @@ function formatHelp(): string {
     '  zylo-dev task|spawn --dir <world-dir> --task <name> [--prompt <text>] [--profile <name>] [--profiles-dir <dir>] [--timeout-ms <n>] [--runner <path>] [--runner-args-json <json>] [--dry-run] [--json] [--silent]',
     '  zylo-dev host --dir <world-dir> [--host <ip>] [--port <0|1024-65535>] [--heartbeat-ms <n>] [--profile <name>] [--profiles-dir <dir>] [--auth-token-env <VAR>] [--json] [--silent]',
     '  zylo-dev gauntlet [--dir <world-dir>] [--corpus <dir>] [--turns <n>] [--swarm-count <n>] [--timeout-ms <n>] [--json] [--silent]',
-    '  zylo-dev soak [--dir <world-dir>] [--turns <50|100|500>] [--base-url <url>] [--model <name>] [--timeout-ms <n>] [--report <path>] [--checkpoint-dir <dir>] [--resume] [--stub] [--json] [--silent]',
+    '  zylo-dev soak [--dir <world-dir>] [--turns <50|100|500>] [--base-url <url>] [--model <name>] [--timeout-ms <ms, default 240000>] [--report <path>] [--checkpoint-dir <dir>] [--resume] [--stub] [--json] [--silent]',
     '',
     'Output semantics:',
     '  --json    Emit strictly valid JSON on stdout (compact when combined with --silent).',
@@ -1154,14 +1162,17 @@ async function main(): Promise<void> {
     const silent = parsed.boolFlags.has('--silent');
 
     const turns = turnsRaw !== undefined ? parseBoundedIntFlag(turnsRaw, '--turns', 1, 5000) : DEFAULT_SOAK_TURNS;
-    const timeoutMs = timeoutRaw !== undefined ? parseBoundedIntFlag(timeoutRaw, '--timeout-ms', 100, 300_000) : undefined;
+    const timeoutMs =
+      timeoutRaw !== undefined
+        ? parseBoundedIntFlag(timeoutRaw, '--timeout-ms', SOAK_MIN_TIMEOUT_MS, SOAK_MAX_TIMEOUT_MS)
+        : DEFAULT_SOAK_TIMEOUT_MS;
 
     const report = await runOnDeviceSoak({
       ...(dir !== undefined ? { dir } : {}),
       turns,
       baseUrl,
       model,
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      timeoutMs,
       ...(reportPath !== undefined ? { reportPath } : {}),
       ...(checkpointDir !== undefined ? { checkpointDir } : {}),
       resume,
@@ -1181,9 +1192,10 @@ async function main(): Promise<void> {
           `  turns: ${report.turns_completed}/${report.turns_requested} (failed: ${report.turns_failed})`,
           `  resumed_from_turn: ${report.resumed_from_turn ?? 'none'} (resume_count: ${report.resume_count})`,
           ...(report.checkpoint_dir !== null ? [`  checkpoint_dir: ${report.checkpoint_dir}`] : []),
+          `  timeout_ms: ${report.environment.timeout_ms}`,
           `  latency_ms: min=${report.latency_ms.min} p50=${report.latency_ms.p50} p95=${report.latency_ms.p95} max=${report.latency_ms.max}`,
           `  rss_mb: start=${report.memory_rss_mb.start} peak=${report.memory_rss_mb.peak} end=${report.memory_rss_mb.end}`,
-          `  thinking_blocks_stripped: ${report.thinking_blocks_stripped}`,
+          `  thinking_blocks_observed: ${report.thinking_blocks_observed} (stripped: ${report.thinking_blocks_stripped})`,
           `  observer_violations: ${report.observer_violations}`,
           `  base_map_immutable: ${report.base_map_immutable}`,
           ...report.open_questions.map((oq) => `  open_question: ${oq}`),

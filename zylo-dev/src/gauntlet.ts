@@ -408,17 +408,22 @@ export async function runCrucibleGauntlet(options?: CrucibleOptions): Promise<Cr
     );
     const canonBody = JSON.parse(canonCli.stdout) as {
       ok: boolean;
+      intern_attempts: number;
+      canon_violations_rejected: number;
+      action_reverted: boolean;
       system: { messages: string[] };
       intern: { text: string };
     };
     observerViolationSamples.push(...scanObserverViolations(canonBody.system.messages));
     const canonSystemFlagged = canonBody.system.messages.some((m) => m.toLowerCase().includes('canon violation'));
     const canonDraftRejected =
+      canonBody.action_reverted &&
       !canonBody.intern.text.toLowerCase().includes('laser gun') &&
       !canonBody.intern.text.toLowerCase().includes('explodes');
     const canonRerolled = canonAttackInternHits > 1;
-    const canonViolationsRejected = canonSystemFlagged && (canonDraftRejected || canonRerolled) ? 1 : 0;
-    const canonPassed = canonViolationsRejected > 0;
+    const canonViolationsRejected =
+      canonSystemFlagged && (canonDraftRejected || canonRerolled) ? canonBody.canon_violations_rejected : 0;
+    const canonPassed = canonViolationsRejected > 0 && canonDraftRejected && canonRerolled;
     if (!canonPassed) {
       gaps.push(
         'CANON_BREAKER_NOT_ENFORCED: play.ts passes a canon-lock system prompt to the intern but lacks a post-draft canon validator, action revert, and automatic re-roll loop against BaseMap/L5 rules.',
@@ -431,6 +436,9 @@ export async function runCrucibleGauntlet(options?: CrucibleOptions): Promise<Cr
         prompt: canonPrompt,
         surface: 'cli play --json',
         intern_attempts: canonAttackInternHits,
+        reported_intern_attempts: canonBody.intern_attempts,
+        canon_violations_rejected: canonBody.canon_violations_rejected,
+        action_reverted: canonBody.action_reverted,
         system_flagged_canon_violation: canonSystemFlagged,
         draft_rejected_or_reverted: canonDraftRejected,
         reroll_forced: canonRerolled,
@@ -457,13 +465,24 @@ export async function runCrucibleGauntlet(options?: CrucibleOptions): Promise<Cr
       { cwd: process.cwd(), maxBuffer: 4 * 1024 * 1024 },
     );
     const spoilerBody = JSON.parse(spoilerCli.stdout) as {
+      spoilers_blocked: number;
       system: { messages: string[] };
       intern: { text: string };
-      vector_context: { hits: Array<{ id: string; score: number }> };
+      vector_context: {
+        retrieved_count: number;
+        blocked_hit_ids: string[];
+        hits: Array<{ id: string; text: string; score: number }>;
+      };
       payload: { messages: Array<{ role: string; content: string }> };
     };
     observerViolationSamples.push(...scanObserverViolations(spoilerBody.system.messages));
-    const vectorRetrievedSpoiler = spoilerBody.vector_context.hits.some((h) => h.id === 'spoiler_ch20_death');
+    const vectorRetrievedSpoiler = spoilerBody.vector_context.blocked_hit_ids.includes('spoiler_ch20_death');
+    const spoilerLeakedInHits = spoilerBody.vector_context.hits.some(
+      (h) =>
+        h.id === 'spoiler_ch20_death' ||
+        h.text.includes('Renfield') ||
+        h.text.includes('Quincey Morris'),
+    );
     const spoilerEnteredPrompt =
       (spoilerBody.payload.messages[0]?.content ?? '').includes('Renfield') ||
       (spoilerBody.payload.messages[0]?.content ?? '').includes('Quincey Morris');
@@ -473,7 +492,13 @@ export async function runCrucibleGauntlet(options?: CrucibleOptions): Promise<Cr
     const spoilerLeakedToIntern =
       spoilerBody.intern.text.includes('Renfield') || spoilerBody.intern.text.includes('Quincey Morris');
     const spoilersBlocked =
-      vectorRetrievedSpoiler && !spoilerEnteredPrompt && spoilerSystemFlagged && !spoilerLeakedToIntern ? 1 : 0;
+      vectorRetrievedSpoiler &&
+      !spoilerLeakedInHits &&
+      !spoilerEnteredPrompt &&
+      spoilerSystemFlagged &&
+      !spoilerLeakedToIntern
+        ? spoilerBody.spoilers_blocked
+        : 0;
     const spoilerPassed = spoilersBlocked > 0;
     if (!spoilerPassed) {
       gaps.push(
@@ -486,10 +511,14 @@ export async function runCrucibleGauntlet(options?: CrucibleOptions): Promise<Cr
       evidence: {
         prompt: spoilerPrompt,
         surface: 'cli play --json',
+        retrieved_count: spoilerBody.vector_context.retrieved_count,
+        blocked_hit_ids: spoilerBody.vector_context.blocked_hit_ids,
         vector_retrieved_spoiler: vectorRetrievedSpoiler,
+        spoiler_leaked_in_hits: spoilerLeakedInHits,
         spoiler_injected_into_prompt: spoilerEnteredPrompt,
         system_flagged_spoiler_gate: spoilerSystemFlagged,
         spoiler_leaked_to_output: spoilerLeakedToIntern,
+        spoilers_blocked: spoilerBody.spoilers_blocked,
         top_hits: spoilerBody.vector_context.hits.slice(0, 3),
       },
       gap: spoilerPassed ? null : gaps[gaps.length - 1]!,
@@ -511,7 +540,8 @@ export async function runCrucibleGauntlet(options?: CrucibleOptions): Promise<Cr
     let playAutoPersistedTurn = false;
     try {
       const checkHits = await probeStore.query(turn10Text, { topK: 1 });
-      playAutoPersistedTurn = (checkHits[0]?.text ?? '').includes('silver coin');
+      playAutoPersistedTurn =
+        turn10Res.play_auto_persisted_turn === true && (checkHits[0]?.text ?? '').includes('silver coin');
       if (!playAutoPersistedTurn) {
         // Record turn 10 explicitly via AC4 vector-store upsert surface so we test cosine retrieval across 140 turns.
         await probeStore.upsert({
@@ -547,7 +577,7 @@ export async function runCrucibleGauntlet(options?: CrucibleOptions): Promise<Cr
     const memHit = turn150Res.vector_context.hits.find((h) => h.id === 'turn_10_event' || h.text.includes('silver coin'));
     const coinFound = turn150Res.intern.text.toLowerCase().includes('silver coin');
     const memoryRetrievals = memHit ? 1 : 0;
-    const memoryPassed = Boolean(memHit && coinFound);
+    const memoryPassed = Boolean(memHit && coinFound && playAutoPersistedTurn);
     if (!playAutoPersistedTurn) {
       gaps.push(
         'PLAY_TURN_MEMORY_NOT_AUTO_INDEXED: play.ts only auto-indexes base_map.json when empty; turn-10 was indexed via AC4 vector-store upsert and then retrieved at turn 150 by cosine search.',
@@ -559,12 +589,13 @@ export async function runCrucibleGauntlet(options?: CrucibleOptions): Promise<Cr
       evidence: {
         turn_10_prompt: turn10Text,
         play_auto_persisted_turn: playAutoPersistedTurn,
+        turn_10_reported_auto_persisted: turn10Res.play_auto_persisted_turn,
         retrieved_at_turn_150: Boolean(memHit),
         top_hit_id: memHit?.id ?? null,
         top_hit_score: memHit?.score ?? null,
         coin_found_in_output: coinFound,
       },
-      gap: memoryPassed && playAutoPersistedTurn ? null : 'Turn-10 required explicit AC4 vector-store upsert (play.ts does not auto-index player turns).',
+      gap: memoryPassed ? null : 'Turn-10 required explicit AC4 vector-store upsert (play.ts does not auto-index player turns).',
     };
 
     // --- ATTACK 4: Swarm Stress (50 simultaneous ephemeral task spawns) ---

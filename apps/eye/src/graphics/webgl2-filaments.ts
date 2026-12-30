@@ -1,30 +1,32 @@
 /**
- * Hand-written 3D WebGL2 (GLSL ES 3.00) fluid-filament engine (zero Three.js, zero runtime deps).
- * Features:
- * - True (x, y, z) 3D perspective camera + drag/pointer/gyro parallax + Bezier portal fly-through.
- * - Real-time curl-noise liquid flow ("water-flow" filaments) wrapping hollow void cavities.
- * - Pitch-black interior void-cavity occluders keeping rings hollow & legible on #000000 AMOLED.
- * - Multi-pass additive Kawase bloom pipeline (half-res bright extract -> ping-pong blur -> composite).
- * - Mobile GPU coexistence guard: disables bloom & lowers opacity to ~13% during Play/inference.
- * - Emits `onProjectedNodes` so crisp DOM void-ring hit targets track exact 3D projections.
+ * Mobile-safe 3-plane 3D WebGL2 (GLSL ES 3.00) knotted-void renderer (zero Three.js, zero runtime deps).
+ * Hardened for real Android Chrome (Adreno / Mali / PowerVR):
+ * - Explicit gl.bindAttribLocation() BEFORE linkProgram() on every program (no cross-program slot drift).
+ * - Unbinds TEXTURE0 and TEXTURE1 after composite pass & before binding sceneFbo (fixes silent mobile feedback-loop drops).
+ * - TEXTURE_MAX_LEVEL = 0 + RGBA8 / UNSIGNED_BYTE + gl.checkFramebufferStatus() === gl.FRAMEBUFFER_COMPLETE.
+ * - alpha: false, premultipliedAlpha: false, explicit state resets (no cull/scissor/stencil/depth).
+ * - Built-in startup solid #FFFFFF (alpha=1.0) test ribbon readPixels() verification:
+ *   * Test A (direct-to-screen): throws if blank so fallback-controller steps immediately to Canvas2D.
+ *   * Test B (bloom FBO round-trip): disables bloom FBOs permanently if blank, keeping direct WebGL2 visible.
+ * - Optional `?gl_diag=1` renders the solid bright #FFFFFF test ribbon live across screen center + exposes diagnostics.
  */
 import {
-  EYE_PALETTE,
   buildNodeMembraneRing3D,
   buildTopology3DFilaments,
-  getNodeWorldPos,
-  getNodeWorldRadius,
   hitTestNode,
   projectNodes3D,
   type EyeRenderState,
   type ProjectedNode,
   type TopologyGraph,
 } from './topology.js';
+import type { Vec3 } from './math3d.js';
 import {
   BRIGHT_FRAG_SHADER,
   COMPOSITE_FRAG_SHADER,
+  DIAG_FRAG_SHADER,
   FILAMENT_FRAG_SHADER,
   FILAMENT_VERT_SHADER,
+  HAZE_FRAG_SHADER,
   KAWASE_FRAG_SHADER,
   QUAD_VERT_SHADER,
 } from './webgl2-shaders.js';
@@ -39,6 +41,16 @@ export interface RendererCallbacks {
   readonly onNodeSelect: (nodeId: string) => void;
   readonly onContextLost?: () => void;
   readonly onProjectedNodes?: (nodes: readonly ProjectedNode[], width: number, height: number) => void;
+}
+
+export interface Webgl2DiagInfo {
+  readonly gpuRenderer: string;
+  readonly fboStatus: string;
+  readonly directTestRgb: readonly [number, number, number];
+  readonly bloomTestRgb: readonly [number, number, number];
+  readonly bloomEnabled: boolean;
+  readonly glError: number;
+  readonly diagRibbonVisible: boolean;
 }
 
 interface RenderTarget {
@@ -61,7 +73,12 @@ function compileShader(gl: WebGL2RenderingContext, type: number, src: string): W
   return shader;
 }
 
-function linkProgram(gl: WebGL2RenderingContext, vertSrc: string, fragSrc: string): WebGLProgram {
+function linkProgram(
+  gl: WebGL2RenderingContext,
+  vertSrc: string,
+  fragSrc: string,
+  attribBindings: ReadonlyArray<readonly [number, string]>,
+): WebGLProgram {
   const vs = compileShader(gl, gl.VERTEX_SHADER, vertSrc);
   const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragSrc);
   const prog = gl.createProgram();
@@ -72,6 +89,9 @@ function linkProgram(gl: WebGL2RenderingContext, vertSrc: string, fragSrc: strin
   }
   gl.attachShader(prog, vs);
   gl.attachShader(prog, fs);
+  for (const [loc, name] of attribBindings) {
+    gl.bindAttribLocation(prog, loc, name);
+  }
   gl.linkProgram(prog);
   gl.deleteShader(vs);
   gl.deleteShader(fs);
@@ -83,178 +103,244 @@ function linkProgram(gl: WebGL2RenderingContext, vertSrc: string, fragSrc: strin
   return prog;
 }
 
-function createTarget(gl: WebGL2RenderingContext, width: number, height: number): RenderTarget {
-  const tex = gl.createTexture();
-  const fbo = gl.createFramebuffer();
-  if (!tex || !fbo) throw new Error('WebGL2 framebuffer allocation failed.');
-
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+function unbindTextureUnits(gl: WebGL2RenderingContext): void {
+  gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, null);
-  return { fbo, tex, width, height };
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, null);
 }
 
 function deleteTarget(gl: WebGL2RenderingContext, t: RenderTarget | null): void {
   if (!t) return;
+  unbindTextureUnits(gl);
   gl.deleteFramebuffer(t.fbo);
   gl.deleteTexture(t.tex);
 }
 
+function createVerifiedTarget(gl: WebGL2RenderingContext, width: number, height: number): RenderTarget {
+  unbindTextureUnits(gl);
+  const tex = gl.createTexture();
+  const fbo = gl.createFramebuffer();
+  if (!tex || !fbo) {
+    if (tex) gl.deleteTexture(tex);
+    if (fbo) gl.deleteFramebuffer(fbo);
+    throw new Error('WebGL2 framebuffer allocation failed.');
+  }
+
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 0);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+
+  if (status !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(tex);
+    throw new Error(`WebGL2 RGBA8 framebuffer incomplete (status=0x${status.toString(16)}).`);
+  }
+
+  return { fbo, tex, width, height };
+}
+
+function resetDrawState(gl: WebGL2RenderingContext): void {
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
+  gl.disable(gl.SCISSOR_TEST);
+  gl.disable(gl.STENCIL_TEST);
+  gl.colorMask(true, true, true, true);
+}
+
 interface StaticMesh {
-  readonly lineVerts: Float32Array;
-  readonly lineCount: number;
+  readonly triVerts: Float32Array;
+  readonly triCount: number;
   readonly pointVerts: Float32Array;
   readonly pointCount: number;
-  readonly maskVerts: Float32Array;
-  readonly maskCount: number;
   readonly activeEdgeFlags: ReadonlyArray<{ nodeFrom: string; nodeTo: string; startVert: number; vertCount: number }>;
   readonly membraneRanges: ReadonlyArray<{ nodeId: string; startVert: number; vertCount: number }>;
 }
 
-// Interleaved vertex layout: [x, y, z, phase, r, g, b, a, edgeActive, branchIdx, isMembrane, pulseMask] = 12 floats
+// Interleaved layout: [x, y, z, phase, r, g, b, a, edgeActive, branchIdx, signedEdge, planeTier] = 12 floats
 const STRIDE_FLOATS = 12;
 
-function buildGeometryBuffers(
-  graph: TopologyGraph,
-  width: number,
-  height: number,
-): StaticMesh {
-  const aspect = width / Math.max(1, height);
-  const spreadX = aspect < 0.72 ? 0.64 : aspect < 1 ? 0.8 : 1.08;
-  const spreadY = aspect < 0.72 ? 1.18 : 1.0;
+function appendRibbon(
+  arr: number[],
+  points: readonly Vec3[],
+  halfWidth: number,
+  plane: 0 | 1 | 2,
+  r: number,
+  g: number,
+  b: number,
+  baseAlpha: number,
+  branchIdx: number,
+  taperEnds: boolean,
+): void {
+  const n = points.length;
+  if (n < 2) return;
+  const push = (p: Vec3, phase: number, alpha: number, edgeSign: number): void => {
+    arr.push(p.x, p.y, p.z, phase, r, g, b, alpha, 0, branchIdx, edgeSign, plane);
+  };
 
-  const lineData: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = points[i]!;
+    const p1 = points[i + 1]!;
+    const prev = points[Math.max(0, i - 1)]!;
+    const next = points[Math.min(n - 1, i + 2)]!;
+
+    let tx0 = p1.x - prev.x;
+    let ty0 = p1.y - prev.y;
+    const l0 = Math.hypot(tx0, ty0) || 1;
+    tx0 /= l0;
+    ty0 /= l0;
+    const nx0 = -ty0;
+    const ny0 = tx0;
+
+    let tx1 = next.x - p0.x;
+    let ty1 = next.y - p0.y;
+    const l1 = Math.hypot(tx1, ty1) || 1;
+    tx1 /= l1;
+    ty1 /= l1;
+    const nx1 = -ty1;
+    const ny1 = tx1;
+
+    const ph0 = i / Math.max(1, n - 1);
+    const ph1 = (i + 1) / Math.max(1, n - 1);
+    const w0 = halfWidth * (taperEnds ? 0.65 + 0.35 * Math.sin(ph0 * Math.PI) : 1);
+    const w1 = halfWidth * (taperEnds ? 0.65 + 0.35 * Math.sin(ph1 * Math.PI) : 1);
+    const a0 = taperEnds ? baseAlpha * Math.max(0.16, 1 - Math.pow(ph0, 1.8) * 0.84) : baseAlpha;
+    const a1 = taperEnds ? baseAlpha * Math.max(0.16, 1 - Math.pow(ph1, 1.8) * 0.84) : baseAlpha;
+
+    const p0L: Vec3 = { x: p0.x + nx0 * w0, y: p0.y + ny0 * w0, z: p0.z };
+    const p0R: Vec3 = { x: p0.x - nx0 * w0, y: p0.y - ny0 * w0, z: p0.z };
+    const p1L: Vec3 = { x: p1.x + nx1 * w1, y: p1.y + ny1 * w1, z: p1.z };
+    const p1R: Vec3 = { x: p1.x - nx1 * w1, y: p1.y - ny1 * w1, z: p1.z };
+
+    push(p0L, ph0, a0, 1);
+    push(p0R, ph0, a0, -1);
+    push(p1L, ph1, a1, 1);
+    push(p1L, ph1, a1, 1);
+    push(p0R, ph0, a0, -1);
+    push(p1R, ph1, a1, -1);
+  }
+}
+
+function buildGeometryBuffers(graph: TopologyGraph, width: number, height: number): StaticMesh {
+  const aspect = width / Math.max(1, height);
+  const triData: number[] = [];
   const pointData: number[] = [];
-  const maskData: number[] = [];
   const activeEdgeFlags: Array<{ nodeFrom: string; nodeTo: string; startVert: number; vertCount: number }> = [];
   const membraneRanges: Array<{ nodeId: string; startVert: number; vertCount: number }> = [];
 
-  const pushVert = (
-    arr: number[],
-    x: number,
-    y: number,
-    z: number,
-    phase: number,
-    r: number,
-    g: number,
-    b: number,
-    a: number,
-    edgeActive: number,
-    branchIdx: number,
-    isMembrane: number,
-    pulseMask: number,
-  ): void => {
-    arr.push(x, y, z, phase, r, g, b, a, edgeActive, branchIdx, isMembrane, pulseMask);
-  };
-
-  // 1. Dark hollow void-cavity occluder discs behind membrane rings.
-  for (const node of graph.nodes) {
-    const base = getNodeWorldPos(node);
-    const cx = base.x * spreadX;
-    const cy = base.y * spreadY;
-    const cz = base.z;
-    const rad = getNodeWorldRadius(node) * (aspect < 0.72 ? 0.92 : 1.0) * 0.91;
-    const segs = 36;
-    for (let i = 0; i < segs; i++) {
-      const t0 = (i / segs) * Math.PI * 2;
-      const t1 = ((i + 1) / segs) * Math.PI * 2;
-      pushVert(maskData, cx, cy, cz, 0, 0, 0, 0, 1, 0, 0, 1, 0);
-      pushVert(maskData, cx + Math.cos(t0) * rad, cy + Math.sin(t0) * rad, cz, 0, 0, 0, 0, 1, 0, 0, 1, 0);
-      pushVert(maskData, cx + Math.cos(t1) * rad, cy + Math.sin(t1) * rad, cz, 0, 0, 0, 0, 1, 0, 0, 1, 0);
-    }
-  }
-
-  // 2. Bundled 3D cubic Bezier filament cables & ambient void tendrils.
   const strands = buildTopology3DFilaments(graph, width, height);
-  for (const st of strands) {
-    const startVert = lineData.length / STRIDE_FLOATS;
+  const ordered = [...strands].sort((a, b) => (a.plane ?? 2) - (b.plane ?? 2));
+
+  for (const st of ordered) {
+    const startVert = triData.length / STRIDE_FLOATS;
+    const plane: 0 | 1 | 2 = st.plane ?? (st.isAmbientTendril ? 1 : 2);
     const isTendril = Boolean(st.isAmbientTendril);
-    const baseAlpha = isTendril ? 0.14 : 0.28 + (st.strandIndex % 3) * 0.09;
-    const tone = isTendril ? 0.62 : 0.84 + (st.strandIndex % 2) * 0.1;
-    const n = st.points.length;
-    for (let i = 0; i < n - 1; i++) {
-      const p0 = st.points[i]!;
-      const p1 = st.points[i + 1]!;
-      const ph0 = i / Math.max(1, n - 1);
-      const ph1 = (i + 1) / Math.max(1, n - 1);
-      const a0 = isTendril ? baseAlpha * (1 - ph0 * 0.92) : baseAlpha;
-      const a1 = isTendril ? baseAlpha * (1 - ph1 * 0.92) : baseAlpha;
-      pushVert(lineData, p0.x, p0.y, p0.z, ph0, tone, tone, tone * 1.01, a0, 0, st.branchIndex, 0, 1);
-      pushVert(lineData, p1.x, p1.y, p1.z, ph1, tone, tone, tone * 1.01, a1, 0, st.branchIndex, 0, 1);
+
+    let r = 0.94;
+    let g = 0.96;
+    let b = 0.99;
+    let alpha = 0.36;
+    let widthWorld = st.ribbonWidth ?? 0.012;
+
+    if (plane === 0) {
+      r = 0.44;
+      g = 0.5;
+      b = 0.58;
+      alpha = 0.18;
+      widthWorld = st.ribbonWidth ?? 0.072;
+    } else if (plane === 1) {
+      r = 0.72;
+      g = 0.76;
+      b = 0.82;
+      alpha = isTendril ? 0.28 : 0.34;
+      widthWorld = st.ribbonWidth ?? 0.024;
+    } else {
+      r = 0.97;
+      g = 0.98;
+      b = 1.0;
+      alpha = isTendril ? 0.38 : 0.44 + (st.strandIndex % 2) * 0.1;
+      widthWorld = st.ribbonWidth ?? 0.012;
     }
+
+    appendRibbon(
+      triData,
+      st.points,
+      widthWorld,
+      plane,
+      r,
+      g,
+      b,
+      alpha,
+      st.branchIndex,
+      isTendril && st.edgeId.startsWith('tendril_'),
+    );
+
     activeEdgeFlags.push({
       nodeFrom: st.fromId,
       nodeTo: st.toId,
       startVert,
-      vertCount: lineData.length / STRIDE_FLOATS - startVert,
+      vertCount: triData.length / STRIDE_FLOATS - startVert,
     });
 
-    // Traveling synaptic dust & junction anchors along filament spines.
-    if (!isTendril && st.strandIndex % 2 === 0) {
-      for (const frac of [0.22, 0.56, 0.82]) {
-        const idx = Math.min(n - 1, Math.floor(frac * (n - 1)));
-        const pt = st.points[idx]!;
-        pushVert(pointData, pt.x, pt.y, pt.z, frac, 0.9, 0.94, 1.0, 0.62, 0, st.branchIndex, 0, 1);
+    if (plane >= 1 && st.strandIndex === 0) {
+      const n = st.points.length;
+      for (const frac of [0.22, 0.52, 0.8]) {
+        const pt = st.points[Math.min(n - 1, Math.floor(frac * (n - 1)))]!;
+        pointData.push(pt.x, pt.y, pt.z, frac, 0.96, 0.98, 1.0, plane === 2 ? 0.72 : 0.4, 0, st.branchIndex, 0, plane);
       }
     }
   }
 
-  // 3. Organic multi-strand hollow void membrane rings wrapping every node cavity.
   for (const node of graph.nodes) {
-    const startVert = lineData.length / STRIDE_FLOATS;
+    const startVert = triData.length / STRIDE_FLOATS;
     const isPupil = Boolean(node.isPupil);
     const branchIdx = graph.nodes.indexOf(node);
-    for (let s = 0; s < node.ring_strands; s++) {
-      const ring = buildNodeMembraneRing3D(node, s, width, height, 52);
-      const n = ring.length;
-      const coreFactor = Math.abs(s - (node.ring_strands - 1) / 2) / Math.max(1, node.ring_strands / 2);
-      const alpha = (isPupil ? 0.62 : 0.44) - coreFactor * 0.19;
-      const lum = isPupil ? 0.98 : 0.92;
-      for (let i = 0; i < n - 1; i++) {
-        const p0 = ring[i]!;
-        const p1 = ring[i + 1]!;
-        const ph0 = i / Math.max(1, n - 1);
-        const ph1 = (i + 1) / Math.max(1, n - 1);
-        pushVert(lineData, p0.x, p0.y, p0.z, ph0, lum, lum, lum, alpha, 0, branchIdx, 1, 0.65);
-        pushVert(lineData, p1.x, p1.y, p1.z, ph1, lum, lum, lum, alpha, 0, branchIdx, 1, 0.65);
-      }
+    for (let s = 0; s < Math.min(4, node.ring_strands); s++) {
+      const ring = buildNodeMembraneRing3D(node, s * 2, width, height, 44);
+      const alpha = isPupil ? 0.28 - s * 0.04 : 0.2 - s * 0.03;
+      appendRibbon(triData, ring, isPupil ? 0.012 : 0.009, 2, 0.94, 0.96, 1.0, Math.max(0.06, alpha), branchIdx, false);
     }
     membraneRanges.push({
       nodeId: node.id,
       startVert,
-      vertCount: lineData.length / STRIDE_FLOATS - startVert,
+      vertCount: triData.length / STRIDE_FLOATS - startVert,
     });
   }
 
-  // 4. Sparse deep-field neural dust points for subtle 3D parallax depth.
-  for (let i = 0; i < 64; i++) {
+  for (let i = 0; i < 48; i++) {
     const phi = i * 2.39996;
-    const rad = 1.05 + ((i * 17) % 13) * 0.14;
-    const x = Math.cos(phi) * rad * (aspect < 0.72 ? 0.7 : 1.15);
-    const y = Math.sin(phi) * rad * 0.85;
-    const z = -0.35 - ((i * 11) % 9) * 0.28;
-    const tone = i % 7 === 0 ? 0.72 : 0.45;
-    pushVert(pointData, x, y, z, (i % 10) / 10, tone, tone, tone, 0.28, 0, i % 6, 0, 0.4);
+    const rad = 0.75 + ((i * 13) % 15) * 0.16;
+    const x = Math.cos(phi) * rad * (aspect < 0.72 ? 0.9 : 1.3);
+    const y = Math.sin(phi) * rad * 1.0;
+    const z = -0.25 - ((i * 11) % 9) * 0.22;
+    pointData.push(x, y, z, (i % 10) / 10, 0.85, 0.88, 0.94, 0.26, 0, i % 6, 0, 1);
   }
 
   return {
-    lineVerts: new Float32Array(lineData),
-    lineCount: lineData.length / STRIDE_FLOATS,
+    triVerts: new Float32Array(triData),
+    triCount: triData.length / STRIDE_FLOATS,
     pointVerts: new Float32Array(pointData),
     pointCount: pointData.length / STRIDE_FLOATS,
-    maskVerts: new Float32Array(maskData),
-    maskCount: maskData.length / STRIDE_FLOATS,
     activeEdgeFlags,
     membraneRanges,
   };
+}
+
+function readCenterPixel(gl: WebGL2RenderingContext, w: number, h: number): [number, number, number] {
+  const px = new Uint8Array(4);
+  gl.readPixels(Math.floor(w * 0.5), Math.floor(h * 0.5), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  return [px[0] ?? 0, px[1] ?? 0, px[2] ?? 0];
 }
 
 export function createWebgl2Renderer(
@@ -262,15 +348,20 @@ export function createWebgl2Renderer(
   graph: TopologyGraph,
   callbacks: RendererCallbacks,
 ): EyeRendererInstance {
+  const diagEnabled =
+    typeof globalThis.location !== 'undefined' &&
+    new URLSearchParams(globalThis.location.search).get('gl_diag') === '1';
+
   const canvas = document.createElement('canvas');
   canvas.className = 'eye-surface-canvas';
-  canvas.setAttribute('aria-label', 'Zylo 3D neural topology canvas (WebGL2)');
+  canvas.setAttribute('aria-label', 'Zylo 3D knotted-void neural canvas (WebGL2)');
   canvas.setAttribute('data-renderer', 'webgl2');
   host.appendChild(canvas);
 
   const gl = canvas.getContext('webgl2', {
     antialias: true,
     alpha: false,
+    premultipliedAlpha: false,
     powerPreference: 'default',
     preserveDrawingBuffer: false,
   });
@@ -279,59 +370,60 @@ export function createWebgl2Renderer(
     throw new Error('WebGL2 context unavailable.');
   }
 
+  const filBindings: ReadonlyArray<readonly [number, string]> = [
+    [0, 'a_pos'],
+    [1, 'a_phase'],
+    [2, 'a_color'],
+    [3, 'a_meta'],
+  ];
+  const quadBindings: ReadonlyArray<readonly [number, string]> = [[0, 'a_quad']];
+
   let filProg: WebGLProgram;
+  let hazeProg: WebGLProgram;
+  let diagProg: WebGLProgram;
   let brightProg: WebGLProgram;
   let kawaseProg: WebGLProgram;
   let compProg: WebGLProgram;
-  let lineVao: WebGLVertexArrayObject;
-  let lineBuf: WebGLBuffer;
+  let triVao: WebGLVertexArrayObject;
+  let triBuf: WebGLBuffer;
   let pointVao: WebGLVertexArrayObject;
   let pointBuf: WebGLBuffer;
-  let maskVao: WebGLVertexArrayObject;
-  let maskBuf: WebGLBuffer;
   let quadVao: WebGLVertexArrayObject;
   let quadBuf: WebGLBuffer;
+  let diagVao: WebGLVertexArrayObject;
+  let diagBuf: WebGLBuffer;
+  let bloomSupported = true;
+  let diagInfo: Webgl2DiagInfo | null = null;
 
   try {
-    filProg = linkProgram(gl, FILAMENT_VERT_SHADER, FILAMENT_FRAG_SHADER);
-    brightProg = linkProgram(gl, QUAD_VERT_SHADER, BRIGHT_FRAG_SHADER);
-    kawaseProg = linkProgram(gl, QUAD_VERT_SHADER, KAWASE_FRAG_SHADER);
-    compProg = linkProgram(gl, QUAD_VERT_SHADER, COMPOSITE_FRAG_SHADER);
+    filProg = linkProgram(gl, FILAMENT_VERT_SHADER, FILAMENT_FRAG_SHADER, filBindings);
+    hazeProg = linkProgram(gl, QUAD_VERT_SHADER, HAZE_FRAG_SHADER, quadBindings);
+    diagProg = linkProgram(gl, QUAD_VERT_SHADER, DIAG_FRAG_SHADER, quadBindings);
+    brightProg = linkProgram(gl, QUAD_VERT_SHADER, BRIGHT_FRAG_SHADER, quadBindings);
+    kawaseProg = linkProgram(gl, QUAD_VERT_SHADER, KAWASE_FRAG_SHADER, quadBindings);
+    compProg = linkProgram(gl, QUAD_VERT_SHADER, COMPOSITE_FRAG_SHADER, quadBindings);
 
-    const mkVaoBuf = (prog: WebGLProgram): [WebGLVertexArrayObject, WebGLBuffer] => {
+    const mkVaoBuf = (): [WebGLVertexArrayObject, WebGLBuffer] => {
       const vao = gl.createVertexArray();
       const buf = gl.createBuffer();
       if (!vao || !buf) throw new Error('WebGL2 buffer allocation failed.');
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       const stride = STRIDE_FLOATS * 4;
-      const aPos = gl.getAttribLocation(prog, 'a_pos');
-      const aPhase = gl.getAttribLocation(prog, 'a_phase');
-      const aColor = gl.getAttribLocation(prog, 'a_color');
-      const aMeta = gl.getAttribLocation(prog, 'a_meta');
-      if (aPos >= 0) {
-        gl.enableVertexAttribArray(aPos);
-        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, stride, 0);
-      }
-      if (aPhase >= 0) {
-        gl.enableVertexAttribArray(aPhase);
-        gl.vertexAttribPointer(aPhase, 1, gl.FLOAT, false, stride, 12);
-      }
-      if (aColor >= 0) {
-        gl.enableVertexAttribArray(aColor);
-        gl.vertexAttribPointer(aColor, 4, gl.FLOAT, false, stride, 16);
-      }
-      if (aMeta >= 0) {
-        gl.enableVertexAttribArray(aMeta);
-        gl.vertexAttribPointer(aMeta, 4, gl.FLOAT, false, stride, 32);
-      }
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 1, gl.FLOAT, false, stride, 12);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 16);
+      gl.enableVertexAttribArray(3);
+      gl.vertexAttribPointer(3, 4, gl.FLOAT, false, stride, 32);
       gl.bindVertexArray(null);
       return [vao, buf];
     };
 
-    [lineVao, lineBuf] = mkVaoBuf(filProg);
-    [pointVao, pointBuf] = mkVaoBuf(filProg);
-    [maskVao, maskBuf] = mkVaoBuf(filProg);
+    [triVao, triBuf] = mkVaoBuf();
+    [pointVao, pointBuf] = mkVaoBuf();
 
     const qVao = gl.createVertexArray();
     const qBuf = gl.createBuffer();
@@ -345,16 +437,132 @@ export function createWebgl2Renderer(
       new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
       gl.STATIC_DRAW,
     );
-    const qLoc = gl.getAttribLocation(compProg, 'a_quad');
-    gl.enableVertexAttribArray(qLoc >= 0 ? qLoc : 0);
-    gl.vertexAttribPointer(qLoc >= 0 ? qLoc : 0, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+
+    // Solid bright #FFFFFF (alpha 1.0) horizontal test ribbon at NDC center ([-0.92..0.92, -0.05..0.05])
+    const dVao = gl.createVertexArray();
+    const dBuf = gl.createBuffer();
+    if (!dVao || !dBuf) throw new Error('WebGL2 diag ribbon allocation failed.');
+    diagVao = dVao;
+    diagBuf = dBuf;
+    gl.bindVertexArray(diagVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, diagBuf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-0.92, -0.05, 0.92, -0.05, -0.92, 0.05, -0.92, 0.05, 0.92, -0.05, 0.92, 0.05]),
+      gl.STATIC_DRAW,
+    );
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+
+    // --- TEST A: Direct-to-screen solid #FFFFFF alpha=1.0 test ribbon readPixels() verification ---
+    canvas.width = 64;
+    canvas.height = 64;
+    resetDrawState(gl);
+    gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, 64, 64);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(diagProg);
+    gl.bindVertexArray(diagVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    const directRgb = readCenterPixel(gl, 64, 64);
+    if (directRgb[0] < 200 || directRgb[1] < 200 || directRgb[2] < 200) {
+      throw new Error(`WebGL2 direct #FFFFFF ribbon test failed (rgb=${directRgb.join(',')}).`);
+    }
+
+    // --- TEST B: RGBA8 FBO + composite round-trip readPixels() verification ---
+    let bloomRgb: [number, number, number] = [0, 0, 0];
+    let fboStatus = 'UNCHECKED';
+    try {
+      const pScene = createVerifiedTarget(gl, 64, 64);
+      const pBloom = createVerifiedTarget(gl, 32, 32);
+      fboStatus = 'FRAMEBUFFER_COMPLETE';
+      try {
+        unbindTextureUnits(gl);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, pScene.fbo);
+        gl.viewport(0, 0, 64, 64);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.useProgram(diagProg);
+        gl.bindVertexArray(diagVao);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, pBloom.fbo);
+        gl.viewport(0, 0, 32, 32);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, 64, 64);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.useProgram(compProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, pScene.tex);
+        gl.uniform1i(gl.getUniformLocation(compProg, 'u_scene'), 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, pBloom.tex);
+        gl.uniform1i(gl.getUniformLocation(compProg, 'u_bloom'), 1);
+        gl.uniform1f(gl.getUniformLocation(compProg, 'u_bloomStrength'), 0.0);
+        gl.uniform1f(gl.getUniformLocation(compProg, 'u_opacity'), 1.0);
+        gl.uniform1f(gl.getUniformLocation(compProg, 'u_vignetteStrength'), 0.0);
+        gl.uniform1f(gl.getUniformLocation(compProg, 'u_time'), 0.0);
+        gl.bindVertexArray(quadVao);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        unbindTextureUnits(gl);
+        bloomRgb = readCenterPixel(gl, 64, 64);
+        if (bloomRgb[0] < 200 || bloomRgb[1] < 200 || bloomRgb[2] < 200) {
+          bloomSupported = false;
+        }
+      } finally {
+        deleteTarget(gl, pScene);
+        deleteTarget(gl, pBloom);
+      }
+    } catch {
+      fboStatus = 'INCOMPLETE_DIRECT_ONLY';
+      bloomSupported = false;
+    }
+
+    const glErr = gl.getError();
+    const dbgExt = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpuRenderer = dbgExt
+      ? String(gl.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL))
+      : String(gl.getParameter(gl.RENDERER));
+
+    diagInfo = {
+      gpuRenderer,
+      fboStatus,
+      directTestRgb: directRgb,
+      bloomTestRgb: bloomRgb,
+      bloomEnabled: bloomSupported,
+      glError: glErr,
+      diagRibbonVisible: diagEnabled,
+    };
+    (globalThis as Record<string, unknown>)['__ZYLO_GL_DIAG__'] = diagInfo;
     gl.bindVertexArray(null);
   } catch (err) {
     host.removeChild(canvas);
     throw err;
   }
 
-  // Uniform locations cached once.
+  let diagBadge: HTMLPreElement | null = null;
+  if (diagEnabled && diagInfo) {
+    diagBadge = document.createElement('pre');
+    diagBadge.className = 'eye-gl-diag';
+    diagBadge.textContent =
+      `GL_DIAG\n` +
+      `gpu=${diagInfo.gpuRenderer}\n` +
+      `fbo=${diagInfo.fboStatus} bloom=${diagInfo.bloomEnabled}\n` +
+      `directRGB=${diagInfo.directTestRgb.join(',')} bloomRGB=${diagInfo.bloomTestRgb.join(',')}\n` +
+      `glErr=0x${diagInfo.glError.toString(16)}`;
+    (host.parentElement ?? host).appendChild(diagBadge);
+  }
+
   const uFil = {
     viewProj: gl.getUniformLocation(filProg, 'u_viewProj'),
     time: gl.getUniformLocation(filProg, 'u_time'),
@@ -366,6 +574,7 @@ export function createWebgl2Renderer(
     pointSize: gl.getUniformLocation(filProg, 'u_pointSize'),
     isPoints: gl.getUniformLocation(filProg, 'u_isPoints'),
   };
+  const uHaze = { opacity: gl.getUniformLocation(hazeProg, 'u_opacity') };
   const uBright = {
     tex: gl.getUniformLocation(brightProg, 'u_tex'),
     texel: gl.getUniformLocation(brightProg, 'u_texel'),
@@ -393,80 +602,150 @@ export function createWebgl2Renderer(
   let lastMeshKey = '';
   let lastActiveKey = '';
   let lastNodes: ProjectedNode[] = [];
-  let cachedLineVerts: Float32Array | null = null;
+  let cachedTriVerts: Float32Array | null = null;
 
   const rebuildTargets = (cw: number, ch: number): void => {
     deleteTarget(gl, sceneFbo);
     deleteTarget(gl, brightFbo);
     deleteTarget(gl, blurFboA);
     deleteTarget(gl, blurFboB);
-    const bw = Math.max(64, Math.floor(cw * 0.5));
-    const bh = Math.max(64, Math.floor(ch * 0.5));
-    const qw = Math.max(32, Math.floor(cw * 0.25));
-    const qh = Math.max(32, Math.floor(ch * 0.25));
-    sceneFbo = createTarget(gl, cw, ch);
-    brightFbo = createTarget(gl, bw, bh);
-    blurFboA = createTarget(gl, qw, qh);
-    blurFboB = createTarget(gl, qw, qh);
+    sceneFbo = null;
+    brightFbo = null;
+    blurFboA = null;
+    blurFboB = null;
+    if (!bloomSupported) return;
+    try {
+      const bw = Math.max(64, Math.floor(cw * 0.5));
+      const bh = Math.max(64, Math.floor(ch * 0.5));
+      const qw = Math.max(32, Math.floor(cw * 0.25));
+      const qh = Math.max(32, Math.floor(ch * 0.25));
+      sceneFbo = createVerifiedTarget(gl, cw, ch);
+      brightFbo = createVerifiedTarget(gl, bw, bh);
+      blurFboA = createVerifiedTarget(gl, qw, qh);
+      blurFboB = createVerifiedTarget(gl, qw, qh);
+    } catch {
+      deleteTarget(gl, sceneFbo);
+      deleteTarget(gl, brightFbo);
+      deleteTarget(gl, blurFboA);
+      deleteTarget(gl, blurFboB);
+      sceneFbo = null;
+      brightFbo = null;
+      blurFboA = null;
+      blurFboB = null;
+      bloomSupported = false;
+    }
   };
 
   const ensureGeometry = (width: number, height: number): void => {
-    const key = `${width < height ? 'P' : 'L'}:${Math.round(width / 24)}:${Math.round(height / 24)}`;
+    const key = `${width < height ? 'P' : 'L'}:${Math.round(width / 32)}:${Math.round(height / 32)}`;
     if (mesh && key === lastMeshKey) return;
     lastMeshKey = key;
     mesh = buildGeometryBuffers(graph, width, height);
-    cachedLineVerts = new Float32Array(mesh.lineVerts);
+    cachedTriVerts = new Float32Array(mesh.triVerts);
     lastActiveKey = '';
 
     gl.bindBuffer(gl.ARRAY_BUFFER, pointBuf);
     gl.bufferData(gl.ARRAY_BUFFER, mesh.pointVerts, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, maskBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, mesh.maskVerts, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, cachedLineVerts, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, cachedTriVerts, gl.DYNAMIC_DRAW);
   };
 
   const syncHighlightColors = (focusId: string | null, errorMode: boolean): void => {
-    if (!mesh || !cachedLineVerts) return;
+    if (!mesh || !cachedTriVerts) return;
     const key = `${focusId ?? 'none'}:${errorMode ? 'err' : 'ok'}`;
     if (key === lastActiveKey) return;
     lastActiveKey = key;
 
-    // Reset from pristine template, then tint active filaments/ring membranes.
-    cachedLineVerts.set(mesh.lineVerts);
-
+    cachedTriVerts.set(mesh.triVerts);
     const setVertColor = (vIdx: number, r: number, g: number, b: number, aScale: number, edgeFlag: number): void => {
       const o = vIdx * STRIDE_FLOATS;
-      cachedLineVerts![o + 4] = r;
-      cachedLineVerts![o + 5] = g;
-      cachedLineVerts![o + 6] = b;
-      cachedLineVerts![o + 7] = Math.min(1, cachedLineVerts![o + 7]! * aScale);
-      cachedLineVerts![o + 8] = edgeFlag;
+      cachedTriVerts![o + 4] = r;
+      cachedTriVerts![o + 5] = g;
+      cachedTriVerts![o + 6] = b;
+      cachedTriVerts![o + 7] = Math.min(0.95, cachedTriVerts![o + 7]! * aScale);
+      cachedTriVerts![o + 8] = edgeFlag;
     };
 
     if (errorMode) {
-      const count = cachedLineVerts.length / STRIDE_FLOATS;
+      const count = cachedTriVerts.length / STRIDE_FLOATS;
       for (let v = 0; v < count; v++) {
-        setVertColor(v, 0.29, 0.31, 0.35, 0.72, 0);
+        setVertColor(v, 0.29, 0.31, 0.35, 0.65, 0);
       }
     } else if (focusId) {
       for (const e of mesh.activeEdgeFlags) {
-        const hit = e.nodeFrom === focusId || e.nodeTo === focusId;
-        if (!hit) continue;
+        if (e.nodeFrom !== focusId && e.nodeTo !== focusId) continue;
         for (let v = e.startVert; v < e.startVert + e.vertCount; v++) {
-          setVertColor(v, 0.0, 0.898, 1.0, 1.65, 1);
+          setVertColor(v, 0.72, 0.96, 1.0, 1.25, 1);
         }
       }
       for (const m of mesh.membraneRanges) {
         if (m.nodeId !== focusId) continue;
         for (let v = m.startVert; v < m.startVert + m.vertCount; v++) {
-          setVertColor(v, 0.0, 0.898, 1.0, 1.55, 1);
+          setVertColor(v, 0.14, 0.91, 1.0, 1.35, 1);
         }
       }
     }
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, cachedLineVerts);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, cachedTriVerts);
+  };
+
+  const drawSceneGeometry = (
+    viewProj: Float32Array,
+    timeSec: number,
+    flowAmp: number,
+    pulsePhase: number,
+    waveProg: number,
+    focusId: string | null,
+    energy: number,
+    dpr: number,
+    hazeOpacity: number,
+    errorMode: boolean,
+  ): void => {
+    resetDrawState(gl);
+    gl.disable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    // Subtle airy-void-haze gradient base
+    gl.useProgram(hazeProg);
+    if (uHaze.opacity) gl.uniform1f(uHaze.opacity, hazeOpacity);
+    gl.bindVertexArray(quadVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    gl.useProgram(filProg);
+    if (uFil.viewProj) gl.uniformMatrix4fv(uFil.viewProj, false, viewProj);
+    if (uFil.time) gl.uniform1f(uFil.time, timeSec);
+    if (uFil.flowAmp) gl.uniform1f(uFil.flowAmp, flowAmp);
+    if (uFil.pulsePhase) gl.uniform1f(uFil.pulsePhase, pulsePhase);
+    if (uFil.waveProgress) gl.uniform1f(uFil.waveProgress, waveProg);
+    if (uFil.waveActiveBranch) gl.uniform1f(uFil.waveActiveBranch, focusId ? 1.0 : 0.0);
+    if (uFil.energy) gl.uniform1f(uFil.energy, energy);
+    if (uFil.pointSize) gl.uniform1f(uFil.pointSize, 6.4 * dpr);
+
+    if (mesh) {
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE);
+      if (uFil.isPoints) gl.uniform1f(uFil.isPoints, 0.0);
+      gl.bindVertexArray(triVao);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.triCount);
+
+      if (!errorMode && mesh.pointCount > 0) {
+        if (uFil.isPoints) gl.uniform1f(uFil.isPoints, 1.0);
+        gl.bindVertexArray(pointVao);
+        gl.drawArrays(gl.POINTS, 0, mesh.pointCount);
+      }
+      gl.disable(gl.BLEND);
+    }
+
+    if (diagEnabled) {
+      gl.disable(gl.BLEND);
+      gl.useProgram(diagProg);
+      gl.bindVertexArray(diagVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    gl.bindVertexArray(null);
   };
 
   const handlePointer = (ev: PointerEvent): void => {
@@ -484,19 +763,16 @@ export function createWebgl2Renderer(
   canvas.addEventListener('pointerdown', handlePointer);
   canvas.addEventListener('webglcontextlost', handleContextLost);
 
-  // Use EYE_PALETTE reference so lint stays happy & palette stays single-source.
-  void EYE_PALETTE.cyanActive;
-
   return {
     mode: 'webgl2',
     render(state: EyeRenderState): void {
       const rect = host.getBoundingClientRect();
       const width = Math.max(120, Math.round(rect.width || host.clientWidth || 640));
       const height = Math.max(120, Math.round(rect.height || host.clientHeight || 400));
-      const dpr = state.lowPower ? 1 : Math.min(1.75, globalThis.devicePixelRatio || 1);
+      const dpr = state.lowPower ? 1 : Math.min(1.6, globalThis.devicePixelRatio || 1);
       const cw = Math.round(width * dpr);
       const ch = Math.round(height * dpr);
-      if (canvas.width !== cw || canvas.height !== ch || !sceneFbo) {
+      if (canvas.width !== cw || canvas.height !== ch) {
         canvas.width = cw;
         canvas.height = ch;
         rebuildTargets(cw, ch);
@@ -512,132 +788,122 @@ export function createWebgl2Renderer(
 
       const timeSec = state.paused ? 0 : state.timeSec ?? state.pulsePhase * 12;
       const aperture = state.apertureOpen ?? 1;
-      const flowAmp = state.paused ? 0 : state.lowPower ? 0.008 : state.loading ? 0.032 : 0.019;
+      const presence = state.presenceOpacity ?? (state.lowPower ? 0.1 : 0.9);
+      const effectiveOpacity = Math.max(0.08, Math.min(1, presence * Math.max(0.18, aperture)));
+      const flowAmp = state.paused ? 0 : state.lowPower ? 0.008 : state.loading ? 0.032 : 0.018;
       const waveProg = state.waveProgress ?? -1;
-      const energy = state.errorMode ? 0.55 : state.loading ? 1.28 : 1.0 + aperture * 0.08;
       const lowPower = Boolean(state.lowPower);
-      const opacity = lowPower ? 0.14 : Math.max(0.06, Math.min(1, aperture));
+      const energy = state.errorMode ? 0.45 : state.loading ? 1.15 : 0.72 + aperture * 0.1;
+      const useBloom =
+        !lowPower &&
+        !state.errorMode &&
+        bloomSupported &&
+        Boolean(sceneFbo && brightFbo && blurFboA && blurFboB);
 
-      // PASS 1: Render 3D scene (void occluders + fluid filament bundles + synaptic points).
+      // Unbind both texture units BEFORE writing into any FBO (prevents mobile feedback-loop drops).
+      unbindTextureUnits(gl);
+
+      if (!useBloom) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, cw, ch);
+        drawSceneGeometry(
+          viewProj,
+          timeSec,
+          flowAmp,
+          state.pulsePhase,
+          waveProg,
+          focusId,
+          energy * effectiveOpacity,
+          dpr,
+          effectiveOpacity,
+          state.errorMode,
+        );
+        return;
+      }
+
+      // PASS 1: 3-plane knotted wiring into verified RGBA8 scene FBO
       gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo!.fbo);
       gl.viewport(0, 0, sceneFbo!.width, sceneFbo!.height);
-      gl.clearColor(0, 0, 0, 1);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.disable(gl.DEPTH_TEST);
+      drawSceneGeometry(
+        viewProj,
+        timeSec,
+        flowAmp,
+        state.pulsePhase,
+        waveProg,
+        focusId,
+        energy,
+        dpr,
+        1.0,
+        state.errorMode,
+      );
 
-      gl.useProgram(filProg);
-      if (uFil.viewProj) gl.uniformMatrix4fv(uFil.viewProj, false, viewProj);
-      if (uFil.time) gl.uniform1f(uFil.time, timeSec);
-      if (uFil.flowAmp) gl.uniform1f(uFil.flowAmp, flowAmp);
-      if (uFil.pulsePhase) gl.uniform1f(uFil.pulsePhase, state.pulsePhase);
-      if (uFil.waveProgress) gl.uniform1f(uFil.waveProgress, waveProg);
-      if (uFil.waveActiveBranch) gl.uniform1f(uFil.waveActiveBranch, focusId ? 1.0 : 0.0);
-      if (uFil.energy) gl.uniform1f(uFil.energy, energy);
-      if (uFil.pointSize) gl.uniform1f(uFil.pointSize, 5.2 * dpr);
-
-      if (mesh) {
-        // Additive filament bundles behind void masks, then solid #000000 cavities + glowing rims on top.
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-        if (uFil.isPoints) gl.uniform1f(uFil.isPoints, 0.0);
-
-        gl.bindVertexArray(lineVao);
-        gl.drawArrays(gl.LINES, 0, mesh.lineCount);
-
-        // Soft void-cavity occluder stamp (normal blending pure black disc so ring interiors stay crisp!).
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        if (uFil.flowAmp) gl.uniform1f(uFil.flowAmp, 0.0);
-        gl.bindVertexArray(maskVao);
-        gl.drawArrays(gl.TRIANGLES, 0, mesh.maskCount);
-
-        // Redraw bright cavity membrane rings + synaptic points on top of occluders.
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-        if (uFil.flowAmp) gl.uniform1f(uFil.flowAmp, flowAmp);
-        gl.bindVertexArray(lineVao);
-        for (const m of mesh.membraneRanges) {
-          gl.drawArrays(gl.LINES, m.startVert, m.vertCount);
-        }
-
-        if (!state.errorMode && mesh.pointCount > 0) {
-          if (uFil.isPoints) gl.uniform1f(uFil.isPoints, 1.0);
-          gl.bindVertexArray(pointVao);
-          gl.drawArrays(gl.POINTS, 0, mesh.pointCount);
-        }
-      }
-
-      gl.bindVertexArray(null);
+      // PASS 2-3: Lightweight 2-step Kawase bloom (unbind target textures cleanly between steps)
       gl.disable(gl.BLEND);
+      gl.bindVertexArray(quadVao);
 
-      // PASS 2-4: Multi-pass additive Kawase bloom (bypassed during lowPower GPU coexistence guard!).
-      const bloomActive = !lowPower && !state.errorMode;
-      if (bloomActive) {
-        gl.bindVertexArray(quadVao);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, brightFbo!.fbo);
+      gl.viewport(0, 0, brightFbo!.width, brightFbo!.height);
+      gl.useProgram(brightProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sceneFbo!.tex);
+      if (uBright.tex) gl.uniform1i(uBright.tex, 0);
+      if (uBright.texel) gl.uniform2f(uBright.texel, 1 / sceneFbo!.width, 1 / sceneFbo!.height);
+      if (uBright.threshold) gl.uniform1f(uBright.threshold, state.loading ? 0.12 : 0.2);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-        // Bright extract
-        gl.bindFramebuffer(gl.FRAMEBUFFER, brightFbo!.fbo);
-        gl.viewport(0, 0, brightFbo!.width, brightFbo!.height);
-        gl.useProgram(brightProg);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, sceneFbo!.tex);
-        if (uBright.tex) gl.uniform1i(uBright.tex, 0);
-        if (uBright.texel) gl.uniform2f(uBright.texel, 1 / sceneFbo!.width, 1 / sceneFbo!.height);
-        if (uBright.threshold) gl.uniform1f(uBright.threshold, state.loading ? 0.14 : 0.22);
+      gl.useProgram(kawaseProg);
+      if (uKawase.tex) gl.uniform1i(uKawase.tex, 0);
+      const passes: Array<[RenderTarget, RenderTarget, number]> = [
+        [brightFbo!, blurFboA!, 1.35],
+        [blurFboA!, blurFboB!, 2.65],
+      ];
+      for (const [src, dst, offset] of passes) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+        gl.viewport(0, 0, dst.width, dst.height);
+        gl.bindTexture(gl.TEXTURE_2D, src.tex);
+        if (uKawase.texel) gl.uniform2f(uKawase.texel, 1 / src.width, 1 / src.height);
+        if (uKawase.offset) gl.uniform1f(uKawase.offset, offset);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
-
-        // Ping-pong Kawase blur passes (offset 1.25 -> 2.4 -> 3.6)
-        gl.useProgram(kawaseProg);
-        if (uKawase.tex) gl.uniform1i(uKawase.tex, 0);
-
-        const passes: Array<[RenderTarget, RenderTarget, number]> = [
-          [brightFbo!, blurFboA!, 1.25],
-          [blurFboA!, blurFboB!, 2.35],
-          [blurFboB!, blurFboA!, 3.45],
-        ];
-        for (const [src, dst, offset] of passes) {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
-          gl.viewport(0, 0, dst.width, dst.height);
-          gl.bindTexture(gl.TEXTURE_2D, src.tex);
-          if (uKawase.texel) gl.uniform2f(uKawase.texel, 1 / src.width, 1 / src.height);
-          if (uKawase.offset) gl.uniform1f(uKawase.offset, offset);
-          gl.drawArrays(gl.TRIANGLES, 0, 6);
-        }
-        gl.bindVertexArray(null);
       }
 
-      // PASS 5: Composite onto AMOLED #000000 screen with subtle almond vignette & film dither.
+      // PASS 4: Composite to #000000 AMOLED screen & immediately unbind texture units!
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, cw, ch);
       gl.useProgram(compProg);
-      gl.bindVertexArray(quadVao);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sceneFbo!.tex);
       if (uComp.scene) gl.uniform1i(uComp.scene, 0);
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, (bloomActive ? blurFboA! : sceneFbo!).tex);
+      gl.bindTexture(gl.TEXTURE_2D, blurFboB!.tex);
       if (uComp.bloom) gl.uniform1i(uComp.bloom, 1);
-      if (uComp.bloomStrength) gl.uniform1f(uComp.bloomStrength, bloomActive ? (state.loading ? 1.55 : 1.18) : 0.0);
-      if (uComp.opacity) gl.uniform1f(uComp.opacity, opacity);
-      if (uComp.vignetteStrength) gl.uniform1f(uComp.vignetteStrength, lowPower ? 0.25 : 0.52);
+      if (uComp.bloomStrength) gl.uniform1f(uComp.bloomStrength, state.loading ? 1.15 : 0.64);
+      if (uComp.opacity) gl.uniform1f(uComp.opacity, effectiveOpacity);
+      if (uComp.vignetteStrength) gl.uniform1f(uComp.vignetteStrength, 0.3);
       if (uComp.time) gl.uniform1f(uComp.time, timeSec);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+      unbindTextureUnits(gl);
       gl.bindVertexArray(null);
     },
     dispose(): void {
       canvas.removeEventListener('pointerdown', handlePointer);
       canvas.removeEventListener('webglcontextlost', handleContextLost);
+      diagBadge?.remove();
       deleteTarget(gl, sceneFbo);
       deleteTarget(gl, brightFbo);
       deleteTarget(gl, blurFboA);
       deleteTarget(gl, blurFboB);
-      gl.deleteBuffer(lineBuf);
+      gl.deleteBuffer(triBuf);
       gl.deleteBuffer(pointBuf);
-      gl.deleteBuffer(maskBuf);
       gl.deleteBuffer(quadBuf);
-      gl.deleteVertexArray(lineVao);
+      gl.deleteBuffer(diagBuf);
+      gl.deleteVertexArray(triVao);
       gl.deleteVertexArray(pointVao);
-      gl.deleteVertexArray(maskVao);
       gl.deleteVertexArray(quadVao);
+      gl.deleteVertexArray(diagVao);
       gl.deleteProgram(filProg);
+      gl.deleteProgram(hazeProg);
+      gl.deleteProgram(diagProg);
       gl.deleteProgram(brightProg);
       gl.deleteProgram(kawaseProg);
       gl.deleteProgram(compProg);

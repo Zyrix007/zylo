@@ -86,6 +86,10 @@ export function attachEyeGestures(
 
     const rect = stageEl.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
+      const px = Math.max(0, Math.min(100, ((ev.clientX - rect.left) / rect.width) * 100));
+      const py = Math.max(0, Math.min(100, ((ev.clientY - rect.top) / rect.height) * 100));
+      stageEl.style.setProperty('--mx', `${px.toFixed(1)}%`);
+      stageEl.style.setProperty('--my', `${py.toFixed(1)}%`);
       const nx = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
       const ny = Math.max(-1, Math.min(1, ((ev.clientY - rect.top) / rect.height) * 2 - 1));
       callbacks.onParallax?.(nx, ny);

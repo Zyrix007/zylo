@@ -1,6 +1,7 @@
-/* Zylo Phase 1.5 — PC 3D Game Diegetic HUD on pure #000000 AMOLED.
- * Zero chat bubbles, zero rounded iOS/Material cards, zero stacked button walls,
- * zero pinned debug footers. Circles ARE the menus; hairlines structure space.
+/* Zylo Phase 1.5 v5 — Apple Spatial Liquid Glass over Live 3-Plane WebGL2 Knotted Void
+ * Pure #000000 AMOLED void + airy-void-haze + ~2% pinpoint #00E5FF cyan ONLY.
+ * Zero chat bubbles, zero neon fills, zero red/amber/green, zero external URLs.
+ * Every interactive hit-target meets >=56px touch minimum (sleek visual pills via ::before where compact).
  */
 
 @layer reset {
@@ -18,22 +19,9 @@
     text-rendering: optimizeLegibility;
   }
 
-  html,
-  body,
-  main,
-  section,
-  header,
-  footer,
-  nav,
-  article,
-  aside,
-  div,
-  pre,
-  label,
-  button,
-  input,
-  textarea,
-  select {
+  *,
+  *::before,
+  *::after {
     box-sizing: border-box;
   }
 
@@ -66,12 +54,11 @@
     color: var(--eye-void);
   }
 
-  /* Skip link — WCAG 2.4.1 */
   .eye-skip-link {
     position: fixed;
     top: -120px;
     left: var(--space-4);
-    z-index: 90;
+    z-index: 95;
     min-height: var(--eye-touch-min);
     display: inline-flex;
     align-items: center;
@@ -79,6 +66,7 @@
     background: var(--eye-void);
     color: var(--eye-cyan);
     border: 1px solid var(--eye-cyan);
+    border-radius: var(--radius-pill);
     font-family: var(--eye-mono);
     font-size: var(--text-label);
     letter-spacing: 0.12em;
@@ -92,7 +80,7 @@
     outline-offset: 2px;
   }
 
-  /* Root full-bleed viewport */
+  /* Root full-bleed viewport + whisper-soft centered airy void haze */
   .eye-shell {
     position: relative;
     width: 100%;
@@ -103,14 +91,26 @@
     isolation: isolate;
   }
 
+  .airy-void-haze {
+    background:
+      radial-gradient(
+        ellipse 66% 56% at 50% 48%,
+        var(--eye-void-haze) 0%,
+        rgba(10, 13, 19, 0.14) 50%,
+        var(--eye-void) 100%
+      ),
+      var(--eye-void);
+  }
+
   .eye-viewport {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
-    background: var(--eye-void);
+    background: transparent;
     z-index: 1;
     touch-action: none;
+    transition: opacity 240ms var(--ease-spring);
   }
 
   .eye-surface-canvas {
@@ -120,12 +120,40 @@
     touch-action: none;
   }
 
-  /* Full-screen almond eyelid SVG aperture mask */
+  /* Optional per-world/episode blurred PLAY Scene Background (15-20% opacity under dark scrim) */
+  .eye-scene-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    overflow: hidden;
+    transition: opacity 320ms var(--ease-spring);
+  }
+
+  .eye-scene-backdrop-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: blur(18px) saturate(0.75);
+    transform: scale(1.08);
+    opacity: 0.18;
+  }
+
+  .eye-scene-backdrop-scrim {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 80% 70% at 50% 40%, rgba(0, 0, 0, 0.56), rgba(0, 0, 0, 0.92)),
+      rgba(0, 0, 0, 0.35);
+  }
+
+  /* Almond eyelid SVG aperture mask */
   .eye-aperture-layer {
     position: absolute;
     inset: 0;
     z-index: 5;
     pointer-events: none;
+    transition: opacity 220ms var(--ease-spring);
   }
 
   .eye-aperture-svg {
@@ -134,7 +162,55 @@
     height: 100%;
   }
 
-  /* Subtle procedural monochrome film grain (data-URI SVG, zero external assets) */
+  /* Wire-driven directional motion-blur portal streak overlay (280-340ms) */
+  .eye-portal-streak {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    pointer-events: none;
+    opacity: 0;
+    background:
+      radial-gradient(
+        ellipse 110% 34% at 50% 50%,
+        rgba(255, 255, 255, 0.16) 0%,
+        rgba(0, 229, 255, 0.08) 42%,
+        transparent 74%
+      ),
+      repeating-linear-gradient(
+        90deg,
+        transparent 0px,
+        transparent 44px,
+        rgba(255, 255, 255, 0.05) 45px,
+        transparent 47px
+      );
+    transform: scaleX(0.92) scaleY(1.04);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .eye-portal-streak.is-active {
+      animation: eye-portal-rush var(--dur-portal) var(--ease-spring) forwards;
+    }
+  }
+
+  @keyframes eye-portal-rush {
+    0% {
+      opacity: 0;
+      transform: scale(0.92);
+      filter: blur(0px);
+    }
+    38% {
+      opacity: 0.9;
+      transform: scale(1.08);
+      filter: blur(10px);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.22);
+      filter: blur(18px);
+    }
+  }
+
+  /* Procedural monochrome grain veil (zero external assets) */
   .eye-grain {
     position: fixed;
     inset: 0;
@@ -144,7 +220,7 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.9'/%3E%3C/svg%3E");
   }
 
-  /* Custom scrollbars (MWG compliant with legacy fallback) */
+  /* Scrollbars */
   .eye-scroller {
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
     scrollbar-width: thin;
@@ -160,26 +236,150 @@
     }
     .eye-scroller::-webkit-scrollbar-thumb {
       background: var(--scrollbar-thumb);
+      border-radius: var(--radius-pill);
     }
     .eye-scroller::-webkit-scrollbar-track {
       background: var(--scrollbar-track);
     }
   }
+
+  /* Zylo Eye-Lens curved edge scroll roll-off fade mask */
+  .scroll-edge-rolloff {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      #000000 22px,
+      #000000 calc(100% - 26px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      #000000 22px,
+      #000000 calc(100% - 26px),
+      transparent 100%
+    );
+  }
 }
 
 @layer components {
-  /* Whisper-quiet corner HUD — ZERO 2-row button wall, ZERO icon/text overlap */
+  /* --- APPLE SPATIAL LIQUID GLASS PRIMITIVE --- */
+  .liquid-glass {
+    position: relative;
+    background: linear-gradient(
+      172deg,
+      rgba(255, 255, 255, 0.13) 0%,
+      rgba(28, 34, 46, 0.52) 34%,
+      rgba(10, 13, 18, 0.68) 100%
+    );
+    -webkit-backdrop-filter: var(--eye-glass-blur);
+    backdrop-filter: var(--eye-glass-blur);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.34),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+      inset 1px 0 0 rgba(255, 255, 255, 0.07),
+      inset 0 10px 24px rgba(255, 255, 255, 0.03),
+      0 14px 38px rgba(0, 0, 0, 0.62);
+  }
+
+  .liquid-glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 42%),
+      radial-gradient(
+        190px circle at var(--mx) var(--my),
+        rgba(255, 255, 255, 0.16) 0%,
+        rgba(255, 255, 255, 0.04) 44%,
+        transparent 74%
+      );
+    opacity: 0.78;
+    z-index: 0;
+  }
+
+  .liquid-glass-elevated {
+    background: linear-gradient(
+      172deg,
+      rgba(255, 255, 255, 0.17) 0%,
+      rgba(34, 41, 54, 0.62) 38%,
+      rgba(12, 15, 22, 0.76) 100%
+    );
+    -webkit-backdrop-filter: var(--eye-glass-blur-heavy);
+    backdrop-filter: var(--eye-glass-blur-heavy);
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.44),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+      inset 0 12px 28px rgba(255, 255, 255, 0.05),
+      0 18px 48px rgba(0, 0, 0, 0.72);
+  }
+
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .liquid-glass {
+      background: linear-gradient(
+        172deg,
+        rgba(46, 54, 68, 0.84) 0%,
+        rgba(18, 22, 30, 0.88) 46%,
+        rgba(8, 10, 14, 0.92) 100%
+      );
+    }
+    .liquid-glass-elevated {
+      background: linear-gradient(
+        172deg,
+        rgba(56, 66, 84, 0.9) 0%,
+        rgba(22, 27, 36, 0.92) 48%,
+        rgba(10, 13, 18, 0.95) 100%
+      );
+    }
+  }
+
+  /* ~2% pinpoint cyan + neutral dots */
+  .eye-pinpoint-dot {
+    width: 6px;
+    height: 6px;
+    flex: 0 0 6px;
+    border-radius: 50%;
+    background: var(--eye-cyan);
+    box-shadow: 0 0 10px var(--eye-cyan-glow);
+    display: inline-block;
+  }
+
+  .eye-white-dot {
+    width: 6px;
+    height: 6px;
+    flex: 0 0 6px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.85);
+    display: inline-block;
+  }
+
+  .eye-muted-dot {
+    width: 6px;
+    height: 6px;
+    flex: 0 0 6px;
+    border-radius: 50%;
+    border: 1px solid rgba(156, 163, 175, 0.55);
+    background: transparent;
+    display: inline-block;
+  }
+
+  /* --- WHISPER-QUIET HUB CORNER HEADER --- */
   .eye-hud-corners {
     position: fixed;
     top: max(env(safe-area-inset-top, 0px), var(--space-2));
-    left: max(env(safe-area-inset-left, 0px), var(--space-2));
-    right: max(env(safe-area-inset-right, 0px), var(--space-2));
+    left: max(env(safe-area-inset-left, 0px), var(--space-3));
+    right: max(env(safe-area-inset-right, 0px), var(--space-3));
     z-index: 30;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
     pointer-events: none;
+    transition: opacity 220ms var(--ease-spring);
   }
 
   .eye-corner-brand {
@@ -189,17 +389,18 @@
     gap: var(--space-3);
     min-width: var(--eye-touch-min);
     min-height: var(--eye-touch-min);
-    padding: 0 var(--space-3) 0 var(--space-2);
+    padding: 0 var(--space-3) 0 var(--space-1);
     border: 0;
+    border-radius: var(--radius-pill);
     background: transparent;
     cursor: pointer;
     text-align: left;
-    max-width: min(76vw, 440px);
-    transition: opacity var(--dur-fast) ease;
+    max-width: min(72vw, 420px);
+    transition: opacity var(--dur-fast) ease, transform var(--dur-fast) var(--ease-spring);
   }
 
-  .eye-corner-brand:hover {
-    opacity: 0.92;
+  .eye-corner-brand:active {
+    transform: scale(0.97);
   }
 
   .eye-corner-brand:focus-visible {
@@ -234,7 +435,7 @@
     font-size: var(--text-wordmark);
     font-weight: 500;
     letter-spacing: 0.34em;
-    color: var(--eye-ink);
+    color: var(--eye-ink-bright);
     line-height: 1.1;
   }
 
@@ -254,25 +455,24 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--space-2);
     min-width: var(--eye-touch-min);
     min-height: var(--eye-touch-min);
-    padding: 0 var(--space-3);
-    border: 0;
-    border-bottom: 1px solid var(--eye-border-hairline);
-    background: transparent;
-    color: var(--eye-ink-secondary);
+    border-radius: var(--radius-pill);
+    color: var(--eye-ink-bright);
     font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.16em;
+    font-size: var(--text-label);
+    letter-spacing: 0.12em;
     cursor: pointer;
     touch-action: manipulation;
-    transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+    transition: transform var(--dur-fast) var(--ease-spring), border-color var(--dur-fast) ease;
+  }
+
+  .eye-corner-cmd:active {
+    transform: scale(0.97);
   }
 
   .eye-corner-cmd:hover {
-    color: var(--eye-ink);
-    border-bottom-color: var(--eye-ink);
+    border-color: var(--eye-border-strong);
   }
 
   .eye-corner-cmd:focus-visible {
@@ -281,64 +481,51 @@
   }
 
   .eye-cmd-key {
-    color: var(--eye-cyan);
+    position: relative;
+    z-index: 1;
+    color: var(--eye-ink-bright);
   }
 
-  /* Auto-dismissing subtle Observer toast rail */
+  /* Toast rail */
   .eye-toast-rail {
     position: fixed;
-    top: calc(max(env(safe-area-inset-top, 0px), var(--space-2)) + 60px);
+    top: calc(max(env(safe-area-inset-top, 0px), var(--space-2)) + 64px);
     left: 50%;
     transform: translateX(-50%);
-    z-index: 45;
+    z-index: 70;
     pointer-events: none;
-    max-width: min(90vw, 520px);
+    max-width: min(92vw, 520px);
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: var(--space-2);
+    transition: opacity 200ms ease;
   }
 
   .eye-toast {
     padding: var(--space-2) var(--space-4);
-    background: rgba(0, 0, 0, 0.86);
-    border-left: 2px solid var(--eye-cyan);
-    backdrop-filter: var(--eye-glass-blur);
+    border-radius: var(--radius-pill);
+    border-color: var(--eye-cyan-rim);
     font-family: var(--eye-mono);
     font-size: var(--text-micro);
     letter-spacing: 0.06em;
-    color: var(--eye-ink);
+    color: var(--eye-ink-bright);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 100%;
   }
 
-  /* Projected 1+5 diegetic hollow void-ring menus (CIRCLES ARE THE MENUS) */
+  /* --- LOCKED FRONT MENU: 1+5 LIQUID GLASS PILL CAPSULES --- */
   .eye-nodes-layer {
     position: absolute;
     inset: 0;
     z-index: 10;
     pointer-events: none;
-    transition: opacity var(--dur-sheet) ease;
+    transition: opacity var(--dur-sheet) var(--ease-spring);
   }
 
-  .eye-shell[data-surface="onboarding"] .eye-nodes-layer,
-  .eye-shell[data-surface="play"] .eye-nodes-layer,
-  .eye-shell[data-surface="lifecycle"] .eye-nodes-layer {
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .eye-shell[data-surface="hub"] .eye-nodes-layer {
-    opacity: 1;
-  }
-
-  .eye-shell[data-renderer="plain_text"] .eye-nodes-layer {
-    display: none;
-  }
-
-  .eye-void-node {
+  .eye-void-capsule {
     position: absolute;
     left: 0;
     top: 0;
@@ -347,77 +534,92 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    padding: 0;
-    margin: 0;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--eye-ink);
+    gap: 2px;
+    min-width: 122px;
+    min-height: 60px;
+    padding: 8px 18px;
+    border-radius: var(--radius-pill);
+    color: var(--eye-ink-bright);
     cursor: pointer;
     touch-action: manipulation;
-    transform: translate(-50%, -50%);
-    min-width: var(--eye-touch-min);
-    min-height: var(--eye-touch-min);
-    transition: color var(--dur-fast) ease;
+    will-change: transform, opacity;
+    transform-origin: center center;
+    transition:
+      border-color var(--dur-fast) ease,
+      box-shadow var(--dur-fast) ease,
+      opacity 220ms var(--ease-spring);
   }
 
-  .eye-void-node:focus-visible {
+  .eye-void-capsule > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .eye-void-capsule.is-pupil {
+    min-width: 138px;
+    min-height: 64px;
+    padding: 10px 24px;
+    border-color: rgba(255, 255, 255, 0.24);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.42),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.1),
+      0 18px 46px rgba(0, 0, 0, 0.72),
+      0 0 28px rgba(0, 229, 255, 0.08);
+  }
+
+  .eye-void-capsule[data-active="true"] {
+    border-color: var(--eye-cyan-rim);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.34),
+      inset 0 -1px 0 rgba(0, 229, 255, 0.14),
+      0 16px 40px rgba(0, 0, 0, 0.64),
+      0 0 22px rgba(0, 229, 255, 0.12);
+  }
+
+  .eye-void-capsule:hover {
+    border-color: rgba(255, 255, 255, 0.34);
+  }
+
+  .eye-void-capsule:focus-visible {
     outline: 2px solid var(--eye-cyan);
     outline-offset: 4px;
   }
 
-  .eye-void-node-ring {
-    position: absolute;
-    inset: 6px;
-    border-radius: 50%;
-    border: 1px solid transparent;
-    pointer-events: none;
-    transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+  .eye-void-capsule:active {
+    filter: brightness(1.08);
   }
 
-  .eye-void-node:hover .eye-void-node-ring,
-  .eye-void-node[data-active="true"] .eye-void-node-ring {
-    border-color: var(--eye-border-active);
-    box-shadow: 0 0 22px rgba(0, 229, 255, 0.16);
+  .eye-capsule-label-row {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
   }
 
-  .eye-void-node-label {
+  .eye-capsule-label {
     font-family: var(--eye-mono);
-    font-size: var(--text-micro);
+    font-size: var(--text-label);
     font-weight: 500;
-    letter-spacing: 0.22em;
-    color: var(--eye-ink);
+    letter-spacing: 0.16em;
+    color: var(--eye-ink-bright);
     text-transform: uppercase;
-    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
     white-space: nowrap;
   }
 
-  .eye-void-node[data-pupil="true"] .eye-void-node-label {
-    font-size: var(--text-label);
-    letter-spacing: 0.34em;
-    color: var(--eye-ink);
+  .eye-capsule-label.is-pupil {
+    font-size: var(--text-body);
+    letter-spacing: 0.24em;
   }
 
-  .eye-void-node-code {
+  .eye-capsule-code {
     font-family: var(--eye-mono);
-    font-size: 0.54rem;
+    font-size: 0.56rem;
     letter-spacing: 0.14em;
     color: var(--eye-ink-secondary);
-    padding: 2px 6px;
-    line-height: 1.2;
+    text-transform: uppercase;
     white-space: nowrap;
-    border-bottom: 1px solid transparent;
   }
 
-  .eye-void-node[data-pupil="true"] .eye-void-node-code,
-  .eye-void-node:hover .eye-void-node-code,
-  .eye-void-node[data-active="true"] .eye-void-node-code {
-    color: var(--eye-void);
-    background: var(--eye-cyan);
-  }
-
-  /* Subtle floating bottom hint only in hub (NOT a button wall, NOT a debug footer) */
   .eye-hub-hint {
     position: fixed;
     bottom: max(env(safe-area-inset-bottom, 0px), var(--space-4));
@@ -433,21 +635,48 @@
     text-transform: uppercase;
     color: var(--eye-ink-secondary);
     white-space: nowrap;
+    transition: opacity 220ms var(--ease-spring);
   }
 
-  /* Sharp tactical control primitive — zero rounded iOS pills */
+  .eye-hub-vines {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 4;
+    pointer-events: none;
+    transition: opacity 260ms var(--ease-spring);
+  }
+
+  .eye-gl-diag {
+    position: fixed;
+    left: var(--space-3);
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--space-4)) + 26px);
+    z-index: 92;
+    pointer-events: none;
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(0, 229, 255, 0.42);
+    background: rgba(0, 0, 0, 0.86);
+    color: var(--eye-ink-bright);
+    font-family: var(--eye-mono);
+    font-size: 0.62rem;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    max-width: calc(100vw - 24px);
+  }
+
+  /* --- SHARED CONTROLS (>=56px touch hit boxes) --- */
   .eye-btn {
     min-width: var(--eye-touch-min);
     min-height: var(--eye-touch-min);
-    padding: 0 var(--space-4);
-    border: 0;
-    border-bottom: 1px solid var(--eye-border-strong);
-    border-radius: var(--eye-radius);
-    background: transparent;
-    color: var(--eye-ink);
+    padding: 0 var(--space-5);
+    border-radius: var(--radius-pill);
+    color: var(--eye-ink-bright);
     font-family: var(--eye-mono);
     font-size: var(--text-label);
-    letter-spacing: 0.14em;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
     cursor: pointer;
     touch-action: manipulation;
@@ -455,13 +684,27 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
-    transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+    border: 1px solid var(--eye-glass-rim-edge);
+    background: var(--eye-glass-surface);
+    transition:
+      transform var(--dur-fast) var(--ease-spring),
+      border-color var(--dur-fast) ease,
+      color var(--dur-fast) ease,
+      background-color var(--dur-fast) ease;
+  }
+
+  .eye-btn > * {
+    position: relative;
+    z-index: 1;
   }
 
   .eye-btn:hover:not(:disabled) {
-    color: var(--eye-cyan);
-    border-bottom-color: var(--eye-cyan);
-    background: var(--eye-surface-glass);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: var(--eye-ink-bright);
+  }
+
+  .eye-btn:active:not(:disabled) {
+    transform: scale(0.97);
   }
 
   .eye-btn:focus-visible {
@@ -475,25 +718,199 @@
   }
 
   .eye-btn[data-active="true"] {
+    border-color: var(--eye-cyan-rim);
     color: var(--eye-cyan);
-    border-bottom-color: var(--eye-cyan);
-    background: var(--eye-cyan-dim);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 0 18px rgba(0, 229, 255, 0.1);
   }
 
   .eye-btn-primary {
-    border: 1px solid var(--eye-border-active);
-    background: rgba(0, 229, 255, 0.08);
-    color: var(--eye-cyan);
+    border-color: var(--eye-cyan-rim);
+    background: linear-gradient(180deg, rgba(0, 229, 255, 0.11), rgba(0, 229, 255, 0.04));
+    color: var(--eye-ink-bright);
   }
 
   .eye-btn-primary:hover:not(:disabled) {
-    background: rgba(0, 229, 255, 0.16);
-    border-color: var(--eye-cyan);
+    border-color: rgba(0, 229, 255, 0.56);
+    background: linear-gradient(180deg, rgba(0, 229, 255, 0.16), rgba(0, 229, 255, 0.06));
   }
 
   .eye-btn-ghost {
-    border-bottom-color: var(--eye-border-hairline);
+    border-color: transparent;
+    background: transparent;
     color: var(--eye-ink-secondary);
+  }
+
+  /* Compact-looking pill button with genuine >=56px touch target box */
+  .eye-chip-btn {
+    position: relative;
+    min-width: var(--eye-touch-min);
+    min-height: var(--eye-touch-min);
+    padding: 0 12px;
+    border: 0;
+    background: transparent;
+    color: var(--eye-ink-secondary);
+    font-family: var(--eye-mono);
+    font-size: 0.62rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    isolation: isolate;
+    transition: color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-spring);
+  }
+
+  .eye-chip-btn::before {
+    content: "";
+    position: absolute;
+    inset: 11px 0;
+    border-radius: var(--radius-pill);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    z-index: -1;
+    transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+  }
+
+  .eye-chip-btn:hover:not(:disabled),
+  .eye-chip-btn[data-active="true"] {
+    color: var(--eye-ink-bright);
+  }
+
+  .eye-chip-btn[data-active="true"]::before {
+    border-color: var(--eye-cyan-rim);
+    background: var(--eye-cyan-dim);
+  }
+
+  .eye-chip-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .eye-chip-btn:focus-visible {
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: -4px;
+    border-radius: var(--radius-pill);
+  }
+
+  .eye-chip-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .eye-back-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: var(--eye-touch-min);
+    min-height: var(--eye-touch-min);
+    padding: 0 14px 0 10px;
+    border-radius: var(--radius-pill);
+    font-family: var(--eye-mono);
+    font-size: var(--text-micro);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--eye-ink-bright);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform var(--dur-fast) var(--ease-spring), border-color var(--dur-fast) ease;
+  }
+
+  .eye-back-btn > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .eye-back-btn:active {
+    transform: scale(0.97);
+  }
+
+  .eye-back-btn:focus-visible {
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: 2px;
+  }
+
+  .eye-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--eye-touch-min);
+    min-height: var(--eye-touch-min);
+    width: var(--eye-touch-min);
+    height: var(--eye-touch-min);
+    padding: 0;
+    border-radius: var(--radius-pill);
+    color: var(--eye-ink-bright);
+    font-family: var(--eye-mono);
+    font-size: var(--text-label);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform var(--dur-fast) var(--ease-spring), border-color var(--dur-fast) ease;
+  }
+
+  .eye-icon-btn > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .eye-icon-btn[data-active="true"] {
+    border-color: var(--eye-cyan-rim);
+    color: var(--eye-cyan);
+  }
+
+  .eye-icon-btn:active {
+    transform: scale(0.97);
+  }
+
+  .eye-icon-btn:focus-visible {
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: 2px;
+  }
+
+  .eye-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+  }
+
+  .eye-row-left {
+    justify-content: flex-start;
+  }
+
+  .eye-row-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .eye-row-title {
+    font-family: var(--eye-sans);
+    font-size: var(--text-body);
+    font-weight: 500;
+    color: var(--eye-ink-bright);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+
+  .eye-row-sub {
+    font-family: var(--eye-mono);
+    font-size: 0.6rem;
+    letter-spacing: 0.1em;
+    color: var(--eye-ink-secondary);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .eye-ep-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 
   /* Overlay container */
@@ -504,13 +921,14 @@
     pointer-events: none;
     display: flex;
     flex-direction: column;
+    transition: opacity 220ms var(--ease-spring);
   }
 
   .eye-overlay-slot:empty {
     display: none;
   }
 
-  /* --- BOOT CLOSED-EYE ONBOARDING (pure black void, ZERO box card, ZERO overlap) --- */
+  /* --- BOOT CLOSED-EYE ONBOARDING --- */
   .eye-onboarding {
     pointer-events: auto;
     position: relative;
@@ -544,10 +962,10 @@
 
   .eye-boot-title {
     font-family: var(--eye-mono);
-    font-size: clamp(1.1rem, 0.9rem + 1.4vw, 1.85rem);
+    font-size: clamp(1.15rem, 0.92rem + 1.4vw, 1.9rem);
     font-weight: 400;
     letter-spacing: 0.42em;
-    color: var(--eye-ink);
+    color: var(--eye-ink-bright);
     text-indent: 0.42em;
   }
 
@@ -559,7 +977,6 @@
     max-width: 42ch;
   }
 
-  /* Bottom cluster clears the horizontal cyan eyelid seam at 50% height comfortably */
   .eye-boot-bottom {
     display: flex;
     flex-direction: column;
@@ -580,112 +997,649 @@
     text-align: left;
   }
 
-  .eye-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-3);
-  }
-
-  .eye-row-left {
-    justify-content: flex-start;
-  }
-
-  .eye-row-between {
-    justify-content: space-between;
-    width: 100%;
-  }
-
   .eye-mode-toggle {
     display: flex;
-    gap: var(--space-4);
-    border-bottom: 1px solid var(--eye-border-hairline);
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-2);
+    padding: 4px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--eye-glass-rim-edge);
+    background: rgba(14, 17, 22, 0.56);
+    -webkit-backdrop-filter: var(--eye-glass-blur);
+    backdrop-filter: var(--eye-glass-blur);
   }
 
   .eye-mode-toggle .eye-btn {
-    border-bottom: 2px solid transparent;
-    color: var(--eye-ink-secondary);
+    border-color: transparent;
+    background: transparent;
     font-size: var(--text-micro);
-    padding: 0 var(--space-3);
+    padding: 0 var(--space-4);
   }
 
   .eye-mode-toggle .eye-btn[data-active="true"] {
-    color: var(--eye-cyan);
-    border-bottom-color: var(--eye-cyan);
-    background: transparent;
+    border-color: var(--eye-cyan-rim);
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--eye-ink-bright);
   }
 
-  /* --- BORDERLESS TACTICAL CHAMBER (WORLDS / CHARACTERS / MODELS / MEMORY / SETTINGS) --- */
+  /* --- APPLE LIQUID GLASS TACTICAL SHEETS (WORLDS / CHARACTERS / MODELS / MEMORY / SETTINGS) --- */
   .eye-chamber {
     pointer-events: auto;
     width: 100%;
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: linear-gradient(
-      to bottom var(--in-oklab),
-      rgba(0, 0, 0, 0.88),
-      rgba(0, 0, 0, 0.78) 40%,
-      rgba(0, 0, 0, 0.92)
-    );
-    backdrop-filter: var(--eye-glass-blur);
-    padding: calc(max(env(safe-area-inset-top, 0px), var(--space-2)) + 68px)
-      max(env(safe-area-inset-right, 0px), var(--space-5))
-      max(env(safe-area-inset-bottom, 0px), var(--space-5))
-      max(env(safe-area-inset-left, 0px), var(--space-5));
-    overflow-y: auto;
+    justify-content: flex-end;
+    align-items: center;
+    padding: max(env(safe-area-inset-top, 0px), var(--space-4)) 0 0;
+    background: rgba(0, 0, 0, 0.24);
   }
 
-  .eye-chamber-inner {
+  .eye-sheet {
+    position: relative;
     width: 100%;
-    max-width: 780px;
-    margin: 0 auto;
+    max-width: 720px;
+    height: 100%;
+    max-height: calc(100dvh - max(env(safe-area-inset-top, 0px), 16px));
+    border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
     display: flex;
     flex-direction: column;
-    gap: var(--space-6);
-    padding-bottom: var(--space-10);
+    overflow: hidden;
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--space-2));
+    transition: box-shadow 260ms var(--ease-spring), border-color 260ms ease;
+  }
+
+  .eye-sheet.is-overgrown-sheet {
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+
+  .eye-sheet-grabber {
+    position: relative;
+    z-index: 4;
+    width: 40px;
+    height: 4px;
+    margin: 10px auto 4px;
+    border-radius: var(--radius-pill);
+    background: rgba(255, 255, 255, 0.28);
+    flex: 0 0 auto;
+  }
+
+  /* Under-layer and Over-layer 3D braided neural tendril overlays */
+  .vine-3d-under {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0.72;
+    transition: opacity 280ms var(--ease-spring), filter 280ms ease;
+  }
+
+  .vine-3d-over {
+    position: absolute;
+    top: -4px;
+    left: 0;
+    width: 100%;
+    height: auto;
+    max-height: 156px;
+    z-index: 6;
+    pointer-events: none;
+    opacity: 0.88;
+    transition: opacity 280ms var(--ease-spring), filter 280ms ease;
+  }
+
+  .vine-3d-over.is-overgrown {
+    opacity: 0.96;
+  }
+
+  .is-transmitting .vine-3d-over {
+    opacity: 1;
+    filter: brightness(1.38) drop-shadow(0 0 10px rgba(0, 229, 255, 0.28));
+  }
+
+  .is-transmitting .vine-3d-under {
+    opacity: 0.95;
+  }
+
+  .vine-pulse,
+  .vine-pulse-slow {
+    stroke-dasharray: 42 260;
+    stroke-dashoffset: 0;
+    opacity: 0.86;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .vine-pulse {
+      animation: eye-vine-travel 4.6s linear infinite;
+    }
+    .vine-pulse-slow {
+      animation: eye-vine-travel 7.4s linear infinite;
+    }
+  }
+
+  @keyframes eye-vine-travel {
+    from {
+      stroke-dashoffset: 302;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
   }
 
   .eye-chamber-header {
+    position: relative;
+    z-index: 7;
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    gap: var(--space-4);
-    padding-bottom: var(--space-3);
-    border-bottom: 1px solid var(--eye-border-hairline);
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-4) var(--space-3);
+    flex: 0 0 auto;
   }
 
   .eye-chamber-title-group {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: 1px;
+    min-width: 0;
   }
 
   .eye-chamber-kicker {
     font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.24em;
-    color: var(--eye-cyan);
+    font-size: 0.58rem;
+    letter-spacing: 0.2em;
+    color: var(--eye-ink-secondary);
     text-transform: uppercase;
   }
 
   .eye-panel-title {
-    font-family: var(--eye-mono);
+    font-family: var(--eye-sans);
     font-size: var(--text-heading);
-    font-weight: 400;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--eye-ink);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--eye-ink-bright);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  /* Node-and-wire horizontal underline tabs (zero boxed tabs) */
+  /* Apple segmented tabs inside sheets */
+  .eye-seg-tabs {
+    position: relative;
+    z-index: 7;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 var(--space-4) var(--space-3);
+    padding: 4px;
+    border-radius: var(--radius-pill);
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex: 0 0 auto;
+  }
+
+  .eye-seg-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .eye-seg-tab {
+    position: relative;
+    z-index: 1;
+    flex: 1 0 auto;
+    min-width: var(--eye-touch-min);
+    min-height: var(--eye-touch-min);
+    padding: 0 14px;
+    border: 0;
+    background: transparent;
+    color: var(--eye-ink-secondary);
+    font-family: var(--eye-mono);
+    font-size: 0.62rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    cursor: pointer;
+    touch-action: manipulation;
+    isolation: isolate;
+    transition: color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-spring);
+  }
+
+  .eye-seg-tab::before {
+    content: "";
+    position: absolute;
+    inset: 8px 2px;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    border: 1px solid transparent;
+    z-index: -1;
+    transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+  }
+
+  .eye-seg-tab[data-active="true"] {
+    color: var(--eye-ink-bright);
+  }
+
+  .eye-seg-tab[data-active="true"]::before {
+    background: rgba(255, 255, 255, 0.11);
+    border-color: var(--eye-cyan-rim);
+  }
+
+  .eye-seg-tab:active {
+    transform: scale(0.97);
+  }
+
+  .eye-seg-tab:focus-visible {
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: -4px;
+    border-radius: var(--radius-pill);
+  }
+
+  .eye-sheet-scroll {
+    position: relative;
+    z-index: 3;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: var(--space-3) var(--space-4) var(--space-8);
+    perspective: 900px;
+  }
+
+  .eye-lifecycle-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    filter: blur(var(--eye-scroll-blur));
+    will-change: filter;
+  }
+
+  .eye-sheet-footer {
+    position: relative;
+    z-index: 4;
+    padding: var(--space-2) var(--space-5) var(--space-3);
+    font-family: var(--eye-mono);
+    font-size: 0.58rem;
+    letter-spacing: 0.08em;
+    color: var(--eye-ink-secondary);
+    text-align: center;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    flex: 0 0 auto;
+  }
+
+  /* Grouped Liquid Glass panels */
+  .eye-group-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    transform-origin: center center;
+  }
+
+  .eye-group-label {
+    padding-left: var(--space-2);
+    font-family: var(--eye-mono);
+    font-size: 0.6rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--eye-ink-secondary);
+  }
+
+  .eye-group-box {
+    position: relative;
+    border-radius: var(--radius-panel);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .eye-section-vines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.65;
+  }
+
+  .eye-group-row {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: var(--eye-touch-min);
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .eye-group-row:last-child {
+    border-bottom: 0;
+  }
+
+  .eye-group-pad {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+  }
+
+  /* Apple iOS Switch (visual 50x30 pill inside genuine 56x56 hit target) */
+  .eye-switch {
+    position: relative;
+    flex: 0 0 var(--eye-touch-min);
+    width: var(--eye-touch-min);
+    height: var(--eye-touch-min);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .eye-switch::before {
+    content: "";
+    position: absolute;
+    width: 50px;
+    height: 30px;
+    border-radius: var(--radius-pill);
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    transition: background-color 220ms var(--ease-spring), border-color 220ms ease;
+  }
+
+  .eye-switch[aria-checked="true"]::before {
+    background: rgba(0, 229, 255, 0.18);
+    border-color: var(--eye-cyan-rim);
+  }
+
+  .eye-switch-thumb {
+    position: relative;
+    z-index: 1;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+    transform: translateX(-10px);
+    transition: transform 220ms var(--ease-spring), background-color 220ms ease;
+  }
+
+  .eye-switch[aria-checked="true"] .eye-switch-thumb {
+    transform: translateX(10px);
+    background: var(--eye-ink-bright);
+  }
+
+  .eye-switch:focus-visible {
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: -4px;
+    border-radius: var(--radius-pill);
+  }
+
+  /* Stat readout grid */
+  .eye-telemetry-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+    gap: var(--space-2);
+  }
+
+  .eye-stat {
+    border-radius: var(--radius-control);
+    padding: var(--space-3);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .eye-stat > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .eye-stat-key {
+    font-family: var(--eye-mono);
+    font-size: 0.56rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--eye-ink-secondary);
+  }
+
+  .eye-stat-val {
+    font-family: var(--eye-mono);
+    font-size: var(--text-label);
+    color: var(--eye-ink-bright);
+    overflow-wrap: anywhere;
+  }
+
+  .eye-stat-val[data-accent="true"] {
+    color: var(--eye-cyan);
+  }
+
+  /* Seal status pills (zero red/amber/green — monochrome + hairline cyan) */
+  .eye-seal-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    font-family: var(--eye-mono);
+    font-size: 0.56rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--eye-ink-secondary);
+    white-space: nowrap;
+  }
+
+  .eye-seal-pill.is-active {
+    border-color: var(--eye-cyan-rim);
+    color: var(--eye-cyan);
+    background: var(--eye-cyan-dim);
+  }
+
+  /* Portrait upload pair inside CHARACTERS */
+  .eye-portrait-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .eye-portrait-card {
+    border-radius: var(--radius-panel);
+    padding: var(--space-3);
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .eye-portrait-card.is-character {
+    border-color: var(--eye-cyan-rim);
+  }
+
+  .eye-portrait-card > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Memory & What-If vertical glowing white checkpoint thread */
+  .eye-thread-list {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .eye-thread-line {
+    position: absolute;
+    left: 27px;
+    top: 22px;
+    bottom: 22px;
+    width: 1px;
+    background: linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, 0.56),
+      rgba(255, 255, 255, 0.14)
+    );
+    box-shadow: 0 0 8px rgba(255, 255, 255, 0.2);
+    pointer-events: none;
+  }
+
+  .eye-thread-row {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: var(--eye-touch-min);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
+
+  .eye-thread-row:last-child {
+    border-bottom: 0;
+  }
+
+  .eye-thread-btn {
+    width: 100%;
+    border: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: opacity var(--dur-fast) ease, transform var(--dur-fast) var(--ease-spring);
+  }
+
+  .eye-thread-btn:active {
+    transform: scale(0.98);
+  }
+
+  .eye-thread-btn:focus-visible {
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: -2px;
+    border-radius: var(--radius-control);
+  }
+
+  .eye-thread-node {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+    border-radius: 50%;
+    background: var(--eye-void);
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .eye-thread-node.is-active {
+    border-color: var(--eye-cyan-rim);
+    box-shadow: 0 0 12px rgba(0, 229, 255, 0.25);
+  }
+
+  /* Hairline Liquid Glass fields */
+  .eye-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+  }
+
+  .eye-field-label {
+    font-family: var(--eye-mono);
+    font-size: 0.58rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--eye-ink-secondary);
+  }
+
+  .eye-input,
+  .eye-composer,
+  .eye-inline-editor {
+    width: 100%;
+    min-height: var(--eye-touch-min);
+    padding: var(--space-3) var(--space-3);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--eye-ink-bright);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: var(--radius-control);
+    font-family: var(--eye-mono);
+    font-size: var(--text-body);
+    outline: none;
+    transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+  }
+
+  .eye-input:focus-visible,
+  .eye-composer:focus-visible,
+  .eye-inline-editor:focus-visible {
+    border-color: var(--eye-cyan-rim);
+    background: rgba(255, 255, 255, 0.06);
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: 1px;
+  }
+
+  .eye-input::placeholder,
+  .eye-composer::placeholder {
+    color: var(--eye-ink-muted);
+  }
+
+  .eye-muted {
+    font-family: var(--eye-mono);
+    font-size: var(--text-micro);
+    line-height: 1.5;
+    color: var(--eye-ink-secondary);
+  }
+
+  .eye-node-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    font-family: var(--eye-mono);
+    font-size: 0.6rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: var(--eye-ink-secondary);
+    align-self: flex-start;
+  }
+
+  .eye-feedback {
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-control);
+    border-left: 2px solid var(--eye-cyan);
+    font-family: var(--eye-mono);
+    font-size: var(--text-micro);
+    line-height: 1.5;
+    color: var(--eye-ink-bright);
+  }
+
+  .eye-feedback-err {
+    border-left-color: var(--eye-error-wire);
+    color: var(--eye-ink-secondary);
+  }
+
+  .eye-log-readout {
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-control);
+    font-family: var(--eye-mono);
+    font-size: var(--text-micro);
+    line-height: 1.65;
+    color: var(--eye-ink-secondary);
+    white-space: pre-wrap;
+    overflow-x: auto;
+  }
+
+  /* Legacy horizontal tabs (kept for M1 mountHubBars compatibility) */
   .eye-wire-tabs {
     display: flex;
     gap: var(--space-2);
     overflow-x: auto;
     border-bottom: 1px solid var(--eye-border-hairline);
-    padding-bottom: 0;
     scrollbar-width: none;
   }
 
@@ -696,38 +1650,16 @@
   .eye-wire-tab {
     flex: 0 0 auto;
     min-height: var(--eye-touch-min);
-    padding: 0 var(--space-4);
+    padding: 0 var(--space-3);
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
     color: var(--eye-ink-secondary);
     font-family: var(--eye-mono);
     font-size: var(--text-micro);
-    letter-spacing: 0.16em;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
     cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    touch-action: manipulation;
-    transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease;
-  }
-
-  .eye-wire-tab::before {
-    content: "";
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    border: 1px solid currentColor;
-  }
-
-  .eye-wire-tab:hover {
-    color: var(--eye-ink);
-  }
-
-  .eye-wire-tab:focus-visible {
-    outline: 2px solid var(--eye-cyan);
-    outline-offset: -2px;
   }
 
   .eye-wire-tab[data-active="true"] {
@@ -735,196 +1667,268 @@
     border-bottom-color: var(--eye-cyan);
   }
 
-  .eye-wire-tab[data-active="true"]::before {
-    background: var(--eye-cyan);
-    border-color: var(--eye-cyan);
-  }
-
-  /* Borderless vertical-spine section blocks */
-  .eye-lifecycle-body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-5);
-  }
-
-  .eye-spine-block {
+  /* --- WORLDS 01: DISCOVERY 2.5D CARD GALLERY --- */
+  .eye-gallery-controls {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    padding-left: var(--space-4);
-    border-left: 1px solid var(--eye-border-hairline);
   }
 
-  .eye-sub-title {
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
+  .eye-search-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 var(--space-4);
+    min-height: var(--eye-touch-min);
+    border-radius: var(--radius-pill);
+  }
+
+  .eye-search-icon {
+    position: relative;
+    z-index: 1;
     color: var(--eye-ink-secondary);
+    display: inline-flex;
+    flex: 0 0 auto;
   }
 
-  .eye-copy {
+  .eye-search-input {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    min-height: 44px;
+    border: 0;
+    background: transparent;
+    color: var(--eye-ink-bright);
     font-family: var(--eye-sans);
     font-size: var(--text-body);
-    line-height: 1.62;
-    color: var(--eye-ink);
+    outline: none;
   }
 
-  .eye-muted {
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    line-height: 1.5;
-    color: var(--eye-ink-secondary);
+  .eye-search-input::placeholder {
+    color: var(--eye-ink-muted);
   }
 
-  /* Hairline-only inputs (zero boxed form fields) */
-  .eye-field {
+  .eye-filter-pills {
     display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    width: 100%;
+    align-items: center;
+    gap: var(--space-2);
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
   }
 
-  .eye-field-label {
+  .eye-filter-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .eye-filter-pill {
+    position: relative;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: var(--eye-touch-min);
+    min-height: var(--eye-touch-min);
+    padding: 0 16px;
+    border-radius: var(--radius-pill);
     font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.16em;
+    font-size: 0.62rem;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--eye-ink-secondary);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-spring);
   }
 
-  .eye-input,
-  .eye-composer {
-    width: 100%;
-    min-height: var(--eye-touch-min);
-    padding: var(--space-3) var(--space-1);
-    background: transparent;
-    color: var(--eye-ink);
-    border: 0;
-    border-bottom: 1px solid var(--eye-border-strong);
-    border-radius: 0;
-    font-family: var(--eye-mono);
-    font-size: var(--text-body);
-    outline: none;
-    transition: border-color var(--dur-fast) ease;
+  .eye-filter-pill > * {
+    position: relative;
+    z-index: 1;
   }
 
-  .eye-input:focus-visible,
-  .eye-composer:focus-visible {
-    border-bottom-color: var(--eye-cyan);
+  .eye-filter-pill[data-selected="true"] {
+    color: var(--eye-ink-bright);
+    border-color: var(--eye-cyan-rim);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 16px rgba(0, 229, 255, 0.12);
+  }
+
+  .eye-filter-pill:active {
+    transform: scale(0.97);
+  }
+
+  .eye-filter-pill:focus-visible {
     outline: 2px solid var(--eye-cyan);
     outline-offset: 2px;
   }
 
-  .eye-input::placeholder,
-  .eye-composer::placeholder {
-    color: var(--eye-ink-muted);
+  .eye-gallery-stage {
+    position: relative;
+    padding: var(--space-2) 6px var(--space-4);
+    perspective: 900px;
   }
 
-  /* Sharp status chip (cyan ONLY when active/hired/acknowledged) */
-  .eye-node-chip {
+  .eye-gallery-vines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  .eye-gallery-grid {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
+    align-items: start;
+  }
+
+  .eye-gallery-empty {
+    grid-column: 1 / -1;
+    text-align: center;
+    padding: var(--space-8) 0;
+  }
+
+  .eye-world-card {
+    border-radius: var(--radius-panel);
+    overflow: hidden;
+    transform-origin: center center;
+    will-change: transform;
+    transition:
+      transform 420ms var(--ease-spring),
+      border-color 260ms ease,
+      box-shadow 260ms ease;
+  }
+
+  .eye-world-card.is-left {
+    transform: perspective(900px) rotateY(13deg) rotateX(3deg) scale(0.95);
+  }
+
+  .eye-world-card.is-right {
+    margin-top: 26px;
+    transform: perspective(900px) rotateY(-13deg) rotateX(3deg) scale(0.95);
+  }
+
+  .eye-world-card[data-centered="true"],
+  .eye-world-card:hover,
+  .eye-world-card:focus-within {
+    transform: perspective(900px) rotateY(0deg) rotateX(0deg) scale(1);
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+
+  .eye-world-card[data-status="active"][data-centered="true"] {
+    border-color: var(--eye-cyan-rim);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.32),
+      0 20px 44px rgba(0, 0, 0, 0.72),
+      0 0 24px rgba(0, 229, 255, 0.12);
+  }
+
+  .eye-world-card-btn {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    padding: 0;
+    border: 0;
+    background: #080a0f;
+    text-align: left;
+    cursor: pointer;
+    touch-action: manipulation;
+    overflow: hidden;
+  }
+
+  .eye-world-card-btn:focus-visible {
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: -3px;
+  }
+
+  .eye-world-card-btn:active {
+    transform: scale(0.98);
+  }
+
+  .eye-world-cover {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .eye-world-scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0.16) 0%,
+      rgba(0, 0, 0, 0.24) 48%,
+      rgba(0, 0, 0, 0.9) 100%
+    );
+  }
+
+  .eye-world-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 2;
     display: inline-flex;
     align-items: center;
-    padding: 3px var(--space-2);
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: var(--radius-pill);
+    background: rgba(0, 0, 0, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.16);
     font-family: var(--eye-mono);
-    font-size: 0.62rem;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    border: 1px solid var(--eye-border-strong);
-    color: var(--eye-ink-secondary);
-    align-self: flex-start;
+    font-size: 0.56rem;
+    letter-spacing: 0.12em;
+    color: var(--eye-ink-bright);
   }
 
-  .eye-node-chip[data-probe-status="hired"],
-  .eye-node-chip[data-active="true"] {
-    border-color: var(--eye-cyan);
-    background: var(--eye-cyan);
-    color: var(--eye-void);
-  }
-
-  /* Hairline readout rows (replaces bordered telemetry boxes) */
-  .eye-telemetry-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: var(--space-4);
-    padding: var(--space-3) 0;
-    border-top: 1px solid var(--eye-border-hairline);
-    border-bottom: 1px solid var(--eye-border-hairline);
-  }
-
-  .eye-stat {
+  .eye-world-meta {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 2;
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
 
-  .eye-stat-key {
+  .eye-world-title {
+    font-family: var(--eye-sans);
+    font-size: var(--text-body);
+    font-weight: 600;
+    color: var(--eye-ink-bright);
+    line-height: 1.2;
+  }
+
+  .eye-world-sub {
     font-family: var(--eye-mono);
-    font-size: 0.6rem;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
+    font-size: 0.58rem;
+    letter-spacing: 0.06em;
     color: var(--eye-ink-secondary);
   }
 
-  .eye-stat-val {
-    font-family: var(--eye-mono);
-    font-size: var(--text-label);
-    color: var(--eye-ink);
-  }
-
-  .eye-stat-val[data-accent="true"] {
-    color: var(--eye-cyan);
-  }
-
-  /* Blind sequential warning seals */
-  .eye-seals-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-  }
-
-  .eye-seal-row {
+  .eye-gallery-bg-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    padding: var(--space-3) 0;
-    border-bottom: 1px solid var(--eye-border-hairline);
-    font-family: var(--eye-mono);
-    font-size: var(--text-label);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-panel);
   }
 
-  .eye-seal-row[data-acknowledged="true"] {
-    border-bottom-color: var(--eye-border-active);
-    color: var(--eye-cyan);
+  .eye-gallery-bg-bar > * {
+    position: relative;
+    z-index: 1;
   }
 
-  .eye-feedback {
-    padding: var(--space-2) var(--space-3);
-    border-left: 2px solid var(--eye-cyan);
-    font-family: var(--eye-mono);
-    font-size: var(--text-label);
-    color: var(--eye-ink);
-  }
-
-  .eye-feedback-err {
-    border-left-color: var(--eye-error-wire);
-    color: var(--eye-ink-secondary);
-  }
-
-  .eye-log-readout {
-    padding: var(--space-3) 0;
-    border-top: 1px solid var(--eye-border-hairline);
-    font-family: var(--eye-mono);
-    font-size: var(--text-label);
-    line-height: 1.65;
-    color: var(--eye-ink-secondary);
-    white-space: pre-wrap;
-    overflow-x: auto;
-  }
-
-  /* --- CINEMATIC CHRONICLE PLAY SURFACE (borderless prose, canon hairline, ZERO bubbles) --- */
+  /* --- ACTIVE ROLEPLAY TURN SURFACE (PLAY) --- */
   .eye-play-surface {
     pointer-events: auto;
     width: 100%;
@@ -932,29 +1936,67 @@
     height: 100%;
     display: grid;
     grid-template-rows: auto 1fr auto;
-    overflow-x: hidden;
-    background: rgba(0, 0, 0, 0.72);
-    padding-top: calc(max(env(safe-area-inset-top, 0px), var(--space-2)) + 64px);
+    overflow: hidden;
+    background: transparent;
+    padding-top: max(env(safe-area-inset-top, 0px), var(--space-2));
     padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--eye-vv-offset-bottom));
   }
 
   .eye-play-header {
-    width: 100%;
-    max-width: 72ch;
+    width: min(100% - 16px, 760px);
     margin: 0 auto;
-    padding: 0 var(--space-5) var(--space-3);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-pill);
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    border-bottom: 1px solid var(--eye-border-hairline);
+    z-index: 8;
+  }
+
+  .eye-play-header-left {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .eye-play-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .eye-play-title {
+    font-family: var(--eye-sans);
+    font-size: var(--text-body);
+    font-weight: 600;
+    color: var(--eye-ink-bright);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .eye-inspect-drawer {
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-panel);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .eye-inspect-drawer > * {
+    position: relative;
+    z-index: 1;
   }
 
   .eye-play-scroll {
     width: 100%;
     overflow-y: auto;
-    padding: var(--space-6) var(--space-5);
+    overflow-x: hidden;
+    padding: var(--space-5) var(--space-4) var(--space-6);
+    perspective: 900px;
   }
 
   .eye-chronicle-outer {
@@ -964,33 +2006,152 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
-  }
-
-  .eye-play-tools {
-    justify-content: flex-start;
-    padding-bottom: var(--space-3);
-    border-bottom: 1px solid var(--eye-border-hairline);
+    filter: blur(var(--eye-scroll-blur));
+    will-change: filter;
   }
 
   .eye-chronicle-column {
+    position: relative;
     width: 100%;
-    padding-left: var(--space-5);
-    border-left: 1px solid var(--eye-border-strong);
     display: flex;
     flex-direction: column;
     gap: var(--space-6);
   }
 
-  .eye-chronicle-entry {
+  .eye-turn-spine {
+    position: absolute;
+    left: 27px;
+    top: 28px;
+    bottom: 24px;
+    width: 1px;
+    background: linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, 0.38),
+      rgba(255, 255, 255, 0.08)
+    );
+    pointer-events: none;
+  }
+
+  .eye-turn-article {
+    position: relative;
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: var(--space-3);
+    align-items: start;
+    transform-origin: center center;
+  }
+
+  .eye-turn-avatar {
+    position: relative;
+    z-index: 2;
+    width: var(--eye-touch-min);
+    height: var(--eye-touch-min);
+    min-width: var(--eye-touch-min);
+    min-height: var(--eye-touch-min);
+    padding: 0;
+    border-radius: var(--radius-portrait);
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: manipulation;
+    flex: 0 0 var(--eye-touch-min);
+    transition: transform var(--dur-fast) var(--ease-spring), border-color var(--dur-fast) ease;
+  }
+
+  .eye-turn-avatar.is-character {
+    border-color: var(--eye-cyan-rim);
+  }
+
+  .eye-turn-avatar:active {
+    transform: scale(0.96);
+  }
+
+  .eye-turn-avatar:focus-visible {
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: 2px;
+  }
+
+  .eye-avatar-img {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .eye-avatar-initial {
+    position: relative;
+    z-index: 1;
+    font-family: var(--eye-mono);
+    font-size: var(--text-heading);
+    font-weight: 500;
+    color: var(--eye-ink-bright);
+  }
+
+  .eye-avatar-plus {
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    z-index: 2;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    font-family: var(--eye-mono);
+    font-size: 0.68rem;
+    line-height: 14px;
+    text-align: center;
+    color: var(--eye-ink-bright);
+  }
+
+  .eye-turn-system-mark {
+    justify-self: center;
+    margin-top: 6px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--eye-void);
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    position: relative;
+    z-index: 2;
+  }
+
+  .eye-turn-content {
     display: flex;
     flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .eye-turn-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .eye-turn-who {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .eye-turn-speaker {
+    font-family: var(--eye-sans);
+    font-size: var(--text-label);
+    font-weight: 600;
+    color: var(--eye-ink-bright);
   }
 
   .eye-chronicle-meta {
     font-family: var(--eye-mono);
-    font-size: 0.62rem;
-    letter-spacing: 0.2em;
+    font-size: 0.58rem;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--eye-ink-secondary);
   }
@@ -1002,31 +2163,48 @@
   .eye-chronicle-prose {
     font-family: var(--eye-sans);
     font-size: var(--text-prose);
-    line-height: 1.72;
-    color: var(--eye-ink);
+    line-height: 1.7;
+    color: var(--eye-ink-bright);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
   .eye-chronicle-input-echo {
-    font-family: var(--eye-mono);
-    font-size: var(--text-label);
-    line-height: 1.55;
+    font-family: var(--eye-sans);
+    font-size: var(--text-body);
+    line-height: 1.6;
     color: var(--eye-ink-secondary);
     padding-left: var(--space-3);
-    border-left: 1px solid var(--eye-border-active);
+    border-left: 1px solid var(--eye-cyan-rim);
+    white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
-  /* Honest SSE white-impulse loading rail (ZERO synthetic %) */
-  .eye-impulse-track {
-    position: relative;
+  .eye-turn-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 2px;
+  }
+
+  /* Honest 2px white-impulse SSE rail (zero synthetic %) */
+  .eye-impulse-row {
     width: 100%;
     max-width: 72ch;
     margin: 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .eye-impulse-track {
+    position: relative;
+    flex: 1 1 auto;
     height: 2px;
-    background: var(--eye-border-hairline);
+    background: rgba(255, 255, 255, 0.08);
     overflow: hidden;
+    border-radius: var(--radius-pill);
   }
 
   .eye-impulse-bar {
@@ -1036,7 +2214,7 @@
     background: linear-gradient(
       90deg,
       transparent,
-      rgba(229, 231, 235, 0.92),
+      rgba(255, 255, 255, 0.94),
       transparent
     );
     transform: translateX(-100%);
@@ -1066,12 +2244,8 @@
     width: 100%;
     max-width: 72ch;
     margin: 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
     font-family: var(--eye-mono);
-    font-size: var(--text-micro);
+    font-size: 0.58rem;
     letter-spacing: 0.08em;
     color: var(--eye-ink-secondary);
   }
@@ -1079,41 +2253,82 @@
   .eye-play-footer {
     width: 100%;
     min-width: 0;
-    background: linear-gradient(to top var(--in-oklab), #000000 68%, rgba(0, 0, 0, 0.86));
-    border-top: 1px solid var(--eye-border-hairline);
-    padding: var(--space-3) var(--space-5) var(--space-3);
+    background: linear-gradient(to top var(--in-oklab), rgba(0, 0, 0, 0.94) 68%, rgba(0, 0, 0, 0));
+    padding: var(--space-2) var(--space-3) var(--space-2);
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+    z-index: 8;
   }
 
   .eye-play-composer-wrap {
     width: 100%;
     max-width: 72ch;
     margin: 0 auto;
+    padding: 4px 4px 4px 8px;
+    border-radius: var(--radius-pill);
     display: flex;
-    align-items: flex-end;
-    gap: var(--space-3);
+    align-items: center;
+    gap: var(--space-2);
   }
 
   .eye-play-composer-wrap .eye-composer {
+    position: relative;
+    z-index: 1;
     flex: 1 1 auto;
     min-width: 0;
-    min-height: 48px;
-    max-height: 140px;
+    min-height: 44px;
+    max-height: 120px;
+    padding: 10px 10px;
+    border: 0;
+    background: transparent;
     resize: none;
-    line-height: 1.45;
+    line-height: 1.4;
+    font-family: var(--eye-sans);
   }
 
-  /* Minimal floating 5-control action dock (Save, Rollback, Model, Close Ep, Harness) */
+  .eye-play-composer-wrap .eye-composer:focus-visible {
+    outline: none;
+    background: transparent;
+  }
+
+  .eye-send-btn {
+    position: relative;
+    z-index: 1;
+    flex: 0 0 var(--eye-touch-min);
+    width: var(--eye-touch-min);
+    height: var(--eye-touch-min);
+    border-radius: 50%;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--eye-ink-bright);
+    border-color: var(--eye-cyan-rim);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform var(--dur-fast) var(--ease-spring), border-color var(--dur-fast) ease;
+  }
+
+  .eye-send-btn:active {
+    transform: scale(0.95);
+  }
+
+  .eye-send-btn:focus-visible {
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: 2px;
+  }
+
+  /* Slim 5-control utility strip */
   .eye-play-dock {
     width: 100%;
     max-width: 72ch;
     margin: 0 auto;
+    border-radius: var(--radius-pill);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 2px;
+    padding: 0 4px;
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -1123,36 +2338,42 @@
   }
 
   .eye-dock-btn {
+    position: relative;
+    z-index: 1;
     flex: 1 0 auto;
     min-width: var(--eye-touch-min);
     min-height: var(--eye-touch-min);
     padding: 0 6px;
     border: 0;
-    border-top: 1px solid transparent;
     background: transparent;
     color: var(--eye-ink-secondary);
     font-family: var(--eye-mono);
-    font-size: 0.56rem;
+    font-size: 0.54rem;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     white-space: nowrap;
     cursor: pointer;
     touch-action: manipulation;
-    transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease;
-  }
-
-  .eye-dock-btn:hover:not(:disabled) {
-    color: var(--eye-ink);
-  }
-
-  .eye-dock-btn:focus-visible {
-    outline: 2px solid var(--eye-cyan);
-    outline-offset: -2px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    transition: color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-spring);
   }
 
   .eye-dock-btn[data-active="true"] {
     color: var(--eye-cyan);
-    border-top-color: var(--eye-cyan);
+  }
+
+  .eye-dock-btn:active:not(:disabled) {
+    transform: scale(0.95);
+  }
+
+  .eye-dock-btn:focus-visible {
+    outline: 2px solid var(--eye-cyan);
+    outline-offset: -3px;
+    border-radius: var(--radius-pill);
   }
 
   .eye-dock-btn:disabled {
@@ -1161,10 +2382,10 @@
   }
 
   .eye-payload-preview {
-    margin: var(--space-3) 0 0;
     padding: var(--space-3);
-    border-left: 2px solid var(--eye-border-strong);
-    background: var(--eye-surface-glass);
+    border-radius: var(--radius-control);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(12, 15, 20, 0.8);
     font-family: var(--eye-mono);
     font-size: var(--text-micro);
     line-height: 1.5;
@@ -1175,15 +2396,132 @@
   }
 
   .eye-banner {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-control);
     border-left: 2px solid var(--eye-error-wire);
-    background: var(--eye-surface-glass);
     font-family: var(--eye-mono);
     font-size: var(--text-micro);
-    color: var(--eye-ink);
+    color: var(--eye-ink-bright);
   }
 
-  /* --- COMMAND PALETTE (minimal tactical overlay) --- */
+  /* --- BLACKOUT LOADING PULSE --- */
+  .eye-blackout-pulse {
+    position: fixed;
+    inset: 0;
+    z-index: 88;
+    background: var(--eye-void);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .eye-blackout-knots {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .eye-blackout-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .pulse-wide-bloom {
+    filter: blur(16px);
+    opacity: 0.8;
+  }
+
+  .pulse-soft-wire {
+    filter: blur(6px);
+    opacity: 0.9;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .pulse-wide-bloom {
+      animation: eye-blackout-breathe 3.6s ease-in-out infinite;
+    }
+    .pulse-soft-wire {
+      animation: eye-blackout-breathe 3.6s ease-in-out infinite reverse;
+    }
+  }
+
+  @keyframes eye-blackout-breathe {
+    0%, 100% {
+      transform: scale(0.98);
+      opacity: 0.56;
+    }
+    50% {
+      transform: scale(1.04);
+      opacity: 1;
+    }
+  }
+
+  .eye-blackout-pinpoint {
+    position: relative;
+    z-index: 2;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--eye-cyan);
+    box-shadow: 0 0 18px 4px var(--eye-cyan-glow);
+  }
+
+  .eye-blackout-abort {
+    position: fixed;
+    bottom: max(env(safe-area-inset-bottom, 0px), var(--space-8));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+    min-width: 108px;
+    min-height: var(--eye-touch-min);
+    padding: 0 var(--space-5);
+    border-radius: var(--radius-pill);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(14, 17, 22, 0.62);
+    color: var(--eye-ink-bright);
+    font-family: var(--eye-mono);
+    font-size: var(--text-micro);
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  /* --- SAVE & EXIT RITUAL --- */
+  .eye-exit-ritual {
+    pointer-events: auto;
+    width: 100%;
+    height: 100%;
+    background: var(--eye-void);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-6);
+    padding: var(--space-6);
+    text-align: center;
+  }
+
+  .eye-exit-seam {
+    width: min(76vw, 360px);
+    height: 1px;
+    background: var(--eye-cyan);
+    box-shadow: 0 0 16px var(--eye-cyan-glow);
+  }
+
+  .eye-exit-copy {
+    font-family: var(--eye-mono);
+    font-size: var(--text-label);
+    line-height: 1.6;
+    letter-spacing: 0.08em;
+    color: var(--eye-ink-secondary);
+    max-width: 40ch;
+  }
+
+  /* --- COMMAND PALETTE --- */
   .eye-palette-slot {
     position: fixed;
     inset: 0;
@@ -1195,8 +2533,9 @@
     pointer-events: auto;
     width: 100%;
     height: 100%;
-    background: rgba(0, 0, 0, 0.82);
-    backdrop-filter: var(--eye-glass-blur);
+    background: rgba(0, 0, 0, 0.62);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
     display: flex;
     align-items: flex-start;
     justify-content: center;
@@ -1206,11 +2545,16 @@
   .eye-palette-panel {
     width: 100%;
     max-width: 520px;
-    border-top: 1px solid var(--eye-cyan);
-    padding: var(--space-4) 0;
+    border-radius: var(--radius-panel);
+    padding: var(--space-4);
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+  }
+
+  .eye-palette-panel > * {
+    position: relative;
+    z-index: 1;
   }
 
   .eye-palette-list {
@@ -1225,12 +2569,12 @@
     min-height: var(--eye-touch-min);
     padding: 0 var(--space-3);
     border: 0;
-    border-bottom: 1px solid var(--eye-border-hairline);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     background: transparent;
-    color: var(--eye-ink);
+    color: var(--eye-ink-bright);
     font-family: var(--eye-mono);
     font-size: var(--text-label);
-    letter-spacing: 0.14em;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
     display: flex;
     align-items: center;
@@ -1239,10 +2583,14 @@
     text-align: left;
   }
 
+  .eye-palette-item:last-child {
+    border-bottom: 0;
+  }
+
   .eye-palette-item:hover,
   .eye-palette-item:focus-visible {
     color: var(--eye-cyan);
-    background: var(--eye-surface-glass);
+    background: rgba(255, 255, 255, 0.05);
     outline: none;
   }
 
@@ -1285,10 +2633,10 @@
     border: 0;
     border-bottom: 1px solid var(--eye-border-hairline);
     background: transparent;
-    color: var(--eye-ink);
+    color: var(--eye-ink-bright);
     font-family: var(--eye-mono);
     font-size: var(--text-label);
-    letter-spacing: 0.16em;
+    letter-spacing: 0.14em;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1301,12 +2649,7 @@
     border-bottom-color: var(--eye-cyan);
   }
 
-  .eye-node-card:focus-visible {
-    outline: 2px solid var(--eye-cyan);
-    outline-offset: -2px;
-  }
-
-  /* Subtle SVG reticle blink animation (WCAG 2.2.2 + reduced-motion opt-in) */
+  /* SVG Reticle blink animation */
   .eye-emblem svg .eye-lid-anim {
     transform-origin: 24px 18px;
   }
@@ -1325,64 +2668,109 @@
       transform: scaleY(0.12);
     }
   }
-
-  /* Skeleton shimmer for async panel states */
-  @media (prefers-reduced-motion: no-preference) {
-    .eye-skeleton {
-      height: 12px;
-      background: linear-gradient(
-        90deg,
-        rgba(255, 255, 255, 0.03) 0%,
-        rgba(255, 255, 255, 0.12) 50%,
-        rgba(255, 255, 255, 0.03) 100%
-      );
-      background-size: 220% 100%;
-      animation: eye-shimmer 1.8s ease-in-out infinite;
-    }
-  }
-
-  @keyframes eye-shimmer {
-    0% {
-      background-position: 100% 0;
-    }
-    100% {
-      background-position: -100% 0;
-    }
-  }
 }
 
 @layer states {
-  @media (max-width: 520px) {
+  /* Hide Hub HUD and capsules on sub-screens so <- Back header stays spotless */
+  .eye-shell[data-surface="onboarding"] .eye-nodes-layer,
+  .eye-shell[data-surface="play"] .eye-nodes-layer,
+  .eye-shell[data-surface="lifecycle"] .eye-nodes-layer,
+  .eye-shell[data-surface="onboarding"] .eye-void-capsule,
+  .eye-shell[data-surface="play"] .eye-void-capsule,
+  .eye-shell[data-surface="lifecycle"] .eye-void-capsule,
+  .eye-shell[data-surface="play"] .eye-hud-corners,
+  .eye-shell[data-surface="lifecycle"] .eye-hud-corners,
+  .eye-shell[data-surface="onboarding"] .eye-hub-hint,
+  .eye-shell[data-surface="play"] .eye-hub-hint,
+  .eye-shell[data-surface="lifecycle"] .eye-hub-hint,
+  .eye-shell[data-surface="onboarding"] .eye-hub-vines,
+  .eye-shell[data-surface="play"] .eye-hub-vines,
+  .eye-shell[data-surface="lifecycle"] .eye-hub-vines {
+    opacity: 0;
+    pointer-events: none !important;
+  }
+
+  .eye-shell[data-surface="hub"] .eye-nodes-layer,
+  .eye-shell[data-surface="hub"] .eye-hub-vines {
+    opacity: 1;
+  }
+
+  .eye-shell[data-renderer="plain_text"] .eye-nodes-layer,
+  .eye-shell[data-renderer="plain_text"] .eye-hub-vines {
+    display: none;
+  }
+
+  /* Blackout Loading Pulse: hide ALL UI to opacity 0 while white knots breathe around cyan pinpoint */
+  .eye-shell[data-blackout="true"] .eye-hud-corners,
+  .eye-shell[data-blackout="true"] .eye-nodes-layer,
+  .eye-shell[data-blackout="true"] .eye-void-capsule,
+  .eye-shell[data-blackout="true"] .eye-hub-hint,
+  .eye-shell[data-blackout="true"] .eye-hub-vines,
+  .eye-shell[data-blackout="true"] .eye-overlay-slot,
+  .eye-shell[data-blackout="true"] .eye-aperture-layer,
+  .eye-shell[data-blackout="true"] .eye-toast-rail,
+  .eye-shell[data-blackout="true"] .eye-scene-backdrop,
+  .eye-shell[data-blackout="true"] .eye-viewport {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+
+  @media (min-width: 760px) {
     .eye-chamber {
-      padding-left: var(--space-4);
-      padding-right: var(--space-4);
+      justify-content: center;
+      padding: var(--space-5);
     }
-    .eye-chronicle-column {
-      padding-left: var(--space-4);
+    .eye-sheet {
+      border-radius: var(--radius-sheet);
+      max-height: min(92dvh, 880px);
     }
-    .eye-play-header,
-    .eye-play-scroll,
-    .eye-play-footer {
-      padding-left: var(--space-4);
-      padding-right: var(--space-4);
+    .eye-sheet-grabber {
+      display: none;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .eye-portrait-pair {
+      grid-template-columns: 1fr;
+    }
+    .eye-void-capsule {
+      min-width: 108px;
+      padding: 8px 13px;
+    }
+    .eye-void-capsule.is-pupil {
+      min-width: 122px;
+      padding: 9px 18px;
+    }
+    .eye-capsule-label {
+      font-size: 0.68rem;
+      letter-spacing: 0.12em;
     }
     .eye-boot-title {
       letter-spacing: 0.28em;
       text-indent: 0.28em;
     }
     .eye-status-text {
-      max-width: 44vw;
+      max-width: calc(100vw - 148px);
     }
-    .eye-cmd-label {
-      display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .eye-portal-streak.is-active,
+    .vine-pulse,
+    .vine-pulse-slow,
+    .pulse-wide-bloom,
+    .pulse-soft-wire {
+      animation: none !important;
     }
-    .eye-wire-tab {
-      padding: 0 10px;
-      letter-spacing: 0.09em;
-      font-size: 0.58rem;
+    .eye-world-card,
+    .eye-world-card.is-left,
+    .eye-world-card.is-right {
+      transform: none !important;
+      transition: none !important;
     }
-    .eye-wire-tabs {
-      gap: 2px;
+    .eye-lifecycle-body,
+    .eye-chronicle-outer {
+      filter: none !important;
     }
   }
 }

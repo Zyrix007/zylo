@@ -1,18 +1,31 @@
 /**
- * Phase 1.5 Cinematic Chronicle Play Surface (ac_1, ac_2b, ac_5, ac_5b, B3, B6).
- *
- * - Borderless narrative/dialogue typography anchored by a vertical canon hairline.
- * - ZERO speech bubbles, ZERO avatar circles, ZERO messenger headers.
- * - Honest SSE white-impulse loading rail bound strictly to real `sse-client` states (0 synthetic %).
- * - Exposed `AbortController` cancel trigger for 60-70s+ silent-thinking pauses.
- * - Dual-Projection badge displays exact engine counts (`withheld`, `clinical`) only.
- * - Minimal floating 5-control dock (Save, Rollback, Model, Close Ep, Harness).
- * - IME-safe Enter-to-submit handling (`isComposing` guard).
+ * Phase 1.5 v5 Active Roleplay Turn Surface (`active_roleplay_turn.html` + v5 additions):
+ * - NO chat bubbles. Vertical left connected turn spine with dual left-aligned editable squircle portraits
+ *   (Player + Character, `+`/swap persisted locally).
+ * - Standard `<- Back` top bar, `EPISODE XX` + active speaker/world title, and `⋯` (`INSPECT`) drawer
+ *   housing Dry Run (0 Tokens), Step Replay, Reset Replay, Dual-Projection badge, and optional Scene Background picker.
+ * - Inline turn actions on latest character turn: `Continue`, `Reroll`, `Edit`, `Branch`.
+ * - Honest `2px` white-impulse SSE rail (zero fake %) + `Stop` (AbortController).
+ * - Floating Liquid Glass prompt composer (IME-safe) + slim 5-control utility strip (`Save`, `Rollback`, `Model`, `Close`, `Harness`).
+ * - Zylo Eye-lens edge roll-off + velocity-clamped scroll motion blur.
  */
 import type { BridgeTurnResult } from 'zylo-bridge';
 import type { StreamStateEvent } from '../adapters/sse-client.js';
 import type { DualProjectionSummary } from '../adapters/engine-session.js';
-import { animateSpringEntrance, smoothScrollTo, triggerHaptic } from '../gestures/springs.js';
+import {
+  animateSpringEntrance,
+  attachScrollCurvature,
+  smoothScrollTo,
+  triggerHaptic,
+} from '../gestures/springs.js';
+import {
+  getMediaState,
+  getSceneBackground,
+  pickLocalImageDataUrl,
+  setCharacterPortrait,
+  setPlayerPortrait,
+  setSceneBackground,
+} from './media-slots.js';
 import { A11Y_COPY, LIFECYCLE_COPY } from './observer-copy-b.js';
 
 export function formatHonestStreamStatus(ev: StreamStateEvent | null): string {
@@ -48,6 +61,7 @@ export interface ChronicleEntryInput {
   readonly body: string;
   readonly kind?: 'narration' | 'input' | 'system';
   readonly accent?: boolean;
+  readonly speaker?: string;
 }
 
 export interface PlayViewCallbacks {
@@ -62,6 +76,12 @@ export interface PlayViewCallbacks {
   readonly onCloseEpisode?: () => void;
   readonly onTogglePureHarness?: () => void;
   readonly onBlinkHome?: () => void;
+  readonly onBranchTurn?: () => void;
+  readonly onSceneBgChanged?: (worldId: string, dataUrl: string | null) => void;
+  readonly worldId?: string;
+  readonly episodeLabel?: string;
+  readonly characterTitle?: string;
+  readonly isReducedMotion?: () => boolean;
 }
 
 export interface PlayViewController {
@@ -78,136 +98,340 @@ export interface PlayViewController {
   dispose(): void;
 }
 
+function makeAvatarButton(
+  kind: 'player' | 'character',
+  label: string,
+  onSwapped: () => void,
+): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `eye-turn-avatar liquid-glass${kind === 'character' ? ' is-character' : ''}`;
+  btn.setAttribute('aria-label', `Swap ${kind} portrait (${label})`);
+
+  const refresh = (): void => {
+    const media = getMediaState();
+    const src = kind === 'player' ? media.playerPortrait : media.characterPortrait;
+    btn.innerHTML = '';
+    if (src) {
+      const img = document.createElement('img');
+      img.className = 'eye-avatar-img';
+      img.src = src;
+      img.alt = label;
+      btn.appendChild(img);
+    } else {
+      const mono = document.createElement('span');
+      mono.className = 'eye-avatar-initial';
+      mono.textContent = (label.trim().charAt(0) || (kind === 'player' ? 'P' : 'Z')).toUpperCase();
+      btn.appendChild(mono);
+    }
+    const plus = document.createElement('span');
+    plus.className = 'eye-avatar-plus';
+    plus.setAttribute('aria-hidden', 'true');
+    plus.textContent = '+';
+    btn.appendChild(plus);
+  };
+
+  refresh();
+  btn.addEventListener('click', () => {
+    triggerHaptic('tap');
+    void pickLocalImageDataUrl(320, 0.82).then((url) => {
+      if (!url) return;
+      if (kind === 'player') setPlayerPortrait(url);
+      else setCharacterPortrait(url);
+      onSwapped();
+    });
+  });
+  return btn;
+}
+
 export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): PlayViewController {
+  const worldId = callbacks.worldId ?? 'default';
+  const mediaInit = getMediaState();
+  const characterTitle = callbacks.characterTitle ?? mediaInit.characterName;
+  const episodeLabel = callbacks.episodeLabel ?? 'EPISODE 01';
+
   const panel = document.createElement('section');
   panel.className = 'eye-play-surface';
   panel.dataset['surface'] = 'play';
   panel.dataset['streaming'] = 'false';
   panel.setAttribute('aria-label', LIFECYCLE_COPY.play_heading);
 
-  // Subtle top reading header (hairline-bottom only, zero chrome clutter)
-  const header = document.createElement('div');
-  header.className = 'eye-play-header';
+  // Standard familiar Liquid Glass top bar with <- Back + Episode + Inspect (…)
+  const header = document.createElement('header');
+  header.className = 'eye-play-header liquid-glass';
 
-  const titleGroup = document.createElement('div');
-  titleGroup.className = 'eye-row eye-row-left';
+  const leftGroup = document.createElement('div');
+  leftGroup.className = 'eye-play-header-left';
 
-  const kicker = document.createElement('span');
-  kicker.className = 'eye-chamber-kicker';
-  kicker.textContent = '00 // CHRONICLE';
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'eye-back-btn liquid-glass';
+  backBtn.setAttribute('aria-label', 'Back to neural hub');
+  backBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Back</span>`;
+  backBtn.addEventListener('click', () => {
+    triggerHaptic('blink');
+    callbacks.onBlinkHome?.();
+  });
+
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'eye-play-title-wrap';
+  const epRow = document.createElement('div');
+  epRow.className = 'eye-ep-row';
+  const epDot = document.createElement('span');
+  epDot.className = 'eye-pinpoint-dot';
+  epDot.setAttribute('aria-hidden', 'true');
+  const epText = document.createElement('span');
+  epText.className = 'eye-chamber-kicker';
+  epText.textContent = episodeLabel;
+  epRow.append(epDot, epText);
+
+  const titleEl = document.createElement('h1');
+  titleEl.className = 'eye-play-title';
+  titleEl.textContent = characterTitle;
+  titleWrap.append(epRow, titleEl);
+
+  leftGroup.append(backBtn, titleWrap);
+
+  const moreBtn = document.createElement('button');
+  moreBtn.type = 'button';
+  moreBtn.className = 'eye-icon-btn liquid-glass';
+  moreBtn.setAttribute('aria-label', 'Inspect episode controls');
+  moreBtn.setAttribute('aria-expanded', 'false');
+  moreBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>`;
+
+  header.append(leftGroup, moreBtn);
+
+  // Collapsed inspect drawer (Dry Run, Replay, Dual-Projection badge, optional Scene Background)
+  const inspectDrawer = document.createElement('div');
+  inspectDrawer.className = 'eye-inspect-drawer liquid-glass';
+  inspectDrawer.hidden = true;
 
   const badge = document.createElement('span');
   badge.className = 'eye-node-chip';
   badge.dataset['role'] = 'dual-projection-badge';
   badge.textContent = formatDualProjectionBadge(null);
 
-  titleGroup.append(kicker, badge);
+  const toolRow = document.createElement('div');
+  toolRow.className = 'eye-row eye-row-left';
 
-  const headerTools = document.createElement('div');
-  headerTools.className = 'eye-row';
-
-  const makeToolBtn = (label: string, onClick: () => void, cls = 'eye-btn eye-btn-ghost'): HTMLButtonElement => {
+  const makeChipBtn = (label: string, fn: () => void): HTMLButtonElement => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = cls;
+    b.className = 'eye-chip-btn';
     b.textContent = label;
     b.addEventListener('click', () => {
       triggerHaptic('tap');
-      onClick();
+      fn();
     });
     return b;
   };
 
-  let toolsExpanded = false;
-  const toolsDrawer = document.createElement('div');
-  toolsDrawer.className = 'eye-row eye-row-left';
-  toolsDrawer.hidden = true;
-
-  const btnDryRun = makeToolBtn(LIFECYCLE_COPY.play_dry_run, () => {
+  const btnDryRun = makeChipBtn(LIFECYCLE_COPY.play_dry_run, () => {
     callbacks.onDryRun(composer.value.trim() || 'Inspect active scene state.');
   });
-  const btnReplay = makeToolBtn(LIFECYCLE_COPY.play_replay_step, callbacks.onReplayStep);
-  const btnReplayReset = makeToolBtn(LIFECYCLE_COPY.play_replay_reset, callbacks.onReplayReset);
-  toolsDrawer.append(btnDryRun, btnReplay, btnReplayReset);
+  const btnReplay = makeChipBtn(LIFECYCLE_COPY.play_replay_step, callbacks.onReplayStep);
+  const btnReplayReset = makeChipBtn(LIFECYCLE_COPY.play_replay_reset, callbacks.onReplayReset);
+  const btnSetBg = makeChipBtn('Scene BG', () => {
+    void pickLocalImageDataUrl(960, 0.78).then((url) => {
+      if (!url) return;
+      setSceneBackground(worldId, url);
+      callbacks.onSceneBgChanged?.(worldId, url);
+      btnClearBg.hidden = false;
+    });
+  });
+  const btnClearBg = makeChipBtn('Clear BG', () => {
+    setSceneBackground(worldId, null);
+    callbacks.onSceneBgChanged?.(worldId, null);
+    btnClearBg.hidden = true;
+  });
+  btnClearBg.hidden = !getSceneBackground(worldId);
 
-  const btnToolsToggle = makeToolBtn('INSPECT', () => {
-    toolsExpanded = !toolsExpanded;
-    toolsDrawer.hidden = !toolsExpanded;
-    btnToolsToggle.dataset['active'] = toolsExpanded ? 'true' : 'false';
+  toolRow.append(btnDryRun, btnReplay, btnReplayReset, btnSetBg, btnClearBg);
+  inspectDrawer.append(badge, toolRow);
+
+  moreBtn.addEventListener('click', () => {
+    triggerHaptic('tap');
+    const next = inspectDrawer.hidden;
+    inspectDrawer.hidden = !next;
+    moreBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+    moreBtn.dataset['active'] = next ? 'true' : 'false';
   });
 
-  if (callbacks.onBlinkHome) {
-    headerTools.appendChild(makeToolBtn('BLINK', callbacks.onBlinkHome));
-  }
-  headerTools.appendChild(btnToolsToggle);
-  header.append(titleGroup, headerTools);
-
-  // Scrollable borderless chronicle reading column with vertical canon hairline
+  // Scrollable reading stream with vertical left connected spine & Zylo Eye-lens edge roll-off
   const scrollArea = document.createElement('div');
-  scrollArea.className = 'eye-play-scroll eye-scroller';
+  scrollArea.className = 'eye-play-scroll eye-scroller scroll-edge-rolloff';
+
+  const outer = document.createElement('div');
+  outer.className = 'eye-chronicle-outer';
+
+  const banner = document.createElement('div');
+  banner.className = 'eye-banner liquid-glass';
+  banner.hidden = true;
 
   const column = document.createElement('div');
   column.className = 'eye-chronicle-column';
   column.setAttribute('role', 'log');
   column.setAttribute('aria-live', 'polite');
 
-  const banner = document.createElement('div');
-  banner.className = 'eye-banner';
-  banner.hidden = true;
+  const spineLine = document.createElement('span');
+  spineLine.className = 'eye-turn-spine';
+  spineLine.setAttribute('aria-hidden', 'true');
+  column.appendChild(spineLine);
 
   const dryRunPre = document.createElement('pre');
   dryRunPre.className = 'eye-payload-preview';
   dryRunPre.hidden = true;
   dryRunPre.setAttribute('aria-label', 'Dry-run outbound payload');
 
-  const addEntryNode = (entry: ChronicleEntryInput): HTMLElement => {
+  const storedEntries: ChronicleEntryInput[] = [];
+  let lastPromptText = 'Continue active scene.';
+
+  const refreshAllAvatars = (): void => {
+    renderEntries();
+  };
+
+  const buildEntryNode = (entry: ChronicleEntryInput, isLatestNarration: boolean): HTMLElement => {
     const wrap = document.createElement('article');
-    wrap.className = 'eye-chronicle-entry';
-    const meta = document.createElement('div');
-    meta.className = 'eye-chronicle-meta';
-    meta.dataset['accent'] = entry.accent ? 'true' : 'false';
-    meta.textContent = entry.meta;
+    wrap.className = `eye-turn-article eye-curve-item kind-${entry.kind ?? 'narration'}`;
+
+    const media = getMediaState();
+    const isInput = entry.kind === 'input';
+    const isSystem = entry.kind === 'system';
+
+    if (!isSystem) {
+      wrap.appendChild(
+        makeAvatarButton(
+          isInput ? 'player' : 'character',
+          entry.speaker ?? (isInput ? media.playerName : characterTitle),
+          refreshAllAvatars,
+        ),
+      );
+    } else {
+      const nodeMark = document.createElement('span');
+      nodeMark.className = 'eye-turn-system-mark';
+      nodeMark.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(nodeMark);
+    }
+
+    const content = document.createElement('div');
+    content.className = 'eye-turn-content';
+
+    const metaRow = document.createElement('header');
+    metaRow.className = 'eye-turn-header';
+
+    const who = document.createElement('div');
+    who.className = 'eye-turn-who';
+    const nameEl = document.createElement('span');
+    nameEl.className = isSystem ? 'eye-chamber-kicker' : 'eye-turn-speaker';
+    nameEl.textContent = isSystem
+      ? entry.meta
+      : entry.speaker ?? (isInput ? media.playerName : characterTitle);
+    who.appendChild(nameEl);
+    if (!isInput && !isSystem) {
+      const dot = document.createElement('span');
+      dot.className = 'eye-pinpoint-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      who.appendChild(dot);
+    }
+
+    const turnTag = document.createElement('span');
+    turnTag.className = 'eye-chronicle-meta';
+    turnTag.dataset['accent'] = entry.accent ? 'true' : 'false';
+    turnTag.textContent = isSystem ? 'LEDGER' : entry.meta;
+    metaRow.append(who, turnTag);
+
     const body = document.createElement('p');
-    body.className =
-      entry.kind === 'input'
-        ? 'eye-chronicle-input-echo'
-        : entry.kind === 'system'
-          ? 'eye-muted'
-          : 'eye-chronicle-prose';
+    body.className = isInput
+      ? 'eye-chronicle-input-echo'
+      : isSystem
+        ? 'eye-muted'
+        : 'eye-chronicle-prose';
     body.textContent = entry.body;
-    wrap.append(meta, body);
-    column.appendChild(wrap);
+
+    content.append(metaRow, body);
+
+    if (isLatestNarration) {
+      const inlineActions = document.createElement('footer');
+      inlineActions.className = 'eye-turn-actions';
+
+      const actContinue = makeChipBtn('Continue', () => {
+        callbacks.onDispatch('Continue the current scene from the last recorded state.');
+      });
+      const actReroll = makeChipBtn('Reroll', () => {
+        callbacks.onDispatch(lastPromptText);
+      });
+      const actEdit = makeChipBtn('Edit', () => {
+        const editor = document.createElement('textarea');
+        editor.className = 'eye-inline-editor';
+        editor.value = body.textContent ?? '';
+        editor.rows = 3;
+        const saveEdit = makeChipBtn('Apply', () => {
+          body.textContent = editor.value;
+          editor.remove();
+          saveEdit.remove();
+          body.hidden = false;
+        });
+        body.hidden = true;
+        content.insertBefore(editor, inlineActions);
+        content.insertBefore(saveEdit, inlineActions);
+        editor.focus();
+      });
+      const actBranch = makeChipBtn('Branch', () => {
+        callbacks.onBranchTurn?.();
+      });
+      inlineActions.append(actContinue, actReroll, actEdit, actBranch);
+      content.appendChild(inlineActions);
+    }
+
+    wrap.appendChild(content);
     return wrap;
   };
 
-  addEntryNode({
+  const renderEntries = (): void => {
+    column.innerHTML = '';
+    column.appendChild(spineLine);
+    let lastNarrIdx = -1;
+    for (let i = storedEntries.length - 1; i >= 0; i--) {
+      if ((storedEntries[i]?.kind ?? 'narration') === 'narration') {
+        lastNarrIdx = i;
+        break;
+      }
+    }
+    storedEntries.forEach((e, idx) => {
+      column.appendChild(buildEntryNode(e, idx === lastNarrIdx));
+    });
+  };
+
+  storedEntries.push({
     meta: 'OBSERVER // STANDBY',
     body: 'Ledger ready. Zero tokens spent. Bind an endpoint under MODELS or run zero-token replay.',
     kind: 'system',
   });
-
-  const outer = document.createElement('div');
-  outer.className = 'eye-chronicle-outer';
+  renderEntries();
 
   const liveStreamWrap = document.createElement('div');
-  liveStreamWrap.className = 'eye-chronicle-entry';
+  liveStreamWrap.className = 'eye-turn-article kind-narration';
   liveStreamWrap.hidden = true;
+  const liveContent = document.createElement('div');
+  liveContent.className = 'eye-turn-content';
   const liveMeta = document.createElement('div');
   liveMeta.className = 'eye-chronicle-meta';
   liveMeta.dataset['accent'] = 'true';
   liveMeta.textContent = 'LIVE // STREAM';
   const liveBody = document.createElement('p');
   liveBody.className = 'eye-chronicle-prose';
-  liveStreamWrap.append(liveMeta, liveBody);
+  liveContent.append(liveMeta, liveBody);
+  liveStreamWrap.append(makeAvatarButton('character', characterTitle, refreshAllAvatars), liveContent);
 
-  toolsDrawer.className = 'eye-row eye-row-left eye-play-tools';
-  outer.append(banner, toolsDrawer, column, liveStreamWrap, dryRunPre);
+  outer.append(banner, inspectDrawer, column, liveStreamWrap, dryRunPre);
   scrollArea.appendChild(outer);
 
-  // Footer: honest white-impulse SSE rail + hairline composer + minimal 5-control dock
+  // Floating Liquid Glass bottom dock: white-impulse rail + composer + slim utility strip
   const footer = document.createElement('footer');
   footer.className = 'eye-play-footer';
 
+  const impulseRow = document.createElement('div');
+  impulseRow.className = 'eye-impulse-row';
   const impulseTrack = document.createElement('div');
   impulseTrack.className = 'eye-impulse-track';
   impulseTrack.setAttribute('aria-hidden', 'true');
@@ -215,35 +439,36 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   impulseBar.className = 'eye-impulse-bar';
   impulseTrack.appendChild(impulseBar);
 
+  const btnAbort = makeChipBtn('Stop', callbacks.onAbort);
+  btnAbort.dataset['role'] = 'abort-stream';
+  btnAbort.disabled = true;
+  btnAbort.hidden = true;
+  impulseRow.append(impulseTrack, btnAbort);
+
   const statusLine = document.createElement('div');
   statusLine.className = 'eye-stream-bar';
   statusLine.setAttribute('role', 'status');
   statusLine.setAttribute('aria-live', 'polite');
-
   const statusText = document.createElement('span');
   statusText.textContent = formatHonestStreamStatus(null);
+  statusLine.appendChild(statusText);
 
-  const btnAbort = makeToolBtn(LIFECYCLE_COPY.play_cancel, callbacks.onAbort, 'eye-btn');
-  btnAbort.dataset['role'] = 'abort-stream';
-  btnAbort.disabled = true;
-  btnAbort.hidden = true;
-
-  statusLine.append(statusText, btnAbort);
-
-  const composerWrap = document.createElement('div');
-  composerWrap.className = 'eye-play-composer-wrap';
+  const composerBar = document.createElement('div');
+  composerBar.className = 'eye-play-composer-wrap liquid-glass liquid-glass-elevated';
 
   const composer = document.createElement('textarea');
   composer.className = 'eye-composer';
   composer.rows = 1;
-  composer.placeholder = 'Enter turn input.';
+  composer.placeholder = 'Message or action...';
   composer.setAttribute('aria-label', LIFECYCLE_COPY.play_composer_label);
 
   const submitCurrent = (): void => {
     const val = composer.value.trim();
     if (!val) return;
     composer.value = '';
-    addEntryNode({ meta: 'INPUT // TURN', body: val, kind: 'input' });
+    lastPromptText = val;
+    storedEntries.push({ meta: 'PLAYER', body: val, kind: 'input' });
+    renderEntries();
     smoothScrollTo(scrollArea, scrollArea.scrollHeight);
     callbacks.onDispatch(val);
   };
@@ -262,19 +487,27 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
     }
   });
 
-  const btnSend = makeToolBtn(LIFECYCLE_COPY.play_send, submitCurrent, 'eye-btn eye-btn-primary');
-  composerWrap.append(composer, btnSend);
+  const btnSend = document.createElement('button');
+  btnSend.type = 'button';
+  btnSend.className = 'eye-send-btn liquid-glass';
+  btnSend.setAttribute('aria-label', LIFECYCLE_COPY.play_send);
+  btnSend.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
+  btnSend.addEventListener('click', () => {
+    triggerHaptic('tap');
+    submitCurrent();
+  });
+  composerBar.append(composer, btnSend);
 
-  // Minimal floating 5-control action dock (Save, Rollback, Model, Close Ep, Harness)
+  // Slim 5-control utility strip matching active_roleplay_turn.html
   const dock = document.createElement('nav');
-  dock.className = 'eye-play-dock';
-  dock.setAttribute('aria-label', 'Session action dock');
+  dock.className = 'eye-play-dock liquid-glass';
+  dock.setAttribute('aria-label', 'Session utilities');
 
-  const mkDockBtn = (label: string, fn?: () => void): HTMLButtonElement => {
+  const mkDockBtn = (label: string, iconPath: string, fn?: () => void): HTMLButtonElement => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'eye-dock-btn';
-    b.textContent = label;
+    b.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${iconPath}</svg><span>${label}</span>`;
     if (fn) {
       b.addEventListener('click', () => {
         triggerHaptic('tap');
@@ -286,28 +519,35 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
     return b;
   };
 
-  const dockSave = mkDockBtn(LIFECYCLE_COPY.hub_bar_save, callbacks.onSave);
-  const dockRollback = mkDockBtn(LIFECYCLE_COPY.hub_bar_rollback, callbacks.onRollback);
-  const dockModel = mkDockBtn('Model Swap', callbacks.onOpenModel);
-  const dockClose = mkDockBtn(LIFECYCLE_COPY.hub_bar_close_episode, callbacks.onCloseEpisode);
-  const dockHarness = mkDockBtn(LIFECYCLE_COPY.hub_bar_pure_harness, callbacks.onTogglePureHarness);
+  const dockSave = mkDockBtn('Save', '<path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/>', callbacks.onSave);
+  const dockRollback = mkDockBtn('Rollback', '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 00-15-6.7L3 13"/>', callbacks.onRollback);
+  const dockModel = mkDockBtn('Model', '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/>', callbacks.onOpenModel);
+  const dockClose = mkDockBtn('Close', '<path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M1 1l22 22"/>', callbacks.onCloseEpisode);
+  const dockHarness = mkDockBtn('Harness', '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>', callbacks.onTogglePureHarness);
   dock.append(dockSave, dockRollback, dockModel, dockClose, dockHarness);
 
-  footer.append(impulseTrack, statusLine, composerWrap, dock);
+  footer.append(impulseRow, statusLine, composerBar, dock);
   panel.append(header, scrollArea, footer);
   host.appendChild(panel);
-  const anim = animateSpringEntrance(panel, { fromY: 14, fromScale: 0.992, durationMs: 340 });
+
+  const anim = animateSpringEntrance(panel, { fromY: 16, fromScale: 0.99, durationMs: 320 });
+  const detachCurve = attachScrollCurvature(scrollArea, {
+    itemSelector: '.eye-curve-item',
+    ...(callbacks.isReducedMotion ? { isReducedMotion: callbacks.isReducedMotion } : {}),
+  });
 
   return {
     setLogText(text: string): void {
       liveStreamWrap.hidden = true;
       liveBody.textContent = '';
-      addEntryNode({ meta: 'CHRONICLE // ACCEPTED', body: text, kind: 'narration', accent: true });
+      storedEntries.push({ meta: 'TURN // ACCEPTED', body: text, kind: 'narration', accent: true });
+      renderEntries();
       smoothScrollTo(scrollArea, scrollArea.scrollHeight);
     },
     appendLogLine(line: string): void {
       if (line.startsWith('[')) {
-        addEntryNode({ meta: 'REPLAY // ZERO-TOKEN', body: line, kind: 'system' });
+        storedEntries.push({ meta: 'REPLAY // ZERO-TOKEN', body: line, kind: 'system' });
+        renderEntries();
       } else {
         liveStreamWrap.hidden = false;
         liveBody.textContent = `${liveBody.textContent}${line}`;
@@ -315,12 +555,14 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
       smoothScrollTo(scrollArea, scrollArea.scrollHeight);
     },
     appendEntry(entry: ChronicleEntryInput): void {
-      addEntryNode(entry);
+      storedEntries.push(entry);
+      renderEntries();
       smoothScrollTo(scrollArea, scrollArea.scrollHeight);
     },
     setEntries(entries: readonly ChronicleEntryInput[]): void {
-      column.innerHTML = '';
-      for (const e of entries) addEntryNode(e);
+      storedEntries.length = 0;
+      storedEntries.push(...entries);
+      renderEntries();
     },
     setStreamState(ev: StreamStateEvent | null): void {
       statusText.textContent = formatHonestStreamStatus(ev);
@@ -377,6 +619,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
       if (refused) banner.textContent = A11Y_COPY.refusal_banner;
     },
     dispose(): void {
+      detachCurve();
       anim.cancel();
       panel.remove();
     },

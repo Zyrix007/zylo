@@ -1,17 +1,15 @@
 /**
- * Phase 1.5 Top-level Eye application shell:
- * Boot Closed Eye (almond SVG seam) -> spring eyelid morph -> Open 3D WebGL2 Fluid Hub
- * -> 3D Bezier portal fly-through + staggered cyan synaptic waves -> borderless Tactical Chamber
- * or Cinematic Chronicle Play Surface (with automatic mobile GPU coexistence throttle).
- *
- * Preserves 100% of M1's real engine/bridge/SSE/replay/lifecycle wiring plus a zero-token
- * Workbench toggle (`?workbench=1` or Command Palette / SETTINGS) for visual inspection.
+ * Phase 1.5 v5 Top-level Eye application shell:
+ * Boot Closed Eye -> spring eyelid morph -> Locked Knotted-Void Hub (`~90%` presence)
+ * -> wire-driven directional motion-blur portal (`280-340ms`) -> Liquid Glass Sheet (`~50%` presence)
+ * or Active Roleplay Turn Surface (`~10%` presence + optional blurred Scene Background)
+ * + Blackout Loading Pulse (UI opacity 0 while dual out-of-focus white knots breathe around cyan pinpoint).
  */
 import { createBaseMap, resolveRulesetManifest, appendOverlayEntry, createCurrentReport } from 'zylo-core';
 import { attachVisualViewportInset, probeEyeHardware } from '../adapters/hardware.js';
 import { EyeSession, type EyeSurfaceId } from '../adapters/engine-session.js';
 import { attachEyeGestures } from '../gestures/gestures.js';
-import { runViewTransition, triggerHaptic } from '../gestures/springs.js';
+import { animateSpringEntrance, runViewTransition, triggerHaptic } from '../gestures/springs.js';
 import { EyeApertureController, EyeSvgController } from '../graphics/eye-svg.js';
 import { EyeFallbackController } from '../graphics/fallback-controller.js';
 import {
@@ -28,10 +26,12 @@ import {
   type VoidNodeLayerController,
 } from './hub.js';
 import { mountLifecycleView, type LifecyclePanelController, type LifecycleTabId } from './lifecycle.js';
+import { getMediaState, getSceneBackground } from './media-slots.js';
 import { LIFECYCLE_COPY, WORKSHOP_BRIDGE_QUIP_POOL } from './observer-copy-b.js';
 import { OBSERVER_CORE_LINES } from './observer-copy.js';
 import { mountOnboardingView } from './onboarding.js';
 import { mountPlayView, type ChronicleEntryInput, type PlayViewController } from './play.js';
+import { buildBlackoutKnotsMarkup } from './vines.js';
 
 const WORKBENCH_CHRONICLE_ENTRIES: readonly ChronicleEntryInput[] = Object.freeze([
   {
@@ -40,20 +40,17 @@ const WORKBENCH_CHRONICLE_ENTRIES: readonly ChronicleEntryInput[] = Object.freez
     kind: 'system',
   },
   {
-    meta: 'TURN 01 // SECTOR ALPHA // BASELINE',
-    body: 'Concrete arches carry the hum of cooling fans. Rain collects in thin black mirrors along the deck grating while the telemetry needle holds steady on the center line.',
-    kind: 'narration',
-    accent: true,
-  },
-  {
-    meta: 'INPUT // TURN 02',
-    body: 'Inspect the relay conduit and record the pressure drift to the overlay ledger.',
+    meta: 'TURN 13',
+    speaker: 'Kai',
+    body: 'I place the unsealed cipher key beside her terminal and wait for the glass shutter to clear.',
     kind: 'input',
   },
   {
-    meta: 'TURN 02 // CANON VERIFIED // LOCAL',
-    body: 'Gauge reading drops by three divisions. The base schematic stays untouched; the drift writes cleanly into the active overlay with a matching receipt timestamp.',
+    meta: 'TURN 14',
+    speaker: 'Lyra Vance',
+    body: 'She sets the slate down without looking up. Outside the curved glass, the relay ring drifts across the meridian in complete silence.',
     kind: 'narration',
+    accent: true,
   },
 ]);
 
@@ -63,7 +60,7 @@ function applyWorkbenchFixture(session: EyeSession): void {
     base_map_id: 'bmap_workbench_preview',
     project_id: session.projectId,
     version: 1,
-    title: 'Neutral Structural Sector',
+    title: 'Meridian Relay',
     created_at: '2026-12-30T00:00:00.000Z',
     nodes: {
       sector_alpha: {
@@ -98,7 +95,7 @@ function applyWorkbenchFixture(session: EyeSession): void {
     new_value: 'drift_logged',
     canon_basis: 'player_divergence',
     epistemic_status: 'confirmed_fact',
-    turn: 1,
+    turn: 14,
     timestamp: '2026-12-30T00:01:00.000Z',
     relevance_reason: 'workbench preview',
   });
@@ -108,7 +105,8 @@ function applyWorkbenchFixture(session: EyeSession): void {
       title: 'Sealed Index',
       blurb: 'Progressive disclosure preview.',
       warning_gates: [
-        { gate_id: 'wb_g1', step_index: 1, title: 'Acknowledge Structural Index', warning: 'Reveal index metadata.' },
+        { gate_id: 'wb_g1', step_index: 1, title: 'Context Integrity', warning: 'Template parity verified.' },
+        { gate_id: 'wb_g2', step_index: 2, title: 'Fallback Quantization', warning: 'Slight prose drift above 24K.' },
       ],
       reveal_rules: [
         {
@@ -124,16 +122,16 @@ function applyWorkbenchFixture(session: EyeSession): void {
   session.baseMap = baseMap;
   session.currentReport = report;
   session.setManifest(manifest);
-  session.currentTurn = 2;
+  session.currentTurn = 14;
   session.upsertCharacter({
-    character_id: 'unit_obs_01',
-    name: 'Station Observer',
+    character_id: 'lyra_vance',
+    name: 'Lyra Vance',
     voice: 'Measured, concise, factual.',
     knowledge_known: ['sector_alpha', 'relay_bay'],
     knowledge_unknown: [],
     imperfection_rules: [],
   });
-  session.setActiveCharacters(['unit_obs_01']);
+  session.setActiveCharacters(['lyra_vance']);
   session.storeBundle.replay.load([
     {
       schema_version: '1.0.0',
@@ -142,14 +140,14 @@ function applyWorkbenchFixture(session: EyeSession): void {
       project_id: session.projectId,
       episode_id: 'ep_wb_01',
       sequence: 1,
-      turn: 1,
+      turn: 14,
       timestamp: '2026-12-30T00:00:00.000Z',
       source: { layer: 'writer' },
       type: 'narration',
       payload: { text: 'Sector Alpha telemetry stabilized. Zero tokens spent.', perspective: 'second' },
     },
   ]);
-  session.saveSnapshot();
+  if (session.snapshots.length === 0) session.saveSnapshot();
 }
 
 export function mountEyeApp(rootEl: HTMLElement): () => void {
@@ -158,7 +156,13 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
 
   const emblemEl = rootEl.querySelector<HTMLElement>('#eye-emblem');
   const viewportEl = rootEl.querySelector<HTMLElement>('#eye-viewport');
+  const sceneBackdrop = rootEl.querySelector<HTMLElement>('#eye-scene-backdrop');
+  const sceneBackdropImg = rootEl.querySelector<HTMLImageElement>('#eye-scene-backdrop-img');
   const apertureLayer = rootEl.querySelector<HTMLElement>('#eye-aperture-layer');
+  const portalStreak = rootEl.querySelector<HTMLElement>('#eye-portal-streak');
+  const blackoutEl = rootEl.querySelector<HTMLElement>('#eye-blackout-pulse');
+  const blackoutKnots = rootEl.querySelector<HTMLElement>('#eye-blackout-knots');
+  const blackoutAbort = rootEl.querySelector<HTMLButtonElement>('#eye-blackout-abort');
   const nodesLayer = rootEl.querySelector<HTMLElement>('#eye-nodes-layer');
   const statusEl = rootEl.querySelector<HTMLElement>('#eye-status-line');
   const toastRail = rootEl.querySelector<HTMLElement>('#eye-toast-rail');
@@ -167,6 +171,10 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
   const homeTrigger = rootEl.querySelector<HTMLButtonElement>('#eye-home-trigger');
   const cmdTrigger = rootEl.querySelector<HTMLButtonElement>('#eye-cmd-trigger');
 
+  if (blackoutKnots) {
+    blackoutKnots.innerHTML = buildBlackoutKnotsMarkup();
+  }
+
   const queryParams =
     typeof globalThis.location !== 'undefined' ? new URLSearchParams(globalThis.location.search) : null;
   const startWorkbench = queryParams?.get('workbench') === '1';
@@ -174,10 +182,14 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
   let session: EyeSession | null = null;
   let activeSurface: EyeSurfaceId = 'onboarding';
   let activeChamber: EyeChamberId = 'play';
+  let activeWorldId = 'bmap_empty_harness';
+  let activeWorldTitle: string | undefined;
   let reducedMotion = hw.reduced_motion;
   let workbenchActive = startWorkbench;
   let disposed = false;
   let streamingActive = false;
+  let blackoutActive = false;
+  let blackoutTimer: number | null = null;
   let unmountSurface: (() => void) | null = null;
   let unmountPalette: (() => void) | null = null;
   let playCtrl: PlayViewController | null = null;
@@ -197,6 +209,45 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
   if (apertureLayer) {
     apertureCtrl = new EyeApertureController(apertureLayer, 0);
   }
+
+  const syncSceneBackdrop = (): void => {
+    if (!sceneBackdrop || !sceneBackdropImg) return;
+    if (activeSurface !== 'play') {
+      sceneBackdrop.hidden = true;
+      return;
+    }
+    const bgUrl = getSceneBackground(activeWorldId) ?? getSceneBackground('default');
+    if (bgUrl) {
+      sceneBackdropImg.src = bgUrl;
+      sceneBackdrop.hidden = false;
+    } else {
+      sceneBackdrop.hidden = true;
+    }
+  };
+
+  const setBlackoutPulse = (active: boolean, opts?: { allowAbort?: boolean; autoCloseMs?: number }): void => {
+    if (blackoutTimer !== null) {
+      globalThis.clearTimeout(blackoutTimer);
+      blackoutTimer = null;
+    }
+    blackoutActive = active;
+    rootEl.dataset['blackout'] = active ? 'true' : 'false';
+    if (blackoutEl) blackoutEl.hidden = !active;
+    if (blackoutAbort) blackoutAbort.hidden = !(active && opts?.allowAbort);
+    if (active && opts?.autoCloseMs) {
+      blackoutTimer = globalThis.setTimeout(() => {
+        setBlackoutPulse(false);
+      }, opts.autoCloseMs);
+    }
+  };
+
+  const firePortalStreak = (): void => {
+    if (!portalStreak || reducedMotion) return;
+    portalStreak.classList.remove('is-active');
+    void portalStreak.offsetWidth;
+    portalStreak.classList.add('is-active');
+    globalThis.setTimeout(() => portalStreak.classList.remove('is-active'), 330);
+  };
 
   const syncRootAttrs = (): void => {
     rootEl.dataset['surface'] = activeSurface;
@@ -222,6 +273,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
       hasSnapshots: (session?.snapshots.length ?? 0) > 0,
       pureHarness: session?.pureHarness ?? true,
     });
+    syncSceneBackdrop();
   };
 
   const setStatus = (line: string, toast = false): void => {
@@ -246,20 +298,81 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
 
   const updateGpuThrottle = (): void => {
     if (!controller) return;
-    // Automatically throttle WebGL2 during Play reading OR active local LLM streaming.
+    // Presence contract: ~90% Hub, ~50% behind translucent sheets, ~10% in PLAY.
     const shouldThrottle = activeSurface === 'play' || streamingActive;
+    const presence =
+      activeSurface === 'play'
+        ? 0.1
+        : activeSurface === 'lifecycle'
+          ? 0.5
+          : 0.9;
+    controller.setPresenceOpacity(presence);
     controller.setLowPower(shouldThrottle);
     syncRootAttrs();
   };
 
-  const openPlaySurface = (): void => {
+  const openSaveExitRitual = (): void => {
+    if (!overlaySlot) return;
+    clearOverlay();
+    if (session) session.saveSnapshot();
+    const wrap = document.createElement('section');
+    wrap.className = 'eye-exit-ritual';
+    wrap.setAttribute('aria-label', 'Save and exit confirmation');
+    const seam = document.createElement('span');
+    seam.className = 'eye-exit-seam';
+    seam.setAttribute('aria-hidden', 'true');
+    const msg = document.createElement('p');
+    msg.className = 'eye-exit-copy';
+    msg.textContent = `${LIFECYCLE_COPY.save_exit_line_1} ${LIFECYCLE_COPY.save_exit_line_2}`;
+    const resumeBtn = document.createElement('button');
+    resumeBtn.type = 'button';
+    resumeBtn.className = 'eye-btn liquid-glass';
+    resumeBtn.textContent = 'Resume';
+    resumeBtn.addEventListener('click', () => {
+      triggerHaptic('blink');
+      blinkHome();
+    });
+    wrap.append(seam, msg, resumeBtn);
+    overlaySlot.appendChild(wrap);
+    const anim = animateSpringEntrance(wrap, { fromY: 8, fromScale: 0.99, durationMs: 320 });
+    unmountSurface = () => {
+      anim.cancel();
+      wrap.remove();
+    };
+    activeSurface = 'lifecycle';
+    updateGpuThrottle();
+    controller?.setPresenceOpacity(0.18);
+  };
+
+  const openPlaySurface = (worldId?: string, worldTitle?: string): void => {
     if (!overlaySlot || !session) return;
+    if (worldId) activeWorldId = worldId;
+    else activeWorldId = session.baseMap.base_map_id;
+    activeWorldTitle = worldTitle;
     activeSurface = 'play';
     activeChamber = 'play';
     clearOverlay();
     updateGpuThrottle();
 
+    const activeChar =
+      session.characterRegistry.characters.find((c) => session!.activeCharacterIds.includes(c.character_id)) ??
+      session.characterRegistry.characters[0];
+
     playCtrl = mountPlayView(overlaySlot, {
+      worldId: activeWorldId,
+      episodeLabel: `EPISODE ${String(Math.max(1, session.currentTurn || 1)).padStart(2, '0')}`,
+      characterTitle: activeChar?.name ?? activeWorldTitle ?? getMediaState().characterName,
+      isReducedMotion: () => reducedMotion,
+      onSceneBgChanged: () => syncSceneBackdrop(),
+      onBranchTurn: () => {
+        try {
+          const id = `fork_${session!.forks.length + 1}`;
+          session!.createWhatIfFork(id, session!.currentTurn);
+          setStatus(`Fork ${id} created. Parent preserved.`, true);
+        } catch (err) {
+          setStatus(err instanceof Error ? err.message : String(err), true);
+        }
+      },
       onDispatch: (promptText) => {
         if (!session?.lastProbe || session.lastProbe.status !== 'hired') {
           playCtrl?.appendEntry({
@@ -279,6 +392,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
           streamingActive = true;
           updateGpuThrottle();
           controller?.setStreamState({ loading: true, errorMode: false });
+          setBlackoutPulse(true, { allowAbort: true });
           const res = await session!.runLiveStreamTurn({
             url,
             runtime: session!.lastProbe!.runtime,
@@ -286,15 +400,21 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
             promptText,
             onState: (ev) => {
               playCtrl?.setStreamState(ev);
+              const waiting = ev.phase === 'connecting' || ev.phase === 'prefill';
+              setBlackoutPulse(waiting, { allowAbort: waiting });
               controller?.setStreamState({
-                loading: ev.phase === 'connecting' || ev.phase === 'prefill',
+                loading: waiting,
                 thinking: ev.phase === 'thinking',
                 errorMode: ev.phase === 'error',
               });
             },
-            onVisibleDelta: (delta) => playCtrl?.appendLogLine(delta),
+            onVisibleDelta: (delta) => {
+              if (blackoutActive) setBlackoutPulse(false);
+              playCtrl?.appendLogLine(delta);
+            },
           });
           streamingActive = false;
+          setBlackoutPulse(false);
           controller?.setStreamState({ loading: false, thinking: false, errorMode: !res.ok });
           updateGpuThrottle();
           if (!res.ok) {
@@ -308,6 +428,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
       onAbort: () => {
         if (session?.cancelActiveStream()) {
           streamingActive = false;
+          setBlackoutPulse(false);
           updateGpuThrottle();
           setStatus(OBSERVER_CORE_LINES.stream_aborted, true);
         }
@@ -400,6 +521,12 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
         onStateChanged: (line) => setStatus(line, true),
         onProviderTierChanged: () => syncRootAttrs(),
         onBlinkHome: () => blinkHome(),
+        onOpenCommandPalette: () => toggleCommandPalette(),
+        onOpenPlayWorld: (wid, title) => openPlaySurface(wid, title),
+        onSceneBgChanged: () => syncSceneBackdrop(),
+        onPreviewBlackout: () => setBlackoutPulse(true, { allowAbort: false, autoCloseMs: 2200 }),
+        onOpenSaveExitRitual: () => openSaveExitRitual(),
+        isReducedMotion: () => reducedMotion,
         onTogglePlainText: () => {
           if (!controller) return;
           controller.setPreference(controller.currentPreference === 'plain_text' ? 'auto' : 'plain_text');
@@ -476,6 +603,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
           pureHarness: session?.pureHarness ?? true,
           workbenchActive,
           avgFrameMs: controller?.frameStats.avgFrameMs ?? 0,
+          avgRafMs: controller?.frameStats.avgRafMs ?? 0,
           framesRendered: controller?.frameStats.frames ?? 0,
           vectorBackend: session?.storeBundle.vector_backend ?? 'memory',
         }),
@@ -486,10 +614,10 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
 
   const blinkHome = (): void => {
     closePalette();
-    if (activeSurface === 'onboarding') {
-      return;
-    }
+    setBlackoutPulse(false);
+    if (activeSurface === 'onboarding') return;
     triggerHaptic('blink');
+    firePortalStreak();
     controller?.resetPortalCamera();
     controller?.setApertureTarget(1);
     void runViewTransition(() => {
@@ -515,6 +643,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     };
 
     if (activeSurface === 'hub' && controller && controller.mode !== 'plain_text' && !reducedMotion) {
+      firePortalStreak();
       setStatus(`Entering ${chamber.toUpperCase()}.`);
       controller.flyThroughToNode(nodeId, mountTarget);
     } else {
@@ -526,6 +655,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     if (!overlaySlot || !session) return;
     activeSurface = 'onboarding';
     clearOverlay();
+    controller?.setPresenceOpacity(0.9);
     controller?.setLowPower(false);
     controller?.setApertureTarget(0);
     apertureCtrl?.setOpen(0);
@@ -543,8 +673,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
         );
         activeSurface = 'hub';
         clearOverlay();
-        syncRootAttrs();
-        // Critically damped spring morph parts the almond eyelids to reveal the live 3D neural field.
+        updateGpuThrottle();
         controller?.setApertureTarget(1);
         controller?.fireSynapticWave('hub');
       },
@@ -561,11 +690,21 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     const actions: CommandPaletteAction[] = [
       { id: 'hub', label: 'Blink Home // Neural Hub', shortcut: 'ESC', run: () => blinkHome() },
       { id: 'play', label: 'Enter PLAY Chronicle', shortcut: '1', run: () => enterNodePortal('hub') },
-      { id: 'worlds', label: 'Open WORLDS Ledger', shortcut: '2', run: () => enterNodePortal('worlds') },
+      { id: 'worlds', label: 'Open WORLDS Gallery', shortcut: '2', run: () => enterNodePortal('worlds') },
       { id: 'characters', label: 'Open CHARACTERS Cast', shortcut: '3', run: () => enterNodePortal('characters') },
       { id: 'models', label: 'Open MODELS Endpoint', shortcut: '4', run: () => enterNodePortal('bridge') },
       { id: 'memory', label: 'Open MEMORY Snapshots', shortcut: '5', run: () => enterNodePortal('replay') },
       { id: 'settings', label: 'Open SETTINGS Controls', shortcut: '6', run: () => enterNodePortal('settings') },
+      {
+        id: 'blackout',
+        label: 'Preview Blackout Loading Pulse',
+        run: () => setBlackoutPulse(true, { allowAbort: false, autoCloseMs: 2200 }),
+      },
+      {
+        id: 'exit_ritual',
+        label: 'Save & Exit Ritual',
+        run: () => openSaveExitRitual(),
+      },
       {
         id: 'workbench',
         label: workbenchActive ? 'Workbench Preview: Active (Clear)' : 'Load Workbench Preview (0 Tokens)',
@@ -631,8 +770,15 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
         apertureCtrl?.setOpen(amt);
         rootEl.dataset['apertureOpen'] = amt >= 0.85 ? 'true' : 'false';
       },
+      onParallaxUpdate: (px, py) => {
+        rootEl.style.setProperty('--eye-parallax-x', px.toFixed(3));
+        rootEl.style.setProperty('--eye-parallax-y', py.toFixed(3));
+      },
       onProjectedNodes: (nodes) => {
-        voidNodesCtrl?.updateProjected(nodes, controller?.currentState.hoveredNodeId ?? controller?.currentState.activeNodeId ?? null);
+        voidNodesCtrl?.updateProjected(
+          nodes,
+          controller?.currentState.hoveredNodeId ?? controller?.currentState.activeNodeId ?? null,
+        );
       },
       onNodeSelect: (nodeId) => enterNodePortal(nodeId),
     });
@@ -651,7 +797,8 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
       }
     },
     onBlink: () => {
-      if (unmountPalette) closePalette();
+      if (blackoutActive) setBlackoutPulse(false);
+      else if (unmountPalette) closePalette();
       else if (activeSurface !== 'hub' && activeSurface !== 'onboarding') blinkHome();
     },
     onCommandPalette: () => toggleCommandPalette(),
@@ -671,8 +818,16 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     if (activeSurface !== 'onboarding') blinkHome();
   };
   const onCmdClick = (): void => toggleCommandPalette();
+  const onBlackoutAbort = (): void => {
+    session?.cancelActiveStream();
+    streamingActive = false;
+    setBlackoutPulse(false);
+    updateGpuThrottle();
+    setStatus(OBSERVER_CORE_LINES.stream_aborted, true);
+  };
   homeTrigger?.addEventListener('click', onHomeClick);
   cmdTrigger?.addEventListener('click', onCmdClick);
+  blackoutAbort?.addEventListener('click', onBlackoutAbort);
 
   const preferredVec = hw.indexeddb ? 'indexeddb' : hw.opfs ? 'opfs' : 'memory';
   void EyeSession.create({ preferredVectorBackend: preferredVec }).then((created) => {
@@ -687,8 +842,8 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
       activeSurface = 'hub';
       controller?.setApertureTarget(1);
       apertureCtrl?.setOpen(1);
+      updateGpuThrottle();
       setStatus('Workbench active. Zero tokens spent.');
-      syncRootAttrs();
     } else {
       openOnboarding();
     }
@@ -696,9 +851,11 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
 
   return () => {
     disposed = true;
+    if (blackoutTimer !== null) globalThis.clearTimeout(blackoutTimer);
     closePalette();
     homeTrigger?.removeEventListener('click', onHomeClick);
     cmdTrigger?.removeEventListener('click', onCmdClick);
+    blackoutAbort?.removeEventListener('click', onBlackoutAbort);
     detachGestures();
     clearOverlay();
     voidNodesCtrl?.dispose();

@@ -17,12 +17,12 @@ export interface SpringState {
 export const EYE_SPRINGS = Object.freeze({
   /** Eyelid aperture parting on boot -> open 3D hub. */
   aperture: Object.freeze({ stiffness: 120, damping: 22, mass: 1 } satisfies SpringConfig),
-  /** Tactical HUD sheet settle. */
+  /** Tactical Liquid Glass sheet settle. */
   sheet: Object.freeze({ stiffness: 280, damping: 32, mass: 1 } satisfies SpringConfig),
   /** Node hover / active reticle snap. */
   reticle: Object.freeze({ stiffness: 360, damping: 34, mass: 1 } satisfies SpringConfig),
   /** Camera pointer/gyro parallax follow. */
-  parallax: Object.freeze({ stiffness: 90, damping: 18, mass: 1 } satisfies SpringConfig),
+  parallax: Object.freeze({ stiffness: 92, damping: 18, mass: 1 } satisfies SpringConfig),
 });
 
 /**
@@ -88,8 +88,7 @@ export interface SpringAnimationHandle {
 
 /**
  * Animates a DOM element with WAAPI spring-sampled transforms/opacity.
- * Under reduced motion, snaps immediately or performs a brief opacity cross-fade
- * so final state is always guaranteed visible.
+ * Under reduced motion, snaps or performs a brief opacity cross-fade.
  */
 export function animateSpringEntrance(
   el: HTMLElement,
@@ -119,7 +118,7 @@ export function animateSpringEntrance(
 
   const fromY = opts?.fromY ?? 18;
   const fromScale = opts?.fromScale ?? 0.975;
-  const durationMs = opts?.durationMs ?? 380;
+  const durationMs = opts?.durationMs ?? 320;
   const stops = sampleSpringProgress(opts?.config ?? EYE_SPRINGS.sheet, 16);
   const keyframes: Keyframe[] = stops.map((p, idx) => {
     const offset = idx / (stops.length - 1);
@@ -166,16 +165,16 @@ export function runViewTransition(update: () => void, reducedMotion?: boolean): 
 }
 
 /**
- * Subtle Vibration API micro-haptics (no-op on unsupported desktop / SSR).
+ * Subtle Vibration API micro-haptics (8ms tap standard per Phase 1.5 v5).
  */
 export function triggerHaptic(kind: 'tap' | 'portal' | 'blink' | 'warn' = 'tap'): void {
   const nav = globalThis.navigator as { vibrate?: (pattern: number | number[]) => boolean } | undefined;
   if (!nav || typeof nav.vibrate !== 'function') return;
   try {
-    if (kind === 'tap') nav.vibrate(7);
-    else if (kind === 'portal') nav.vibrate([8, 22, 12]);
-    else if (kind === 'blink') nav.vibrate(11);
-    else nav.vibrate([16, 30, 16]);
+    if (kind === 'tap') nav.vibrate(8);
+    else if (kind === 'portal') nav.vibrate([8, 20, 10]);
+    else if (kind === 'blink') nav.vibrate(10);
+    else nav.vibrate([14, 28, 14]);
   } catch {
     // Ignore permission or browser policy blocks silently.
   }
@@ -191,4 +190,119 @@ export function smoothScrollTo(el: HTMLElement, top: number, reducedMotion?: boo
   } else {
     el.scrollTop = top;
   }
+}
+
+/**
+ * Attaches Zylo Eye-lens edge curvature roll-off (`perspective(900px) rotateX(+-6deg) scale(0.96)`)
+ * and velocity-clamped optical scroll motion blur to any scrollable container.
+ */
+export function attachScrollCurvature(
+  scroller: HTMLElement,
+  opts?: {
+    readonly itemSelector?: string;
+    readonly isReducedMotion?: () => boolean;
+    readonly maxDeg?: number;
+    readonly maxBlurPx?: number;
+  },
+): () => void {
+  const selector = opts?.itemSelector ?? '.eye-curve-item';
+  const maxDeg = opts?.maxDeg ?? 6;
+  const maxBlur = opts?.maxBlurPx ?? 2.0;
+
+  let lastTop = scroller.scrollTop;
+  let lastTs = typeof performance !== 'undefined' ? performance.now() : 0;
+  let currentBlur = 0;
+  let rafId: number | null = null;
+  let decayRaf: number | null = null;
+  let disposed = false;
+
+  const isReduced = (): boolean => (opts?.isReducedMotion ? opts.isReducedMotion() : prefersReducedMotion());
+
+  const applyCurve = (): void => {
+    rafId = null;
+    if (disposed) return;
+    const reduced = isReduced();
+    const items = scroller.querySelectorAll<HTMLElement>(selector);
+    if (reduced) {
+      scroller.style.setProperty('--eye-scroll-blur', '0px');
+      items.forEach((item) => {
+        item.style.removeProperty('transform');
+        item.style.removeProperty('opacity');
+      });
+      return;
+    }
+
+    const rect = scroller.getBoundingClientRect();
+    const vh = Math.max(1, rect.height);
+    const center = rect.top + vh * 0.5;
+    items.forEach((item) => {
+      const ir = item.getBoundingClientRect();
+      const ic = ir.top + ir.height * 0.5;
+      const norm = Math.max(-1, Math.min(1, (ic - center) / (vh * 0.54)));
+      const absN = Math.abs(norm);
+      if (absN > 0.58) {
+        const edge = (absN - 0.58) / 0.42;
+        const deg = -norm * edge * maxDeg;
+        const scale = 1 - edge * 0.04;
+        const op = 1 - edge * 0.14;
+        item.style.transform = `perspective(900px) rotateX(${deg.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+        item.style.opacity = op.toFixed(3);
+      } else {
+        item.style.removeProperty('transform');
+        item.style.removeProperty('opacity');
+      }
+    });
+  };
+
+  const decayBlur = (): void => {
+    decayRaf = null;
+    if (disposed) return;
+    if (isReduced() || currentBlur < 0.06) {
+      currentBlur = 0;
+      scroller.style.setProperty('--eye-scroll-blur', '0px');
+      return;
+    }
+    currentBlur *= 0.78;
+    scroller.style.setProperty('--eye-scroll-blur', `${currentBlur.toFixed(2)}px`);
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      decayRaf = globalThis.requestAnimationFrame(decayBlur);
+    }
+  };
+
+  const onScroll = (): void => {
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    const dt = Math.max(8, now - lastTs);
+    const delta = Math.abs(scroller.scrollTop - lastTop);
+    lastTop = scroller.scrollTop;
+    lastTs = now;
+
+    if (!isReduced()) {
+      const vel = delta / dt;
+      const targetBlur = Math.min(maxBlur, Math.max(0, (vel - 0.55) * 0.9));
+      currentBlur = Math.max(currentBlur * 0.85, targetBlur);
+      scroller.style.setProperty('--eye-scroll-blur', `${currentBlur.toFixed(2)}px`);
+      if (decayRaf === null && currentBlur > 0.08 && typeof globalThis.requestAnimationFrame === 'function') {
+        decayRaf = globalThis.requestAnimationFrame(decayBlur);
+      }
+    }
+
+    if (rafId === null && typeof globalThis.requestAnimationFrame === 'function') {
+      rafId = globalThis.requestAnimationFrame(applyCurve);
+    }
+  };
+
+  scroller.addEventListener('scroll', onScroll, { passive: true });
+  applyCurve();
+
+  return () => {
+    disposed = true;
+    scroller.removeEventListener('scroll', onScroll);
+    if (rafId !== null && typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(rafId);
+    }
+    if (decayRaf !== null && typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(decayRaf);
+    }
+    scroller.style.setProperty('--eye-scroll-blur', '0px');
+  };
 }

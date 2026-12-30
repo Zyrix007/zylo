@@ -1,0 +1,56 @@
+{
+  "status": "PASS",
+  "honest_status": "ON_DEVICE_ANDROID_TERMUX_RECORDED",
+  "on_device_verified": true,
+  "mode": "real_endpoint",
+  "turns_requested": 20,
+  "turns_completed": 20,
+  "turns_failed": 0,
+  "last_completed_turn": 20,
+  "resumed_from_turn": null,
+  "resume_count": 0,
+  "checkpoint_dir": "/data/data/com.termux/files/home/zylo/soak-20.json.state",
+  "api_calls": 0,
+  "base_map_immutable": true,
+  "observer_violations": 0,
+  "canon_violations_rejected": 0,
+  "thinking_blocks_observed": false,
+  "thinking_blocks_stripped": 0,
+  "thinking_chars_stripped": 0,
+  "rate_limit_429_count": 0,
+  "total_tokens_used": 56731,
+  "latency_ms": {
+    "min": 29482,
+    "p50": 44080,
+    "p95": 62145,
+    "max": 89244,
+    "mean": 47486.15
+  },
+  "memory_rss_mb": {
+    "start": 67.02,
+    "peak": 67.02,
+    "end": 29.61,
+    "delta": -37.41
+  },
+  "thermal": {
+    "start_max_c": null,
+    "peak_max_c": null,
+    "end_max_c": null,
+    "zones_sampled": 0
+  },
+  "environment": {
+    "node_version": "v26.15.1",
+    "platform": "android",
+    "arch": "arm64",
+    "is_android_termux": true,
+    "base_url": "http://127.0.0.1:8000/v1",
+    "model": "Gemma-4-E4B-it",
+    "timeout_ms": 240000,
+    "thinking_params_sent": false
+  },
+  "open_questions": [],
+  "caveats": [
+    "WebView/Doze foreground-service soak is tracked separately in M2 (T5); CLI soak does not substitute for WebView lifecycle testing."
+  ],
+  "errors": []
+}

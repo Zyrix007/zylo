@@ -147,6 +147,8 @@ export function createDevServer(options = {}) {
   const proxyTarget = options.proxyTarget ?? null;
   return http.createServer((req, res) => {
     const reqUrl = req.url ?? '/';
+    const urlPath = reqUrl.split('?')[0] ?? '/';
+    const querySuffix = reqUrl.includes('?') ? reqUrl.slice(reqUrl.indexOf('?')) : '';
     if (reqUrl === '/proxy' || reqUrl.startsWith('/proxy/')) {
       if (!proxyTarget) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -157,7 +159,17 @@ export function createDevServer(options = {}) {
       return;
     }
 
-    const filePath = safeResolveRepoPath(reqUrl);
+    if (urlPath === '/' || urlPath === '/apps/eye') {
+      res.writeHead(302, {
+        Location: `/apps/eye/${querySuffix}`,
+        'Cache-Control': 'no-store',
+      });
+      res.end();
+      return;
+    }
+
+    const mappedUrl = urlPath === '/apps/eye/' ? '/apps/eye/index.html' : reqUrl;
+    const filePath = safeResolveRepoPath(mappedUrl);
     if (!filePath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not found.\n');

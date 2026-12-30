@@ -4,11 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* http://[::1]:* ws://127.0.0.1:* ws://localhost:* ws://[::1]:*; img-src 'self' data:;"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; img-src 'self' data:;"
     />
     <title>Zylo — The Eye</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Cpath d='M3 16 Q16 5 29 16 Q16 27 3 16 Z' fill='none' stroke='%23e5e7eb' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%2300e5ff'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./styles/design-tokens.css" />
     <link rel="stylesheet" href="./styles/eye.css" />
     <script type="importmap">
       {
@@ -20,32 +23,60 @@
     </script>
   </head>
   <body>
-    <main id="eye-root" class="eye-shell" aria-label="Zylo Eye Harness">
-      <header class="eye-hud-top">
-        <div class="eye-brand-lockup">
-          <div id="eye-emblem" class="eye-emblem" aria-hidden="true"></div>
-          <div class="eye-brand-meta">
+    <a href="#eye-main-target" class="eye-skip-link">Skip to active surface</a>
+
+    <main id="eye-root" class="eye-shell" data-surface="onboarding" aria-label="Zylo Eye Harness">
+      <!-- Live 3D WebGL2 / Canvas2D / Plain-Text stage (100% viewport AMOLED #000000) -->
+      <section id="eye-viewport" class="eye-viewport" aria-label="Neural topology viewport"></section>
+
+      <!-- Full-screen almond eyelid SVG aperture mask (boot seam -> spring morph -> peripheral vignette) -->
+      <div id="eye-aperture-layer" class="eye-aperture-layer" aria-hidden="true"></div>
+
+      <!-- Projected 1+5 diegetic hollow void-ring DOM hit-targets (>=56px, circles ARE the menus) -->
+      <nav id="eye-nodes-layer" class="eye-nodes-layer" aria-label="Primary neural nodes"></nav>
+
+      <!-- Whisper-quiet corner HUD (zero permanent top/bottom button walls, zero overlap) -->
+      <header class="eye-hud-corners">
+        <button
+          id="eye-home-trigger"
+          type="button"
+          class="eye-corner-brand"
+          aria-label="Blink home to neural hub"
+        >
+          <span id="eye-emblem" class="eye-emblem" aria-hidden="true"></span>
+          <span class="eye-brand-meta">
             <span class="eye-wordmark">ZYLO</span>
             <span id="eye-status-line" class="eye-status-text" role="status" aria-live="polite">
               Zylo is watching.
             </span>
-          </div>
-        </div>
-        <div id="eye-nav-slot" class="eye-controls"></div>
+          </span>
+        </button>
+
+        <button
+          id="eye-cmd-trigger"
+          type="button"
+          class="eye-corner-cmd"
+          aria-label="Open command palette"
+          aria-keyshortcuts="Control+k /"
+        >
+          <span class="eye-cmd-label">CMD</span>
+          <span class="eye-cmd-key">K</span>
+        </button>
       </header>
 
-      <div class="eye-stage">
-        <section id="eye-viewport" class="eye-viewport" aria-label="Neural topology viewport"></section>
-        <div id="eye-overlay-slot" class="eye-overlay-slot"></div>
+      <!-- Auto-dismissing Observer telemetry rail (replaces pinned debug footer) -->
+      <div id="eye-toast-rail" class="eye-toast-rail" role="status" aria-live="polite"></div>
+
+      <!-- Active borderless tactical chamber / onboarding / chronicle overlay -->
+      <div id="eye-overlay-slot" class="eye-overlay-slot">
+        <div id="eye-main-target" tabindex="-1"></div>
       </div>
 
-      <footer class="eye-hud-bottom">
-        <div id="eye-bottom-slot" class="eye-bottom-slot"></div>
-        <div class="eye-footer-meta">
-          <span id="eye-telemetry" class="eye-telemetry">surface=onboarding | mode=pending</span>
-          <span class="eye-ledger-line">Nobody else sees these worlds. Only you, and the ledger.</span>
-        </div>
-      </footer>
+      <!-- Minimal Command Palette slot -->
+      <div id="eye-palette-slot" class="eye-palette-slot"></div>
+
+      <!-- Subtle procedural SVG grain veil (zero external assets, pointer-events: none) -->
+      <div class="eye-grain" aria-hidden="true"></div>
     </main>
 
     <script type="module">

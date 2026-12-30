@@ -1,5 +1,5 @@
 /**
- * Public barrel export for `apps/eye/` ("The Eye" Web UI harness — Lane A + Lane B).
+ * Public barrel export for `apps/eye/` ("The Eye" — Phase 1.5 3D Game Diegetic HUD).
  */
 export * from './ui/observer-copy.js';
 export * from './ui/observer-copy-b.js';
@@ -14,8 +14,11 @@ export * from './adapters/hardware.js';
 export * from './adapters/renderer-ipc.js';
 export * from './adapters/byom-probe.js';
 export * from './adapters/engine-session.js';
+export * from './gestures/index.js';
+export * from './graphics/math3d.js';
 export * from './graphics/topology.js';
 export * from './graphics/eye-svg.js';
+export * from './graphics/webgl2-shaders.js';
 export * from './graphics/webgl2-filaments.js';
 export * from './graphics/canvas2d-filaments.js';
 export * from './graphics/plain-text-view.js';

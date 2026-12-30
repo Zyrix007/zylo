@@ -1,15 +1,21 @@
 /**
- * Hand-written Canvas2D fallback renderer mirroring `webgl2-filaments.ts` identically
- * (void black circles, bundled orbital filament membranes, white-impulse loading pulse,
- * cyan active-only chips, dimmed-wire error mode, >=56px touch hit-boxes).
+ * Hand-written Canvas2D 3D emissive fallback renderer mirroring `webgl2-filaments.ts`
+ * (shared 4x4 perspective camera, curl-noise liquid flow, hollow pitch-black void cavities,
+ * additive emissive glow, staggered cyan synaptic waves, GPU low-power throttle).
  */
 import {
+  buildEyeCamera,
+  buildViewProjMatrix,
+  projectPoint3D,
+  sampleLiquidCurlOffset,
+} from './math3d.js';
+import {
   EYE_PALETTE,
+  buildNodeMembraneRing3D,
+  buildTopology3DFilaments,
+  getNodeWorldPos,
   hitTestNode,
-  projectFilaments,
-  projectNodes,
-  sampleImpulsePoint,
-  sampleNodeMembraneRing,
+  projectNodes3D,
   type EyeRenderState,
   type ProjectedNode,
   type TopologyGraph,
@@ -23,7 +29,8 @@ export function createCanvas2dRenderer(
 ): EyeRendererInstance {
   const canvas = document.createElement('canvas');
   canvas.className = 'eye-surface-canvas';
-  canvas.setAttribute('aria-label', 'Zylo neural topology canvas (Canvas2D)');
+  canvas.setAttribute('aria-label', 'Zylo neural topology canvas (Canvas2D fallback)');
+  canvas.setAttribute('data-renderer', 'canvas2d');
   host.appendChild(canvas);
 
   const ctx = canvas.getContext('2d');
@@ -33,12 +40,12 @@ export function createCanvas2dRenderer(
   }
 
   let lastNodes: ProjectedNode[] = [];
+  let cachedStrands: ReturnType<typeof buildTopology3DFilaments> | null = null;
+  let lastStrandKey = '';
 
   const handlePointer = (ev: PointerEvent): void => {
     const rect = canvas.getBoundingClientRect();
-    const x = ev.clientX - rect.left;
-    const y = ev.clientY - rect.top;
-    const hit = hitTestNode(lastNodes, x, y);
+    const hit = hitTestNode(lastNodes, ev.clientX - rect.left, ev.clientY - rect.top);
     if (hit) callbacks.onNodeSelect(hit.node.id);
   };
 
@@ -50,99 +57,143 @@ export function createCanvas2dRenderer(
       const rect = host.getBoundingClientRect();
       const width = Math.max(120, Math.round(rect.width || host.clientWidth || 640));
       const height = Math.max(120, Math.round(rect.height || host.clientHeight || 400));
-      const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+      const dpr = state.lowPower ? 1 : Math.min(2, globalThis.devicePixelRatio || 1);
       if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
       }
 
+      const key = `${width < height ? 'P' : 'L'}`;
+      if (!cachedStrands || key !== lastStrandKey) {
+        cachedStrands = buildTopology3DFilaments(graph, width, height);
+        lastStrandKey = key;
+      }
+
+      const { nodes, viewProj } = projectNodes3D(graph, width, height, state);
+      lastNodes = nodes;
+      callbacks.onProjectedNodes?.(nodes, width, height);
+
+      // Build camera again only for portal-relative fade awareness.
+      const focusId = state.hoveredNodeId ?? state.activeNodeId ?? state.portalNodeId ?? null;
+      const timeSec = state.paused ? 0 : state.timeSec ?? state.pulsePhase * 12;
+      const flowAmp = state.paused ? 0 : state.lowPower ? 0.008 : 0.017;
+      const globalAlpha = state.lowPower ? 0.14 : Math.max(0.06, Math.min(1, state.apertureOpen ?? 1));
+      const waveProg = state.waveProgress ?? -1;
+
       ctx.save();
       ctx.scale(dpr, dpr);
       ctx.fillStyle = EYE_PALETTE.void;
       ctx.fillRect(0, 0, width, height);
+      ctx.globalAlpha = globalAlpha;
+      ctx.globalCompositeOperation = 'lighter';
 
-      const projected = projectNodes(graph, width, height, state.activeNodeId, state.zoom);
-      lastNodes = projected;
-      const filaments = projectFilaments(graph, projected, state.activeNodeId);
+      // Keep camera call tree clean if viewProj unused edge check runs.
+      void buildEyeCamera;
+      void buildViewProjMatrix;
+      void getNodeWorldPos;
 
-      // Draw curved filament bundles.
-      for (const fil of filaments) {
-        if (fil.points.length < 2) continue;
+      for (const st of cachedStrands) {
+        if (st.points.length < 2) continue;
+        const active = focusId !== null && (st.fromId === focusId || st.toId === focusId) && !st.isAmbientTendril;
         ctx.beginPath();
-        const first = fil.points[0]!;
-        ctx.moveTo(first.x, first.y);
-        for (let i = 1; i < fil.points.length; i++) {
-          const p = fil.points[i]!;
-          ctx.lineTo(p.x, p.y);
+        let moved = false;
+        for (let i = 0; i < st.points.length; i++) {
+          const baseP = st.points[i]!;
+          const off = flowAmp > 0 ? sampleLiquidCurlOffset(baseP, timeSec, flowAmp) : { x: 0, y: 0, z: 0 };
+          const pr = projectPoint3D(
+            { x: baseP.x + off.x, y: baseP.y + off.y, z: baseP.z + off.z },
+            viewProj,
+            width,
+            height,
+          );
+          if (!pr.visible) continue;
+          if (!moved) {
+            ctx.moveTo(pr.x, pr.y);
+            moved = true;
+          } else {
+            ctx.lineTo(pr.x, pr.y);
+          }
         }
-        ctx.lineWidth = fil.active ? 1.15 : 0.7;
+        if (!moved) continue;
+        ctx.lineWidth = active ? 1.25 : st.isAmbientTendril ? 0.55 : 0.78;
         ctx.strokeStyle = state.errorMode
-          ? 'rgba(74, 74, 74, 0.35)'
-          : fil.active
-            ? 'rgba(232, 232, 232, 0.65)'
-            : 'rgba(138, 138, 138, 0.28)';
+          ? 'rgba(74, 78, 87, 0.28)'
+          : active
+            ? 'rgba(0, 229, 255, 0.55)'
+            : st.isAmbientTendril
+              ? 'rgba(229, 231, 235, 0.14)'
+              : 'rgba(229, 231, 235, 0.30)';
         ctx.stroke();
 
-        // Honest white-impulse pulse traveling along active/loading wires.
-        if (!state.errorMode && (state.loading || state.thinking || fil.active)) {
-          const p = sampleImpulsePoint(fil.points, state.pulsePhase + fil.strandIndex * 0.14);
-          if (p) {
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, fil.active ? 2.6 : 1.9, 0, Math.PI * 2);
-            ctx.fillStyle = fil.active && !state.loading ? EYE_PALETTE.cyanActive : EYE_PALETTE.wireBright;
-            ctx.fill();
+        // Traveling synaptic impulse dot.
+        if (!state.errorMode && !st.isAmbientTendril && (state.loading || state.thinking || active || waveProg >= 0)) {
+          const rawT =
+            waveProg >= 0
+              ? waveProg - st.branchIndex * 0.11
+              : (state.pulsePhase + st.strandIndex * 0.14 + st.branchIndex * 0.11) % 1;
+          if (rawT >= 0 && rawT <= 1) {
+            const idx = Math.min(st.points.length - 1, Math.floor(rawT * (st.points.length - 1)));
+            const baseP = st.points[idx]!;
+            const off = flowAmp > 0 ? sampleLiquidCurlOffset(baseP, timeSec, flowAmp) : { x: 0, y: 0, z: 0 };
+            const pr = projectPoint3D(
+              { x: baseP.x + off.x, y: baseP.y + off.y, z: baseP.z + off.z },
+              viewProj,
+              width,
+              height,
+            );
+            if (pr.visible) {
+              ctx.beginPath();
+              ctx.arc(pr.x, pr.y, active ? 2.8 : 1.9, 0, Math.PI * 2);
+              ctx.fillStyle = active && !state.loading ? EYE_PALETTE.cyanActive : EYE_PALETTE.wireBright;
+              ctx.fill();
+            }
           }
         }
       }
 
-      // Draw void-black interior circles wrapped in organic orbital filament rings.
-      for (const pn of projected) {
+      // Draw hollow pitch-black void cavities then organic orbital membrane rings.
+      for (const pn of nodes) {
+        if (!pn.visible) continue;
+        ctx.globalCompositeOperation = 'source-over';
         ctx.beginPath();
-        ctx.arc(pn.cx, pn.cy, pn.radiusPx, 0, Math.PI * 2);
+        ctx.arc(pn.cx, pn.cy, pn.radiusPx * 0.92, 0, Math.PI * 2);
         ctx.fillStyle = EYE_PALETTE.void;
         ctx.fill();
 
+        ctx.globalCompositeOperation = 'lighter';
+        const isActive = focusId === pn.node.id;
         for (let s = 0; s < pn.node.ring_strands; s++) {
-          const ring = sampleNodeMembraneRing(pn, s, 44);
-          if (ring.length < 2) continue;
+          const ring3d = buildNodeMembraneRing3D(pn.node, s, width, height, 40);
           ctx.beginPath();
-          const start = ring[0]!;
-          ctx.moveTo(start.x, start.y);
-          for (let i = 1; i < ring.length; i++) {
-            const p = ring[i]!;
-            ctx.lineTo(p.x, p.y);
+          let started = false;
+          for (let i = 0; i < ring3d.length; i++) {
+            const baseP = ring3d[i]!;
+            const off = flowAmp > 0 ? sampleLiquidCurlOffset(baseP, timeSec, flowAmp * 0.36) : { x: 0, y: 0, z: 0 };
+            const pr = projectPoint3D(
+              { x: baseP.x + off.x, y: baseP.y + off.y, z: baseP.z + off.z },
+              viewProj,
+              width,
+              height,
+            );
+            if (!pr.visible) continue;
+            if (!started) {
+              ctx.moveTo(pr.x, pr.y);
+              started = true;
+            } else {
+              ctx.lineTo(pr.x, pr.y);
+            }
           }
-          ctx.lineWidth = pn.active ? 1.1 : 0.75;
+          if (!started) continue;
+          ctx.lineWidth = isActive ? 1.15 : 0.78;
           ctx.strokeStyle = state.errorMode
-            ? 'rgba(74, 74, 74, 0.4)'
-            : pn.active
-              ? 'rgba(0, 229, 255, 0.72)'
-              : 'rgba(220, 220, 220, 0.36)';
+            ? 'rgba(74, 78, 87, 0.35)'
+            : isActive
+              ? 'rgba(0, 229, 255, 0.65)'
+              : pn.node.isPupil
+                ? 'rgba(229, 231, 235, 0.52)'
+                : 'rgba(229, 231, 235, 0.36)';
           ctx.stroke();
         }
-
-        // Sparse monospace micro-readout & cyan chip only on active node.
-        ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = state.errorMode ? EYE_PALETTE.wireDim : EYE_PALETTE.ink;
-        ctx.fillText(pn.node.label, pn.cx, pn.cy - 6);
-
-        const chipText = pn.active ? `${pn.node.code} ACTIVE` : pn.node.code;
-        const chipW = Math.max(44, chipText.length * 6.8 + 10);
-        const chipH = 16;
-        const chipX = pn.cx - chipW / 2;
-        const chipY = pn.cy + 5;
-        ctx.fillStyle = pn.active && !state.errorMode ? EYE_PALETTE.cyanActive : EYE_PALETTE.void;
-        ctx.fillRect(chipX, chipY, chipW, chipH);
-        ctx.strokeStyle =
-          pn.active && !state.errorMode ? EYE_PALETTE.cyanActive : EYE_PALETTE.hairline;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(chipX, chipY, chipW, chipH);
-        ctx.fillStyle =
-          pn.active && !state.errorMode ? EYE_PALETTE.void : EYE_PALETTE.inkMuted;
-        ctx.font = '9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.fillText(chipText, pn.cx, chipY + chipH / 2 + 0.5);
       }
 
       ctx.restore();

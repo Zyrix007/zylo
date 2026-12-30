@@ -1,0 +1,122 @@
+/* Zylo Phase 1.5 Design System Tokens
+ * Pure #000000 AMOLED void, #E5E7EB primary, #6B7280 muted, #00E5FF active cyan ONLY.
+ * Authoritative sources: mem_phase15_canva_brand_kit (v1), mem_phase15_vision_addendum (v3).
+ */
+
+@layer reset, tokens, base, components, states;
+
+@property --eye-aperture {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --eye-hud-opacity {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+
+@property --eye-impulse-x {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: -30%;
+}
+
+@layer tokens {
+  :root {
+    color-scheme: dark;
+
+    /* Tier 1 & 2 — Strict AMOLED monochrome + active cyan ONLY */
+    --eye-void: #000000;
+    --eye-surface-obsidian: rgba(0, 0, 0, 0.84);
+    --eye-surface-glass: rgba(255, 255, 255, 0.03);
+    --eye-surface-glass-hover: rgba(255, 255, 255, 0.06);
+    --eye-surface-sheet: rgba(4, 6, 8, 0.88);
+    --eye-border-hairline: rgba(255, 255, 255, 0.1);
+    --eye-border-strong: rgba(255, 255, 255, 0.24);
+    --eye-border-active: rgba(0, 229, 255, 0.4);
+    --eye-wire: #6b7280;
+    --eye-wire-bright: #e5e7eb;
+    --eye-hairline: #2a2a2a;
+    --eye-ink: #e5e7eb;
+    --eye-ink-muted: #6b7280;
+    /* High-contrast secondary ink (>= 5.6:1 on #000000) for readable telemetry copy */
+    --eye-ink-secondary: #9ca3af;
+    --eye-cyan: #00e5ff;
+    --eye-cyan-dim: rgba(0, 229, 255, 0.15);
+    --eye-cyan-glow: rgba(0, 229, 255, 0.34);
+    --eye-error-wire: #52525b;
+
+    /* Typography — OFL JetBrains Mono + Inter with zero-network system fallbacks */
+    --eye-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --eye-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --eye-font-scale: 1;
+
+    --text-micro: calc(clamp(0.62rem, 0.58rem + 0.18vw, 0.7rem) * var(--eye-font-scale));
+    --text-label: calc(clamp(0.7rem, 0.66rem + 0.2vw, 0.78rem) * var(--eye-font-scale));
+    --text-body: calc(clamp(0.9rem, 0.85rem + 0.24vw, 1.02rem) * var(--eye-font-scale));
+    --text-prose: calc(clamp(0.98rem, 0.92rem + 0.28vw, 1.12rem) * var(--eye-font-scale));
+    --text-heading: calc(clamp(0.98rem, 0.88rem + 0.5vw, 1.28rem) * var(--eye-font-scale));
+    --text-wordmark: calc(clamp(0.78rem, 0.72rem + 0.26vw, 0.96rem) * var(--eye-font-scale));
+
+    /* 4px tactical spacing scale */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-8: 32px;
+    --space-10: 40px;
+    --space-12: 48px;
+
+    /* Touch & geometry laws */
+    --eye-touch-min: 56px;
+    --eye-radius: 0px;
+    --eye-glass-blur: blur(18px);
+
+    /* Critically damped spring & transition timing tokens */
+    --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+    --dur-fast: 140ms;
+    --dur-sheet: 340ms;
+    --dur-portal: 680ms;
+    --dur-aperture: 920ms;
+
+    /* Dynamic runtime offsets & grain */
+    --eye-vv-offset-bottom: 0px;
+    --eye-grain-opacity: 0.032;
+    --in-oklab: ;
+    --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+    --scrollbar-track: transparent;
+  }
+
+  @supports (background: linear-gradient(in oklab, white, black)) {
+    :root {
+      --in-oklab: in oklab;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --dur-fast: 120ms;
+      --dur-sheet: 140ms;
+      --dur-portal: 140ms;
+      --dur-aperture: 140ms;
+    }
+  }
+
+  @media (forced-colors: active) {
+    :root {
+      --eye-void: Canvas;
+      --eye-ink: CanvasText;
+      --eye-ink-secondary: CanvasText;
+      --eye-ink-muted: GrayText;
+      --eye-cyan: Highlight;
+      --eye-border-hairline: CanvasText;
+      --eye-border-strong: CanvasText;
+      --eye-border-active: Highlight;
+    }
+  }
+}

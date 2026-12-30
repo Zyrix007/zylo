@@ -1,9 +1,15 @@
 /**
- * Unified graphics fallback controller:
- * Auto chain: WebGL2 -> Canvas2D -> Plain Text (with low-memory guard and context-lost step-down).
- * Also supports one-tap manual override and explicit Pause/Play control (WCAG 2.2.2).
+ * Unified 3D graphics fallback & choreography controller:
+ * Auto chain: WebGL2 3D Fluid -> Canvas2D 3D Emissive -> Plain Text.
+ * Manages:
+ * - Critically damped spring aperture opening (`0` -> `1`)
+ * - Damped pointer / drag / gyro 3D camera parallax
+ * - 3D Bezier portal fly-through + staggered cyan synaptic wave pulse
+ * - Mobile GPU coexistence guard (low-power ~12fps, 14% opacity, bloom off during Play / inference)
+ * - Frame-time telemetry (`avgFrameMs`, `framesRendered`) for verification without fake metrics.
  */
 import { probeEyeHardware } from '../adapters/hardware.js';
+import { EYE_SPRINGS, isSpringSettled, stepSpring, type SpringState } from '../gestures/springs.js';
 import { OBSERVER_CORE_LINES } from '../ui/observer-copy.js';
 import { createCanvas2dRenderer } from './canvas2d-filaments.js';
 import { createPlainTextRenderer } from './plain-text-view.js';
@@ -11,6 +17,7 @@ import {
   DEFAULT_EYE_TOPOLOGY,
   createZoomState,
   type EyeRenderState,
+  type ProjectedNode,
   type TopologyGraph,
 } from './topology.js';
 import {
@@ -93,20 +100,46 @@ export class EyeFallbackController {
   private readonly factories: FallbackBackendFactories;
   private readonly onModeChange?: (mode: EyeRendererMode, pref: EyeRendererPreference) => void;
   private readonly onNodeSelect?: (nodeId: string) => void;
+  private readonly onProjectedNodes?: (nodes: readonly ProjectedNode[], width: number, height: number) => void;
+  private readonly onApertureUpdate?: (openAmount: number) => void;
 
   private preference: EyeRendererPreference = 'auto';
   private activeMode: EyeRendererMode = 'plain_text';
   private instance: EyeRendererInstance | null = null;
   private rafId: number | null = null;
   private lastFrameTs = 0;
+  private lastRenderTs = 0;
+  private timeSec = 0;
+  private framesRendered = 0;
+  private avgFrameMs = 0;
+
+  private parallaxTargetX = 0;
+  private parallaxTargetY = 0;
+  private parallaxXSpring: SpringState = { value: 0, velocity: 0 };
+  private parallaxYSpring: SpringState = { value: 0, velocity: 0 };
+  private apertureTarget = 1;
+  private apertureSpring: SpringState = { value: 1, velocity: 0 };
+  private portalTarget = 0;
+  private portalDoneCb: (() => void) | null = null;
+  private waveActive = false;
 
   private state: EyeRenderState = {
     activeNodeId: null,
+    hoveredNodeId: null,
     pulsePhase: 0,
+    timeSec: 0,
     loading: false,
     thinking: false,
     errorMode: false,
     paused: false,
+    lowPower: false,
+    apertureOpen: 1,
+    parallaxX: 0,
+    parallaxY: 0,
+    portalProgress: 0,
+    portalNodeId: null,
+    waveProgress: -1,
+    waveOriginId: null,
     statusLine: OBSERVER_CORE_LINES.status_watching,
     zoom: createZoomState(),
   };
@@ -117,9 +150,12 @@ export class EyeFallbackController {
       readonly graph?: TopologyGraph;
       readonly preference?: EyeRendererPreference;
       readonly paused?: boolean;
+      readonly initialAperture?: number;
       readonly factories?: FallbackBackendFactories;
       readonly onModeChange?: (mode: EyeRendererMode, pref: EyeRendererPreference) => void;
       readonly onNodeSelect?: (nodeId: string) => void;
+      readonly onProjectedNodes?: (nodes: readonly ProjectedNode[], width: number, height: number) => void;
+      readonly onApertureUpdate?: (openAmount: number) => void;
     },
   ) {
     this.host = host;
@@ -127,10 +163,16 @@ export class EyeFallbackController {
     this.factories = options?.factories ?? DEFAULT_FACTORIES;
     if (options?.onModeChange) this.onModeChange = options.onModeChange;
     if (options?.onNodeSelect) this.onNodeSelect = options.onNodeSelect;
+    if (options?.onProjectedNodes) this.onProjectedNodes = options.onProjectedNodes;
+    if (options?.onApertureUpdate) this.onApertureUpdate = options.onApertureUpdate;
     const hw = probeEyeHardware();
     this.preference = options?.preference ?? 'auto';
+    const initAp = options?.initialAperture ?? 1;
+    this.apertureTarget = initAp;
+    this.apertureSpring = { value: initAp, velocity: 0 };
     this.state = {
       ...this.state,
+      apertureOpen: initAp,
       paused: options?.paused ?? hw.reduced_motion,
     };
     this.mountCurrent(hw.recommended_renderer);
@@ -146,6 +188,10 @@ export class EyeFallbackController {
 
   get currentState(): EyeRenderState {
     return this.state;
+  }
+
+  get frameStats(): { readonly frames: number; readonly avgFrameMs: number } {
+    return { frames: this.framesRendered, avgFrameMs: Number(this.avgFrameMs.toFixed(2)) };
   }
 
   setPreference(pref: EyeRendererPreference): EyeRendererMode {
@@ -170,31 +216,169 @@ export class EyeFallbackController {
     }
   }
 
-  setStreamState(patch: Partial<Pick<EyeRenderState, 'activeNodeId' | 'loading' | 'thinking' | 'errorMode' | 'statusLine'>>): void {
+  setLowPower(lowPower: boolean): void {
+    if (this.state.lowPower === lowPower) return;
+    this.state = { ...this.state, lowPower };
+    this.renderNow();
+  }
+
+  setApertureTarget(target: number): void {
+    this.apertureTarget = Math.max(0, Math.min(1, target));
+    if (this.state.paused) {
+      this.apertureSpring = { value: this.apertureTarget, velocity: 0 };
+      this.state = { ...this.state, apertureOpen: this.apertureTarget };
+      this.onApertureUpdate?.(this.apertureTarget);
+      this.renderNow();
+      return;
+    }
+    this.startLoop();
+  }
+
+  setParallaxTarget(nx: number, ny: number): void {
+    this.parallaxTargetX = Math.max(-1, Math.min(1, nx));
+    this.parallaxTargetY = Math.max(-1, Math.min(1, ny));
+  }
+
+  setHoveredNode(nodeId: string | null): void {
+    if (this.state.hoveredNodeId === nodeId) return;
+    this.state = { ...this.state, hoveredNodeId: nodeId };
+    this.renderNow();
+  }
+
+  fireSynapticWave(originId: string | null): void {
+    if (this.state.paused) return;
+    this.waveActive = true;
+    this.state = { ...this.state, waveProgress: 0, waveOriginId: originId };
+    this.startLoop();
+  }
+
+  /**
+   * Triggers a 3D cubic Bezier portal fly-through into `nodeId` while firing staggered cyan waves.
+   * Under reduced-motion / paused mode, invokes `onComplete` immediately without motion.
+   */
+  flyThroughToNode(nodeId: string, onComplete?: () => void): void {
+    this.state = { ...this.state, activeNodeId: nodeId, portalNodeId: nodeId };
+    if (this.state.paused) {
+      this.portalTarget = 0;
+      this.state = { ...this.state, portalProgress: 0, waveProgress: -1 };
+      this.renderNow();
+      onComplete?.();
+      return;
+    }
+    this.portalTarget = 1;
+    this.waveActive = true;
+    this.portalDoneCb = onComplete ?? null;
+    this.state = { ...this.state, portalProgress: 0.01, waveProgress: 0, waveOriginId: nodeId };
+    this.startLoop();
+  }
+
+  resetPortalCamera(): void {
+    this.portalTarget = 0;
+    this.portalDoneCb = null;
+    if (this.state.paused) {
+      this.state = { ...this.state, portalProgress: 0, portalNodeId: null, waveProgress: -1 };
+      this.renderNow();
+      return;
+    }
+    this.startLoop();
+  }
+
+  setStreamState(
+    patch: Partial<
+      Pick<EyeRenderState, 'activeNodeId' | 'loading' | 'thinking' | 'errorMode' | 'statusLine' | 'lowPower'>
+    >,
+  ): void {
     this.state = { ...this.state, ...patch };
     this.renderNow();
   }
 
   renderNow(): void {
-    this.instance?.render(this.state);
+    if (!this.instance) return;
+    const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    this.instance.render(this.state);
+    if (typeof performance !== 'undefined') {
+      const elapsed = performance.now() - t0;
+      this.framesRendered += 1;
+      this.avgFrameMs =
+        this.framesRendered === 1 ? elapsed : this.avgFrameMs * 0.9 + elapsed * 0.1;
+    }
   }
 
   startLoop(): void {
     if (this.rafId !== null || this.state.paused) return;
     if (typeof globalThis.requestAnimationFrame !== 'function') return;
     this.lastFrameTs = 0;
+    this.lastRenderTs = 0;
     const tick = (ts: number): void => {
       if (this.state.paused) {
         this.rafId = null;
         return;
       }
-      const dt = this.lastFrameTs > 0 ? Math.min(0.1, (ts - this.lastFrameTs) / 1000) : 0.016;
+      // Mobile GPU coexistence guard: throttle frame rate to ~12fps during lowPower (Play / inference).
+      if (this.state.lowPower && this.lastRenderTs > 0 && ts - this.lastRenderTs < 82) {
+        this.rafId = globalThis.requestAnimationFrame(tick);
+        return;
+      }
+      const dt = this.lastFrameTs > 0 ? Math.min(0.06, (ts - this.lastFrameTs) / 1000) : 0.016;
       this.lastFrameTs = ts;
-      // Gentle calm cycle (~3.6s per traversal, well below WCAG 2.3.1 flash limit).
-      const speed = this.state.loading ? 0.38 : this.state.thinking ? 0.14 : 0.22;
+      this.lastRenderTs = ts;
+      this.timeSec += dt;
+
+      // Damped spring parallax.
+      this.parallaxXSpring = stepSpring(this.parallaxXSpring, this.parallaxTargetX, EYE_SPRINGS.parallax, dt);
+      this.parallaxYSpring = stepSpring(this.parallaxYSpring, this.parallaxTargetY, EYE_SPRINGS.parallax, dt);
+
+      // Eyelid aperture spring.
+      let apertureOpen = this.state.apertureOpen ?? 1;
+      if (!isSpringSettled(this.apertureSpring, this.apertureTarget, 0.002)) {
+        this.apertureSpring = stepSpring(this.apertureSpring, this.apertureTarget, EYE_SPRINGS.aperture, dt);
+        apertureOpen = Math.max(0, Math.min(1, this.apertureSpring.value));
+        this.onApertureUpdate?.(apertureOpen);
+      } else if (apertureOpen !== this.apertureTarget) {
+        apertureOpen = this.apertureTarget;
+        this.apertureSpring = { value: apertureOpen, velocity: 0 };
+        this.onApertureUpdate?.(apertureOpen);
+      }
+
+      // 3D Bezier portal fly-through progression (~580ms).
+      let portalProgress = this.state.portalProgress ?? 0;
+      let portalNodeId = this.state.portalNodeId ?? null;
+      if (this.portalTarget > 0.5 && portalProgress < 1) {
+        portalProgress = Math.min(1, portalProgress + dt * 1.85);
+        if (portalProgress >= 1 && this.portalDoneCb) {
+          const cb = this.portalDoneCb;
+          this.portalDoneCb = null;
+          cb();
+        }
+      } else if (this.portalTarget < 0.5 && portalProgress > 0) {
+        portalProgress = Math.max(0, portalProgress - dt * 2.2);
+        if (portalProgress <= 0.001) {
+          portalProgress = 0;
+          portalNodeId = null;
+        }
+      }
+
+      // Staggered cyan synaptic wave.
+      let waveProgress = this.state.waveProgress ?? -1;
+      if (this.waveActive) {
+        waveProgress = (waveProgress < 0 ? 0 : waveProgress) + dt * 1.95;
+        if (waveProgress > 2.25) {
+          this.waveActive = false;
+          waveProgress = -1;
+        }
+      }
+
+      const speed = this.state.loading ? 0.36 : this.state.thinking ? 0.14 : this.state.lowPower ? 0.08 : 0.18;
       this.state = {
         ...this.state,
         pulsePhase: (this.state.pulsePhase + dt * speed) % 1,
+        timeSec: this.timeSec,
+        apertureOpen,
+        parallaxX: this.parallaxXSpring.value,
+        parallaxY: this.parallaxYSpring.value,
+        portalProgress,
+        portalNodeId,
+        waveProgress,
       };
       this.renderNow();
       this.rafId = globalThis.requestAnimationFrame(tick);
@@ -230,6 +414,9 @@ export class EyeFallbackController {
           };
           this.renderNow();
           this.onNodeSelect?.(nodeId);
+        },
+        onProjectedNodes: (nodes, w, h) => {
+          this.onProjectedNodes?.(nodes, w, h);
         },
         onContextLost: () => {
           const stepDown: EyeRendererPreference = this.activeMode === 'webgl2' ? 'canvas2d' : 'plain_text';

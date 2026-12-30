@@ -264,3 +264,226 @@ body {
     font-size: 0.68rem;
   }
 }
+
+/* --- Lane B: In-canvas diegetic surfaces (zero modal popups) --- */
+:root {
+  --eye-font-scale: 1;
+}
+
+.eye-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.eye-overlay-slot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.eye-overlay-slot:empty {
+  display: none;
+}
+
+.eye-panel {
+  pointer-events: auto;
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 16px;
+  background: rgba(5, 5, 5, 0.94);
+  border: 1px solid var(--eye-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: calc(0.9rem * var(--eye-font-scale));
+}
+
+.eye-panel[data-error="true"] {
+  border-color: var(--eye-error-wire);
+}
+
+.eye-panel-title {
+  margin: 0;
+  font-family: var(--eye-mono);
+  font-size: calc(0.92rem * var(--eye-font-scale));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--eye-ink);
+}
+
+.eye-sub-title {
+  margin: 8px 0 0;
+  font-family: var(--eye-mono);
+  font-size: calc(0.76rem * var(--eye-font-scale));
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--eye-ink-muted);
+}
+
+.eye-copy {
+  margin: 0;
+  line-height: 1.55;
+  color: var(--eye-ink);
+}
+
+.eye-muted {
+  margin: 0;
+  font-size: calc(0.78rem * var(--eye-font-scale));
+  color: var(--eye-ink-muted);
+}
+
+.eye-privacy-line {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--eye-cyan);
+  font-family: var(--eye-mono);
+  font-size: calc(0.76rem * var(--eye-font-scale));
+  color: var(--eye-ink);
+}
+
+.eye-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.eye-row-between {
+  justify-content: space-between;
+}
+
+.eye-nav-bar,
+.eye-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.eye-bottom-slot {
+  width: 100%;
+}
+
+.eye-footer-meta {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.eye-input,
+.eye-composer {
+  width: 100%;
+  min-height: var(--eye-touch-min);
+  padding: 10px 12px;
+  background: var(--eye-void);
+  color: var(--eye-ink);
+  border: 1px solid var(--eye-hairline);
+  font-family: var(--eye-mono);
+  font-size: calc(0.84rem * var(--eye-font-scale));
+}
+
+.eye-input:focus-visible,
+.eye-composer:focus-visible {
+  outline: 2px solid var(--eye-cyan);
+  outline-offset: 2px;
+}
+
+.eye-stream-bar {
+  padding: 6px 10px;
+  border: 1px solid var(--eye-hairline);
+  font-family: var(--eye-mono);
+  font-size: calc(0.72rem * var(--eye-font-scale));
+  color: var(--eye-ink-muted);
+}
+
+.eye-banner {
+  padding: 8px 10px;
+  border: 1px solid var(--eye-error-wire);
+  color: var(--eye-ink);
+  font-family: var(--eye-mono);
+  font-size: calc(0.76rem * var(--eye-font-scale));
+}
+
+.eye-reading-log,
+.eye-payload-preview {
+  margin: 0;
+  padding: 12px;
+  min-height: 120px;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--eye-hairline);
+  background: var(--eye-void);
+  color: var(--eye-ink);
+  font-family: var(--eye-mono);
+  font-size: calc(0.8rem * var(--eye-font-scale));
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.eye-seals-list,
+.eye-lifecycle-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.eye-seal-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--eye-hairline);
+  font-family: var(--eye-mono);
+  font-size: calc(0.76rem * var(--eye-font-scale));
+}
+
+.eye-seal-card[data-acknowledged="true"] {
+  border-color: var(--eye-cyan);
+}
+
+.eye-node-chip[data-probe-status="hired"] {
+  border-color: var(--eye-cyan);
+  background: var(--eye-cyan);
+  color: var(--eye-void);
+}
+
+.eye-feedback {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--eye-wire-bright);
+  font-family: var(--eye-mono);
+  font-size: calc(0.76rem * var(--eye-font-scale));
+  color: var(--eye-ink);
+}
+
+.eye-feedback-err {
+  border-left-color: var(--eye-error-wire);
+  color: var(--eye-ink-muted);
+}
+
+@media (max-width: 480px) {
+  .eye-overlay-slot {
+    padding: 6px;
+  }
+  .eye-panel {
+    width: 100%;
+    padding: 12px;
+  }
+  .eye-action-bar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+}

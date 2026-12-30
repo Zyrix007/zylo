@@ -1,14 +1,19 @@
 /**
- * Public Lane A barrel export for `apps/eye/` ("The Eye" Web UI harness).
- *
- * Lane B surfaces (hub, play, lifecycle, onboarding) are intentionally held until
- * `oq_ui_1`-`oq_ui_4` are resolved.
+ * Public barrel export for `apps/eye/` ("The Eye" Web UI harness — Lane A + Lane B).
  */
 export * from './ui/observer-copy.js';
+export * from './ui/observer-copy-b.js';
+export * from './ui/onboarding.js';
+export * from './ui/hub.js';
+export * from './ui/play.js';
+export * from './ui/lifecycle.js';
+export * from './ui/app.js';
 export * from './adapters/store.js';
 export * from './adapters/sse-client.js';
 export * from './adapters/hardware.js';
 export * from './adapters/renderer-ipc.js';
+export * from './adapters/byom-probe.js';
+export * from './adapters/engine-session.js';
 export * from './graphics/topology.js';
 export * from './graphics/eye-svg.js';
 export * from './graphics/webgl2-filaments.js';

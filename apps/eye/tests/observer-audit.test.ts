@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   DEFAULT_EYE_TOPOLOGY,
   auditObserverText,
+  collectAllLaneBObserverStrings,
   collectAllObserverStrings,
 } from '../dist/index.js';
 
@@ -15,9 +16,9 @@ const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(TEST_DIR, '..', '..', '..');
 
 describe('Observer persona, zero-dep, and A4 bundle-graph audit', () => {
-  it('enforces zero exclamation marks and zero praise across all Observer strings', () => {
-    const lines = collectAllObserverStrings();
-    assert.ok(lines.length >= 20);
+  it('enforces zero exclamation marks and zero praise across all Lane A + Lane B Observer strings', () => {
+    const lines = [...collectAllObserverStrings(), ...collectAllLaneBObserverStrings()];
+    assert.ok(lines.length >= 60);
     for (const line of lines) {
       const issues = auditObserverText(line);
       assert.deepEqual(issues, [], `Observer copy violation in "${line}": ${JSON.stringify(issues)}`);
@@ -28,7 +29,7 @@ describe('Observer persona, zero-dep, and A4 bundle-graph audit', () => {
 
   it('keeps topology and Observer copy free of narrative/canon semantics', () => {
     const forbidden = /\b(dracula|vampire|castle|transylvania|jonathan|harker|mina|sword|tavern|dragon|quest|mana)\b/i;
-    for (const line of collectAllObserverStrings()) {
+    for (const line of [...collectAllObserverStrings(), ...collectAllLaneBObserverStrings()]) {
       assert.equal(forbidden.test(line), false, `Narrative term leaked into Observer line: ${line}`);
     }
     for (const node of DEFAULT_EYE_TOPOLOGY.nodes) {

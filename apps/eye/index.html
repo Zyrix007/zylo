@@ -8,7 +8,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* http://[::1]:* ws://127.0.0.1:* ws://localhost:* ws://[::1]:*; img-src 'self' data:;"
     />
-    <title>Zylo — The Eye (Lane A Shell)</title>
+    <title>Zylo — The Eye</title>
     <link rel="stylesheet" href="./styles/eye.css" />
     <script type="importmap">
       {
@@ -31,29 +31,28 @@
             </span>
           </div>
         </div>
-        <div class="eye-controls" role="toolbar" aria-label="Renderer controls">
-          <button type="button" id="eye-toggle-renderer" class="eye-btn" data-renderer-cycle>
-            Renderer: auto
-          </button>
-          <button type="button" id="eye-toggle-motion" class="eye-btn" data-motion-toggle>
-            Pause
-          </button>
-        </div>
+        <div id="eye-nav-slot" class="eye-controls"></div>
       </header>
 
-      <section id="eye-viewport" class="eye-viewport" aria-label="Neural topology viewport"></section>
+      <div class="eye-stage">
+        <section id="eye-viewport" class="eye-viewport" aria-label="Neural topology viewport"></section>
+        <div id="eye-overlay-slot" class="eye-overlay-slot"></div>
+      </div>
 
       <footer class="eye-hud-bottom">
-        <span id="eye-telemetry" class="eye-telemetry">mode=pending | nodes=0 | state=idle</span>
-        <span class="eye-ledger-line">Only you, and the ledger.</span>
+        <div id="eye-bottom-slot" class="eye-bottom-slot"></div>
+        <div class="eye-footer-meta">
+          <span id="eye-telemetry" class="eye-telemetry">surface=onboarding | mode=pending</span>
+          <span class="eye-ledger-line">Nobody else sees these worlds. Only you, and the ledger.</span>
+        </div>
       </footer>
     </main>
 
     <script type="module">
-      import { mountEyeLaneAPreview } from './dist/index.js';
+      import { mountEyeApp } from './dist/index.js';
       const root = document.getElementById('eye-root');
       if (root) {
-        mountEyeLaneAPreview(root);
+        mountEyeApp(root);
       }
     </script>
   </body>

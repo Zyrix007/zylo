@@ -252,6 +252,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
   const syncRootAttrs = (): void => {
     rootEl.dataset['surface'] = activeSurface;
     rootEl.dataset['chamber'] = activeChamber;
+    rootEl.dataset['reducedMotion'] = reducedMotion ? 'true' : 'false';
     if (controller) {
       rootEl.dataset['renderer'] = controller.mode;
       rootEl.dataset['lowPower'] = controller.currentState.lowPower ? 'true' : 'false';
@@ -606,6 +607,8 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
           avgRafMs: controller?.frameStats.avgRafMs ?? 0,
           framesRendered: controller?.frameStats.frames ?? 0,
           vectorBackend: session?.storeBundle.vector_backend ?? 'memory',
+          fallbackErrors: controller?.fallbackDiagnostics.errors ?? [],
+          contextLostReason: controller?.fallbackDiagnostics.contextLostReason ?? null,
         }),
       },
     );
@@ -715,6 +718,23 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
             applyWorkbenchFixture(session);
             setStatus('Workbench fixture loaded. Zero tokens spent.', true);
           } else {
+            const emptyMap = createBaseMap({
+              schema_version: '1.0.0',
+              base_map_id: 'bmap_empty_harness',
+              project_id: session.projectId,
+              version: 1,
+              title: 'Empty Ledger',
+              created_at: new Date().toISOString(),
+              nodes: {},
+            });
+            session.baseMap = emptyMap;
+            session.currentReport = createCurrentReport(emptyMap);
+            session.currentTurn = 0;
+            session.activeCharacterIds = [];
+            session.snapshots = [];
+            session.storeBundle.replay.load([]);
+            activeWorldId = 'bmap_empty_harness';
+            activeWorldTitle = undefined;
             setStatus('Workbench cleared.', true);
           }
           if (activeSurface === 'play') openPlaySurface();

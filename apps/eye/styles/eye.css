@@ -2376,8 +2376,9 @@
     border-radius: var(--radius-pill);
   }
 
-  .eye-dock-btn:disabled {
-    opacity: 0.3;
+  .eye-dock-btn:disabled,
+  .eye-dock-btn[aria-disabled="true"] {
+    opacity: 0.28;
     cursor: not-allowed;
   }
 
@@ -2679,7 +2680,9 @@
   .eye-shell[data-surface="play"] .eye-void-capsule,
   .eye-shell[data-surface="lifecycle"] .eye-void-capsule,
   .eye-shell[data-surface="play"] .eye-hud-corners,
+  .eye-shell[data-surface="play"] .eye-hud-corners *,
   .eye-shell[data-surface="lifecycle"] .eye-hud-corners,
+  .eye-shell[data-surface="lifecycle"] .eye-hud-corners *,
   .eye-shell[data-surface="onboarding"] .eye-hub-hint,
   .eye-shell[data-surface="play"] .eye-hub-hint,
   .eye-shell[data-surface="lifecycle"] .eye-hub-hint,
@@ -2762,9 +2765,21 @@
     .pulse-soft-wire {
       animation: none !important;
     }
+    .eye-portal-streak.is-active {
+      opacity: 0 !important;
+    }
+    .vine-pulse,
+    .vine-pulse-slow {
+      stroke-dashoffset: 0 !important;
+    }
+    .pulse-wide-bloom,
+    .pulse-soft-wire {
+      transform: none !important;
+    }
     .eye-world-card,
     .eye-world-card.is-left,
-    .eye-world-card.is-right {
+    .eye-world-card.is-right,
+    .eye-curve-item {
       transform: none !important;
       transition: none !important;
     }
@@ -2772,5 +2787,40 @@
     .eye-chronicle-outer {
       filter: none !important;
     }
+  }
+
+  .eye-shell[data-reduced-motion="true"] .eye-portal-streak.is-active,
+  .eye-shell[data-reduced-motion="true"] .vine-pulse,
+  .eye-shell[data-reduced-motion="true"] .vine-pulse-slow,
+  .eye-shell[data-reduced-motion="true"] .pulse-wide-bloom,
+  .eye-shell[data-reduced-motion="true"] .pulse-soft-wire {
+    animation: none !important;
+  }
+
+  .eye-shell[data-reduced-motion="true"] .eye-portal-streak.is-active {
+    opacity: 0 !important;
+  }
+
+  .eye-shell[data-reduced-motion="true"] .vine-pulse,
+  .eye-shell[data-reduced-motion="true"] .vine-pulse-slow {
+    stroke-dashoffset: 0 !important;
+  }
+
+  .eye-shell[data-reduced-motion="true"] .pulse-wide-bloom,
+  .eye-shell[data-reduced-motion="true"] .pulse-soft-wire {
+    transform: none !important;
+  }
+
+  .eye-shell[data-reduced-motion="true"] .eye-world-card,
+  .eye-shell[data-reduced-motion="true"] .eye-world-card.is-left,
+  .eye-shell[data-reduced-motion="true"] .eye-world-card.is-right,
+  .eye-shell[data-reduced-motion="true"] .eye-curve-item {
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .eye-shell[data-reduced-motion="true"] .eye-lifecycle-body,
+  .eye-shell[data-reduced-motion="true"] .eye-chronicle-outer {
+    filter: none !important;
   }
 }

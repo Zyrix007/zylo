@@ -11,8 +11,8 @@
 export const OBSERVER_CORE_LINES = Object.freeze({
   status_watching: 'Zylo is watching.',
   privacy_ledger: 'Only you, and the ledger.',
-  pure_harness_ready: 'Pure harness active. Bring a ledger and a model.',
-  workshop_bridge_ready: 'Workshop bridge attached. Read-only canon enforced.',
+  pure_harness_ready: 'Pure harness. Ready.',
+  workshop_bridge_ready: 'Bridge attached. Read-only.',
   stream_idle: 'Idle. Awaiting input.',
   stream_connecting: 'Connecting to endpoint.',
   stream_prefill: 'Prefill in progress. Local baseline 11-18s. No synthetic progress.',

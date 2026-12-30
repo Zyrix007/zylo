@@ -40,23 +40,42 @@ interface ProbeGlobal {
   };
 }
 
-export function probeEyeHardware(overrideGlobal?: ProbeGlobal): EyeHardwareCapabilities {
-  const g = (overrideGlobal ?? globalThis) as ProbeGlobal;
+let cachedCanvasCaps: { webgl2: boolean; canvas2d: boolean } | null = null;
 
+function probeCanvasCaps(g: ProbeGlobal, useCache: boolean): { webgl2: boolean; canvas2d: boolean } {
+  if (useCache && cachedCanvasCaps) return cachedCanvasCaps;
   let webgl2 = false;
   let canvas2d = false;
   if (g.document && typeof g.document.createElement === 'function') {
     try {
-      const c = g.document.createElement('canvas');
-      if (typeof c.getContext === 'function') {
-        webgl2 = Boolean(c.getContext('webgl2', { antialias: true, powerPreference: 'low-power' }));
-        canvas2d = Boolean(c.getContext('2d'));
+      const cGl = g.document.createElement('canvas');
+      if (typeof cGl.getContext === 'function') {
+        const gl = cGl.getContext('webgl2', { antialias: true, powerPreference: 'low-power' }) as
+          | { getExtension?: (name: string) => { loseContext?: () => void } | null }
+          | null;
+        webgl2 = Boolean(gl);
+        gl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
       }
     } catch {
       webgl2 = false;
+    }
+    try {
+      const c2d = g.document.createElement('canvas');
+      if (typeof c2d.getContext === 'function') {
+        canvas2d = Boolean(c2d.getContext('2d'));
+      }
+    } catch {
       canvas2d = false;
     }
   }
+  const result = { webgl2, canvas2d };
+  if (useCache) cachedCanvasCaps = result;
+  return result;
+}
+
+export function probeEyeHardware(overrideGlobal?: ProbeGlobal): EyeHardwareCapabilities {
+  const g = (overrideGlobal ?? globalThis) as ProbeGlobal;
+  const { webgl2, canvas2d } = probeCanvasCaps(g, !overrideGlobal);
 
   let reducedMotion = false;
   if (typeof g.matchMedia === 'function') {

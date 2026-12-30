@@ -118,9 +118,9 @@ export const LIFECYCLE_COPY = Object.freeze({
 });
 
 export const WORKSHOP_BRIDGE_QUIP_POOL: readonly string[] = Object.freeze([
-  'Workshop bridge attached. Shared ledger guarded by lock.',
-  'External terminal connected. Base Map remains immutable.',
-  'Bridge telemetry active. Zero canon logic in UI.',
+  'Bridge attached. Ledger locked.',
+  'Terminal linked. Base Map fixed.',
+  'Bridge active. Zero UI canon.',
 ]);
 
 export function collectAllLaneBObserverStrings(): string[] {

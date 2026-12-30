@@ -73,6 +73,8 @@ export interface LifecyclePanelOptions {
     readonly avgRafMs?: number;
     readonly framesRendered: number;
     readonly vectorBackend: string;
+    readonly fallbackErrors?: readonly string[];
+    readonly contextLostReason?: string | null;
   };
 }
 
@@ -1140,18 +1142,31 @@ export function mountLifecycleView(
 
     const data = session.getHardwarePanelData();
     const rm = options?.getRuntimeMeta?.();
+    const rendererLabel = rm
+      ? `${rm.rendererMode} (${rm.rendererPref})`
+      : data.capabilities.recommended_renderer;
     const grid = mkStatGrid([
-      ['RENDERER', rm?.rendererMode ?? data.capabilities.recommended_renderer, true],
+      ['RENDERER', rendererLabel, true],
       ['SUBMIT / RAF', rm ? `${rm.avgFrameMs}ms / ${rm.avgRafMs ?? 0}ms (${rm.framesRendered}f)` : 'pending'],
       ['WEBGL2 / 2D', `${data.capabilities.webgl2} / ${data.capabilities.canvas2d}`],
       ['VECTOR STORE', rm?.vectorBackend ?? session.storeBundle.vector_backend],
     ]);
 
+    const fallbackLine =
+      rm?.contextLostReason
+        ? `fallback=context_lost:${rm.contextLostReason}`
+        : rm?.fallbackErrors && rm.fallbackErrors.length > 0
+          ? `fallback=${rm.fallbackErrors.join('; ')}`
+          : 'fallback=none';
+
     const log = document.createElement('pre');
     log.className = 'eye-log-readout liquid-glass';
-    log.textContent = data.recommendations
-      .map((r) => `  [${r.lane}] ${r.label} (>=${r.min_memory_gb}GB) compatible=${r.compatible}`)
-      .join('\n');
+    log.textContent = [
+      `  ${fallbackLine}`,
+      ...data.recommendations.map(
+        (r) => `  [${r.lane}] ${r.label} (>=${r.min_memory_gb}GB) compatible=${r.compatible}`,
+      ),
+    ].join('\n');
 
     body.append(note, grid, log);
     renderFeedback();

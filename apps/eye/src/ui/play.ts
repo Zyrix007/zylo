@@ -106,6 +106,7 @@ function makeAvatarButton(
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = `eye-turn-avatar liquid-glass${kind === 'character' ? ' is-character' : ''}`;
+  btn.dataset['portraitKind'] = kind;
   btn.setAttribute('aria-label', `Swap ${kind} portrait (${label})`);
 
   const refresh = (): void => {
@@ -604,8 +605,10 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
       smoothScrollTo(scrollArea, scrollArea.scrollHeight);
     },
     setDockState(st): void {
-      dockRollback.disabled = !st.hasSnapshots || !callbacks.onRollback;
-      dockRollback.dataset['active'] = st.hasSnapshots ? 'true' : 'false';
+      const canRollback = st.hasSnapshots && Boolean(callbacks.onRollback);
+      dockRollback.disabled = !canRollback;
+      dockRollback.setAttribute('aria-disabled', canRollback ? 'false' : 'true');
+      dockRollback.dataset['active'] = canRollback ? 'true' : 'false';
       dockHarness.dataset['active'] = st.pureHarness ? 'true' : 'false';
       dockHarness.setAttribute('aria-pressed', st.pureHarness ? 'true' : 'false');
     },

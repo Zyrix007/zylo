@@ -111,15 +111,15 @@ export function buildVineOverLayer(uid: string, overgrown = false): SVGSVGElemen
 
   const wScale = overgrown ? 1.45 : 1.0;
   const basePaths: ReadonlyArray<Record<string, string>> = [
-    { d: 'M 32 0 C 48 28, 138 32, 234 24 C 298 18, 348 12, 382 52', stroke: 'rgba(255,255,255,0.22)', 'stroke-width': (5.2 * wScale).toFixed(1), 'stroke-linecap': 'round', filter: `url(#vs-${uid})` },
+    { d: 'M 32 0 C 48 28, 138 32, 234 24 C 288 18, 322 10, 348 0', stroke: 'rgba(255,255,255,0.22)', 'stroke-width': (5.2 * wScale).toFixed(1), 'stroke-linecap': 'round', filter: `url(#vs-${uid})` },
     { d: 'M 348 0 C 322 24, 272 30, 234 24 C 186 18, 96 14, 8 60', stroke: 'rgba(255,255,255,0.16)', 'stroke-width': (4.4 * wScale).toFixed(1), 'stroke-linecap': 'round', filter: `url(#vs-${uid})` },
-    { d: 'M 32 0 C 48 28, 138 32, 234 24 C 298 18, 348 12, 382 52', stroke: 'rgba(255,255,255,0.78)', 'stroke-width': (1.45 * wScale).toFixed(2), filter: `url(#vo-${uid})` },
+    { d: 'M 32 0 C 48 28, 138 32, 234 24 C 288 18, 322 10, 348 0', stroke: 'rgba(255,255,255,0.78)', 'stroke-width': (1.45 * wScale).toFixed(2), filter: `url(#vo-${uid})` },
     { d: 'M 140 0 C 170 22, 210 26, 248 16 C 276 9, 294 4, 314 0', stroke: 'rgba(255,255,255,0.62)', 'stroke-width': (1.2 * wScale).toFixed(2), filter: `url(#vo-${uid})` },
     { d: 'M 12 72 C 4 46, 16 20, 48 12', stroke: 'rgba(255,255,255,0.54)', 'stroke-width': (1.2 * wScale).toFixed(2), filter: `url(#vs-${uid})` },
     // Pinpoint whisper cyan transmission segment
     { d: 'M 212 25 C 236 23, 260 18, 282 14', stroke: 'rgba(0,229,255,0.62)', 'stroke-width': '1.35', filter: `url(#vo-${uid})` },
     // Animated traveling white pulse packet
-    { d: 'M 32 0 C 48 28, 138 32, 234 24 C 298 18, 348 12, 382 52', stroke: 'rgba(255,255,255,0.92)', 'stroke-width': '2.0', 'stroke-linecap': 'round', class: 'vine-pulse', filter: `url(#vo-${uid})` },
+    { d: 'M 32 0 C 48 28, 138 32, 234 24 C 288 18, 322 10, 348 0', stroke: 'rgba(255,255,255,0.92)', 'stroke-width': '2.0', 'stroke-linecap': 'round', class: 'vine-pulse', filter: `url(#vo-${uid})` },
   ];
   for (const attrs of basePaths) svg.appendChild(svgEl('path', attrs));
 
@@ -135,11 +135,10 @@ export function buildVineOverLayer(uid: string, overgrown = false): SVGSVGElemen
     for (const attrs of extra) svg.appendChild(svgEl('path', attrs));
   }
 
-  // Synaptic junction rings
+  // Top-center synaptic junction ring (clear of top-right [ K ] button)
   svg.append(
     svgEl('circle', { cx: '234', cy: '24', r: '3.2', fill: '#000000', stroke: 'rgba(0,229,255,0.82)', 'stroke-width': '1.2' }),
     svgEl('circle', { cx: '234', cy: '24', r: '1.3', fill: '#00E5FF' }),
-    svgEl('circle', { cx: '380', cy: '50', r: '2.6', fill: '#000000', stroke: 'rgba(255,255,255,0.82)', 'stroke-width': '1.05' }),
   );
   return svg;
 }

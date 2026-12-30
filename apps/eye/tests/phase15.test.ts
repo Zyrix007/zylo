@@ -18,17 +18,21 @@ import {
   buildEyeReticleMarkup,
   buildHubCornerVines,
   buildTopology3DFilaments,
+  buildVineOverLayer,
   buildViewProjMatrix,
   classifyPinch,
   classifySwipe,
   evalCubicBezier3D,
   getChamberForNodeId,
   isSpringSettled,
+  probeEyeHardware,
   projectNodes3D,
   projectPoint3D,
   sampleLiquidCurlOffset,
   sampleSpringProgress,
   stepSpring,
+  OBSERVER_CORE_LINES,
+  WORKSHOP_BRIDGE_QUIP_POOL,
 } from '../dist/index.js';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -191,5 +195,54 @@ describe('Phase 1.5 — 3D topology, shaders, aperture morph, gestures, and desi
     assert.ok(eyeCss.includes('eye-gl-diag'));
     assert.ok(eyeCss.includes('@supports not ((backdrop-filter: blur(1px))'));
     assert.ok(eyeCss.includes('prefers-reduced-motion: no-preference'));
+    assert.ok(eyeCss.includes('[data-reduced-motion="true"]'), 'In-app reduced motion toggle must gate CSS animations');
+    assert.ok(eyeCss.includes('.eye-portal-streak.is-active'));
+    assert.ok(eyeCss.includes('.pulse-wide-bloom'));
+  });
+
+  it('probes WebGL2 and Canvas2D on separate canvases, clears [K] circle overlap, and fits 390px status copy', () => {
+    const created: Array<{ requested: string[] }> = [];
+    let loseCalled = false;
+    const hw = probeEyeHardware({
+      document: {
+        createElement: () => {
+          const rec = { requested: [] as string[] };
+          created.push(rec);
+          return {
+            getContext: (id: string) => {
+              rec.requested.push(id);
+              // Simulate real HTML5 spec: a single canvas cannot hold both webgl2 and 2d.
+              if (rec.requested.length > 1) return null;
+              if (id === 'webgl2') {
+                return {
+                  getExtension: () => ({
+                    loseContext: () => {
+                      loseCalled = true;
+                    },
+                  }),
+                };
+              }
+              return {};
+            },
+          };
+        },
+      },
+      innerWidth: 390,
+      innerHeight: 844,
+    });
+    assert.equal(created.length, 2, 'WebGL2 and Canvas2D must be probed on separate canvas elements');
+    assert.equal(hw.webgl2, true);
+    assert.equal(hw.canvas2d, true);
+    assert.equal(loseCalled, true, 'Probe WebGL2 context must be released via WEBGL_lose_context');
+
+    const vinesSrc = fs.readFileSync(path.join(EYE_ROOT, 'src', 'ui', 'vines.ts'), 'utf8');
+    assert.ok(!vinesSrc.includes("cx: '380', cy: '50'"), 'Hollow circle overlapping [K] must stay removed');
+    assert.equal(typeof buildVineOverLayer, 'function');
+
+    assert.ok(OBSERVER_CORE_LINES.pure_harness_ready.length <= 36);
+    assert.ok(OBSERVER_CORE_LINES.workshop_bridge_ready.length <= 36);
+    for (const q of WORKSHOP_BRIDGE_QUIP_POOL) {
+      assert.ok(q.length <= 36, `Bridge status quip too wide for 390px: ${q}`);
+    }
   });
 });

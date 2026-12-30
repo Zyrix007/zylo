@@ -114,6 +114,9 @@ export class EyeFallbackController {
   private framesRendered = 0;
   private avgFrameMs = 0;
   private avgRafMs = 0;
+  private lastErrors: readonly string[] = [];
+  private contextLostReason: string | null = null;
+  private cachedRecommended: EyeRendererMode = 'webgl2';
 
   private parallaxTargetX = 0;
   private parallaxTargetY = 0;
@@ -171,6 +174,7 @@ export class EyeFallbackController {
     if (options?.onApertureUpdate) this.onApertureUpdate = options.onApertureUpdate;
     if (options?.onParallaxUpdate) this.onParallaxUpdate = options.onParallaxUpdate;
     const hw = probeEyeHardware();
+    this.cachedRecommended = hw.recommended_renderer;
     this.preference = options?.preference ?? 'auto';
     const initAp = options?.initialAperture ?? 1;
     this.apertureTarget = initAp;
@@ -180,7 +184,7 @@ export class EyeFallbackController {
       apertureOpen: initAp,
       paused: options?.paused ?? hw.reduced_motion,
     };
-    this.mountCurrent(hw.recommended_renderer);
+    this.mountCurrent(this.cachedRecommended);
   }
 
   get mode(): EyeRendererMode {
@@ -195,6 +199,20 @@ export class EyeFallbackController {
     return this.state;
   }
 
+  get fallbackDiagnostics(): {
+    readonly preference: EyeRendererPreference;
+    readonly activeMode: EyeRendererMode;
+    readonly errors: readonly string[];
+    readonly contextLostReason: string | null;
+  } {
+    return {
+      preference: this.preference,
+      activeMode: this.activeMode,
+      errors: this.lastErrors,
+      contextLostReason: this.contextLostReason,
+    };
+  }
+
   get frameStats(): { readonly frames: number; readonly avgFrameMs: number; readonly avgRafMs: number } {
     return {
       frames: this.framesRendered,
@@ -205,8 +223,7 @@ export class EyeFallbackController {
 
   setPreference(pref: EyeRendererPreference): EyeRendererMode {
     this.preference = pref;
-    const hw = probeEyeHardware();
-    return this.mountCurrent(hw.recommended_renderer);
+    return this.mountCurrent(this.cachedRecommended);
   }
 
   cyclePreference(): EyeRendererMode {
@@ -441,6 +458,7 @@ export class EyeFallbackController {
         },
         onContextLost: () => {
           const stepDown: EyeRendererPreference = this.activeMode === 'webgl2' ? 'canvas2d' : 'plain_text';
+          this.contextLostReason = `${this.activeMode}->${stepDown}`;
           this.preference = stepDown;
           this.state = {
             ...this.state,
@@ -456,6 +474,7 @@ export class EyeFallbackController {
       },
     );
 
+    this.lastErrors = result.errors;
     this.instance = result.instance;
     this.activeMode = result.mode;
     this.renderNow();

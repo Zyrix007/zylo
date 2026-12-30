@@ -7,10 +7,10 @@
     <meta name="theme-color" content="#000000" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; img-src 'self' data:;"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; img-src 'self' data: blob:;"
     />
     <title>Zylo — The Eye</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Cpath d='M3 16 Q16 5 29 16 Q16 27 3 16 Z' fill='none' stroke='%23e5e7eb' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%2300e5ff'/%3E%3C/svg%3E" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Cpath d='M3 16 Q16 5 29 16 Q16 27 3 16 Z' fill='none' stroke='%23e5e7eb' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%2300e5ff'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="./styles/design-tokens.css" />
     <link rel="stylesheet" href="./styles/eye.css" />
     <script type="importmap">
@@ -25,17 +25,26 @@
   <body>
     <a href="#eye-main-target" class="eye-skip-link">Skip to active surface</a>
 
-    <main id="eye-root" class="eye-shell" data-surface="onboarding" aria-label="Zylo Eye Harness">
-      <!-- Live 3D WebGL2 / Canvas2D / Plain-Text stage (100% viewport AMOLED #000000) -->
+    <main id="eye-root" class="eye-shell airy-void-haze" data-surface="onboarding" aria-label="Zylo Eye Harness">
+      <!-- Live 3-plane mobile-safe WebGL2 / Canvas2D / Plain-Text knotted void stage -->
       <section id="eye-viewport" class="eye-viewport" aria-label="Neural topology viewport"></section>
 
-      <!-- Full-screen almond eyelid SVG aperture mask (boot seam -> spring morph -> peripheral vignette) -->
+      <!-- Optional per-world/episode blurred PLAY scene background (falls back to 10% void when unset) -->
+      <div id="eye-scene-backdrop" class="eye-scene-backdrop" aria-hidden="true" hidden>
+        <img id="eye-scene-backdrop-img" class="eye-scene-backdrop-img" alt="" />
+        <div class="eye-scene-backdrop-scrim"></div>
+      </div>
+
+      <!-- Full-screen almond eyelid SVG aperture mask (boot seam -> spring morph -> subtle vignette) -->
       <div id="eye-aperture-layer" class="eye-aperture-layer" aria-hidden="true"></div>
 
-      <!-- Projected 1+5 diegetic hollow void-ring DOM hit-targets (>=56px, circles ARE the menus) -->
+      <!-- Wire-driven directional motion-blur portal streak overlay (280-340ms transitions) -->
+      <div id="eye-portal-streak" class="eye-portal-streak" aria-hidden="true"></div>
+
+      <!-- Projected 1+5 Liquid Glass pill capsules anchored over knotted wire clearings -->
       <nav id="eye-nodes-layer" class="eye-nodes-layer" aria-label="Primary neural nodes"></nav>
 
-      <!-- Whisper-quiet corner HUD (zero permanent top/bottom button walls, zero overlap) -->
+      <!-- Whisper-quiet Hub header (sub-screens render their own standard <- Back header) -->
       <header class="eye-hud-corners">
         <button
           id="eye-home-trigger"
@@ -55,21 +64,27 @@
         <button
           id="eye-cmd-trigger"
           type="button"
-          class="eye-corner-cmd"
+          class="eye-corner-cmd liquid-glass"
           aria-label="Open command palette"
           aria-keyshortcuts="Control+k /"
         >
-          <span class="eye-cmd-label">CMD</span>
           <span class="eye-cmd-key">K</span>
         </button>
       </header>
 
-      <!-- Auto-dismissing Observer telemetry rail (replaces pinned debug footer) -->
+      <!-- Auto-dismissing Observer telemetry rail -->
       <div id="eye-toast-rail" class="eye-toast-rail" role="status" aria-live="polite"></div>
 
-      <!-- Active borderless tactical chamber / onboarding / chronicle overlay -->
+      <!-- Active Liquid Glass sheet / onboarding / chronicle / Worlds gallery overlay -->
       <div id="eye-overlay-slot" class="eye-overlay-slot">
         <div id="eye-main-target" tabindex="-1"></div>
+      </div>
+
+      <!-- Blackout Loading Pulse: UI hides to opacity 0 while dual out-of-focus white knots breathe around a cyan pinpoint -->
+      <div id="eye-blackout-pulse" class="eye-blackout-pulse" role="status" aria-live="polite" aria-label="Loading" hidden>
+        <div id="eye-blackout-knots" class="eye-blackout-knots" aria-hidden="true"></div>
+        <span class="eye-blackout-pinpoint" aria-hidden="true"></span>
+        <button id="eye-blackout-abort" type="button" class="eye-blackout-abort" hidden>Stop</button>
       </div>
 
       <!-- Minimal Command Palette slot -->

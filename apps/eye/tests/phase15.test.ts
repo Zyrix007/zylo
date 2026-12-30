@@ -7,6 +7,7 @@ import {
   BRIGHT_FRAG_SHADER,
   COMPOSITE_FRAG_SHADER,
   DEFAULT_EYE_TOPOLOGY,
+  DIAG_FRAG_SHADER,
   EYE_SPRINGS,
   FILAMENT_FRAG_SHADER,
   FILAMENT_VERT_SHADER,
@@ -15,6 +16,7 @@ import {
   buildApertureMaskPaths,
   buildEyeCamera,
   buildEyeReticleMarkup,
+  buildHubCornerVines,
   buildTopology3DFilaments,
   buildViewProjMatrix,
   classifyPinch,
@@ -154,12 +156,24 @@ describe('Phase 1.5 — 3D topology, shaders, aperture morph, gestures, and desi
       BRIGHT_FRAG_SHADER,
       KAWASE_FRAG_SHADER,
       COMPOSITE_FRAG_SHADER,
+      DIAG_FRAG_SHADER,
     ]) {
       assert.ok(src.startsWith('#version 300 es'));
     }
     assert.ok(FILAMENT_VERT_SHADER.includes('curlFlow'));
     assert.ok(FILAMENT_VERT_SHADER.includes('u_viewProj'));
+    assert.ok(FILAMENT_FRAG_SHADER.includes('abs(v_edgeDist)'), 'Ribbon edge abs() must run per-fragment');
     assert.ok(COMPOSITE_FRAG_SHADER.includes('u_bloomStrength'));
+    assert.ok(DIAG_FRAG_SHADER.includes('vec4(1.0, 1.0, 1.0, 1.0)'), 'Diag shader must output solid #FFFFFF alpha=1.0');
+    assert.equal(typeof buildHubCornerVines, 'function');
+
+    const glRendererSrc = fs.readFileSync(path.join(EYE_ROOT, 'src', 'graphics', 'webgl2-filaments.ts'), 'utf8');
+    assert.ok(glRendererSrc.includes('FRAMEBUFFER_COMPLETE'), 'WebGL2 renderer must verify RGBA8 FBO completeness');
+    assert.ok(!glRendererSrc.includes('RGBA16F'), 'WebGL2 renderer must not assume unverified float FBOs');
+    assert.ok(glRendererSrc.includes('unbindTextureUnits'), 'WebGL2 renderer must break cross-frame texture/FBO feedback loops');
+    assert.ok(glRendererSrc.includes('bindAttribLocation'), 'WebGL2 renderer must pin attrib locations before linkProgram');
+    assert.ok(glRendererSrc.includes('TEXTURE_MAX_LEVEL'), 'WebGL2 FBO textures must pin TEXTURE_MAX_LEVEL=0');
+    assert.ok(glRendererSrc.includes('readPixels'), 'WebGL2 init must self-test solid white test ribbon via readPixels');
 
     const tokensCss = fs.readFileSync(path.join(EYE_ROOT, 'styles', 'design-tokens.css'), 'utf8');
     assert.ok(tokensCss.includes('#000000'));
@@ -172,6 +186,10 @@ describe('Phase 1.5 — 3D topology, shaders, aperture morph, gestures, and desi
     const eyeCss = fs.readFileSync(path.join(EYE_ROOT, 'styles', 'eye.css'), 'utf8');
     assert.ok(eyeCss.includes('eye-chronicle-column'));
     assert.ok(eyeCss.includes('eye-impulse-bar'));
+    assert.ok(eyeCss.includes('liquid-glass'));
+    assert.ok(eyeCss.includes('eye-hub-vines'));
+    assert.ok(eyeCss.includes('eye-gl-diag'));
+    assert.ok(eyeCss.includes('@supports not ((backdrop-filter: blur(1px))'));
     assert.ok(eyeCss.includes('prefers-reduced-motion: no-preference'));
   });
 });

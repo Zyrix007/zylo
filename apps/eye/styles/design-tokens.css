@@ -1,6 +1,7 @@
-/* Zylo Phase 1.5 Design System Tokens
- * Pure #000000 AMOLED void, #E5E7EB primary, #6B7280 muted, #00E5FF active cyan ONLY.
- * Authoritative sources: mem_phase15_canva_brand_kit (v1), mem_phase15_vision_addendum (v3).
+/* Zylo Phase 1.5 v5 Design System Tokens
+ * Pure #000000 AMOLED void + airy-void-haze + Apple Spatial Liquid Glass + ~2% pinpoint #00E5FF cyan.
+ * Authoritative sources: mem_phase15_vision_addendum (v5), mem_phase15_dispatch_note (v5),
+ * Stitch Bunch 1 + Bunch 2 + Worlds Discovery Gallery.
  */
 
 @layer reset, tokens, base, components, states;
@@ -23,42 +24,77 @@
   initial-value: -30%;
 }
 
+@property --mx {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 50%;
+}
+
+@property --my {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 25%;
+}
+
+@property --eye-scroll-blur {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
 @layer tokens {
   :root {
     color-scheme: dark;
 
-    /* Tier 1 & 2 — Strict AMOLED monochrome + active cyan ONLY */
+    /* Void & Atmospheric Haze */
     --eye-void: #000000;
+    --eye-void-haze: rgba(20, 24, 34, 0.36);
     --eye-surface-obsidian: rgba(0, 0, 0, 0.84);
-    --eye-surface-glass: rgba(255, 255, 255, 0.03);
-    --eye-surface-glass-hover: rgba(255, 255, 255, 0.06);
-    --eye-surface-sheet: rgba(4, 6, 8, 0.88);
-    --eye-border-hairline: rgba(255, 255, 255, 0.1);
-    --eye-border-strong: rgba(255, 255, 255, 0.24);
-    --eye-border-active: rgba(0, 229, 255, 0.4);
+
+    /* Apple Spatial Liquid Glass Surfaces & Specular Rims */
+    --eye-glass-surface: rgba(14, 17, 22, 0.54);
+    --eye-glass-elevated: rgba(22, 26, 34, 0.66);
+    --eye-surface-glass: rgba(14, 17, 22, 0.54);
+    --eye-surface-glass-hover: rgba(26, 31, 41, 0.72);
+    --eye-surface-sheet: rgba(12, 15, 20, 0.58);
+    --eye-glass-rim-top: rgba(255, 255, 255, 0.3);
+    --eye-glass-rim-bottom: rgba(255, 255, 255, 0.05);
+    --eye-glass-rim-edge: rgba(255, 255, 255, 0.08);
+    --eye-border-hairline: rgba(255, 255, 255, 0.08);
+    --eye-border-strong: rgba(255, 255, 255, 0.22);
+    --eye-border-active: rgba(0, 229, 255, 0.26);
+
+    /* Monochrome Knotted Wiring & Inks */
     --eye-wire: #6b7280;
     --eye-wire-bright: #e5e7eb;
-    --eye-hairline: #2a2a2a;
+    --eye-wire-silk: rgba(255, 255, 255, 0.88);
+    --eye-wire-mid: rgba(156, 163, 175, 0.44);
+    --eye-wire-shadow: rgba(48, 56, 68, 0.24);
+    --eye-hairline: rgba(255, 255, 255, 0.09);
     --eye-ink: #e5e7eb;
+    --eye-ink-bright: #f3f4f6;
     --eye-ink-muted: #6b7280;
-    /* High-contrast secondary ink (>= 5.6:1 on #000000) for readable telemetry copy */
+    /* High-contrast secondary ink (>= 5.6:1 on #000000) */
     --eye-ink-secondary: #9ca3af;
+    --eye-error-wire: #4a4e57;
+
+    /* Pinpoint Cyan (~2% ONLY — iris, 6px active dots, hair-thin active rims) */
     --eye-cyan: #00e5ff;
-    --eye-cyan-dim: rgba(0, 229, 255, 0.15);
-    --eye-cyan-glow: rgba(0, 229, 255, 0.34);
-    --eye-error-wire: #52525b;
+    --eye-cyan-dim: rgba(0, 229, 255, 0.1);
+    --eye-cyan-rim: rgba(0, 229, 255, 0.25);
+    --eye-cyan-glow: rgba(0, 229, 255, 0.42);
 
     /* Typography — OFL JetBrains Mono + Inter with zero-network system fallbacks */
     --eye-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-    --eye-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --eye-sans: "Inter", -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
     --eye-font-scale: 1;
 
     --text-micro: calc(clamp(0.62rem, 0.58rem + 0.18vw, 0.7rem) * var(--eye-font-scale));
-    --text-label: calc(clamp(0.7rem, 0.66rem + 0.2vw, 0.78rem) * var(--eye-font-scale));
-    --text-body: calc(clamp(0.9rem, 0.85rem + 0.24vw, 1.02rem) * var(--eye-font-scale));
-    --text-prose: calc(clamp(0.98rem, 0.92rem + 0.28vw, 1.12rem) * var(--eye-font-scale));
-    --text-heading: calc(clamp(0.98rem, 0.88rem + 0.5vw, 1.28rem) * var(--eye-font-scale));
-    --text-wordmark: calc(clamp(0.78rem, 0.72rem + 0.26vw, 0.96rem) * var(--eye-font-scale));
+    --text-label: calc(clamp(0.72rem, 0.68rem + 0.18vw, 0.8rem) * var(--eye-font-scale));
+    --text-body: calc(clamp(0.92rem, 0.88rem + 0.2vw, 1.02rem) * var(--eye-font-scale));
+    --text-prose: calc(clamp(1rem, 0.96rem + 0.22vw, 1.1rem) * var(--eye-font-scale));
+    --text-heading: calc(clamp(1.06rem, 0.98rem + 0.36vw, 1.32rem) * var(--eye-font-scale));
+    --text-wordmark: calc(clamp(0.84rem, 0.78rem + 0.22vw, 0.98rem) * var(--eye-font-scale));
 
     /* 4px tactical spacing scale */
     --space-1: 4px;
@@ -71,24 +107,35 @@
     --space-10: 40px;
     --space-12: 48px;
 
-    /* Touch & geometry laws */
+    /* Continuous Apple Geometry & Touch Minimums */
     --eye-touch-min: 56px;
-    --eye-radius: 0px;
-    --eye-glass-blur: blur(18px);
+    --radius-sheet: 28px;
+    --radius-panel: 20px;
+    --radius-control: 14px;
+    --radius-portrait: 14px;
+    --radius-pill: 9999px;
+    --eye-radius: 14px;
+    --eye-glass-blur: blur(30px) saturate(165%);
+    --eye-glass-blur-heavy: blur(34px) saturate(175%);
 
-    /* Critically damped spring & transition timing tokens */
-    --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+    /* Critically Damped Spring & Motion-Blur Timing Tokens */
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
-    --dur-fast: 140ms;
-    --dur-sheet: 340ms;
-    --dur-portal: 680ms;
-    --dur-aperture: 920ms;
+    --dur-fast: 150ms;
+    --dur-sheet: 320ms;
+    --dur-portal: 310ms;
+    --dur-aperture: 860ms;
 
-    /* Dynamic runtime offsets & grain */
+    /* Dynamic runtime offsets, lens parallax & grain */
     --eye-vv-offset-bottom: 0px;
-    --eye-grain-opacity: 0.032;
+    --eye-parallax-x: 0;
+    --eye-parallax-y: 0;
+    --eye-grain-opacity: 0.026;
+    --mx: 50%;
+    --my: 25%;
+    --eye-scroll-blur: 0px;
     --in-oklab: ;
-    --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.2);
     --scrollbar-track: transparent;
   }
 
@@ -101,9 +148,10 @@
   @media (prefers-reduced-motion: reduce) {
     :root {
       --dur-fast: 120ms;
-      --dur-sheet: 140ms;
-      --dur-portal: 140ms;
-      --dur-aperture: 140ms;
+      --dur-sheet: 130ms;
+      --dur-portal: 130ms;
+      --dur-aperture: 130ms;
+      --eye-scroll-blur: 0px;
     }
   }
 
@@ -111,6 +159,7 @@
     :root {
       --eye-void: Canvas;
       --eye-ink: CanvasText;
+      --eye-ink-bright: CanvasText;
       --eye-ink-secondary: CanvasText;
       --eye-ink-muted: GrayText;
       --eye-cyan: Highlight;

@@ -128,8 +128,8 @@ export function buildApertureMaskPaths(openAmount: number): {
   readonly rimPath: string;
 } {
   const o = Math.max(0, Math.min(1, openAmount));
-  // Closed seam rests cleanly at y=500; open expands beyond viewport bounds with gentle almond curve.
-  const openHalf = o * 620;
+  // Closed seam rests cleanly at y=500; open expands far past viewport corners with smooth almond curve.
+  const openHalf = o * 1400;
   const topY = 500 - openHalf;
   const botY = 500 + openHalf;
   // Horizontal almond spanning viewBox [0..1000, 0..1000]
@@ -139,10 +139,10 @@ export function buildApertureMaskPaths(openAmount: number): {
     `M-100 -100 H1100 V1100 H-100 Z`,
     `M${lx} 500 Q500 ${topY.toFixed(1)} ${rx} 500 Q500 ${botY.toFixed(1)} ${lx} 500 Z`,
   ].join(' ');
-  const rimHalf = 22 + o * 355;
+  const rimHalf = 22 + o * 410;
   const rimPath = `M-20 500 Q500 ${(500 - rimHalf).toFixed(1)} 1020 500 Q500 ${(500 + rimHalf).toFixed(1)} -20 500 Z`;
   const seamOpacity = Math.max(0, 1 - o * 2.4);
-  const vignetteOpacity = 0.08 + o * 0.24;
+  const vignetteOpacity = 0.06 + o * 0.14;
   return { topY, botY, vignetteOpacity, seamOpacity, cutoutPath, rimPath };
 }
 
@@ -211,7 +211,7 @@ export class EyeApertureController {
     this.openAmount = Math.max(0, Math.min(1, openAmount));
     const p = buildApertureMaskPaths(this.openAmount);
     this.maskPath.setAttribute('d', p.cutoutPath);
-    this.maskPath.setAttribute('opacity', String(Math.max(0, 1 - Math.max(0, this.openAmount - 0.72) * 3.5)));
+    this.maskPath.setAttribute('opacity', String(Math.max(0, 1 - Math.max(0, this.openAmount - 0.35) * 1.9)));
     this.rimPath.setAttribute('d', p.rimPath);
     this.rimPath.setAttribute('opacity', String(p.vignetteOpacity));
     this.seamLine.setAttribute('opacity', String(p.seamOpacity));

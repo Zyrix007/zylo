@@ -97,6 +97,10 @@ export interface Filament3DStrand {
   readonly fromId: string;
   readonly toId: string;
   readonly isAmbientTendril?: boolean;
+  /** Z-depth plane tier: 0 = far blurred shadow tendrils, 1 = mid silver-grey knots, 2 = near crisp white silk strands. */
+  readonly plane?: 0 | 1 | 2;
+  /** World-space ribbon half-width override for thick organic knotted bundles. */
+  readonly ribbonWidth?: number;
 }
 
 export interface ZoomState {
@@ -115,9 +119,11 @@ export interface EyeRenderState {
   readonly thinking: boolean;
   readonly errorMode: boolean;
   readonly paused: boolean;
-  /** Mobile GPU coexistence guard: calm 10-15% peripheral dim & bloom off during reading/inference. */
+  /** Mobile GPU coexistence guard: calm low-FPS peripheral mode & bloom off during Play/inference. */
   readonly lowPower?: boolean;
-  /** Aperture eyelid open amount: 0 = closed seam, 1 = fully open 3D neural field. */
+  /** Explicit presence opacity: ~0.90 Hub, ~0.45-0.55 behind translucent sheets, ~0.10 in PLAY. */
+  readonly presenceOpacity?: number;
+  /** Aperture eyelid open amount: 0 = closed seam, 1 = fully open 3D knotted void. */
   readonly apertureOpen?: number;
   /** Pointer / drag / gyro camera parallax in [-1, 1]. */
   readonly parallaxX?: number;
@@ -144,39 +150,39 @@ export const DEFAULT_EYE_TOPOLOGY: TopologyGraph = Object.freeze({
       code: '00 // LIVE',
       role: 'play',
       isPupil: true,
-      nx: 0.0,
-      ny: -0.02,
-      wx: 0.0,
-      wy: 0.04,
-      wz: 0.24,
+      nx: -0.02,
+      ny: -0.04,
+      wx: -0.04,
+      wy: 0.09,
+      wz: 0.28,
       nr: 0.145,
       wr: 0.25,
-      ring_strands: 13,
+      ring_strands: 10,
     }),
     Object.freeze({
       id: 'worlds',
       label: 'WORLDS',
       code: '01',
       role: 'worlds',
-      nx: -0.35,
-      ny: -0.22,
-      wx: -0.82,
-      wy: 0.44,
+      nx: -0.34,
+      ny: -0.38,
+      wx: -0.52,
+      wy: 0.78,
       wz: -0.18,
       nr: 0.095,
       wr: 0.165,
-      ring_strands: 9,
+      ring_strands: 8,
     }),
     Object.freeze({
       id: 'characters',
       label: 'CHARACTERS',
       code: '02',
       role: 'characters',
-      nx: 0.36,
-      ny: -0.24,
-      wx: 0.84,
-      wy: 0.46,
-      wz: -0.28,
+      nx: 0.48,
+      ny: -0.19,
+      wx: 0.74,
+      wy: 0.42,
+      wz: -0.06,
       nr: 0.09,
       wr: 0.16,
       ring_strands: 8,
@@ -186,55 +192,55 @@ export const DEFAULT_EYE_TOPOLOGY: TopologyGraph = Object.freeze({
       label: 'MODELS',
       code: '03',
       role: 'models',
-      nx: 0.42,
-      ny: 0.18,
-      wx: 0.92,
-      wy: -0.36,
-      wz: -0.08,
+      nx: 0.39,
+      ny: 0.28,
+      wx: 0.62,
+      wy: -0.64,
+      wz: -0.14,
       nr: 0.1,
       wr: 0.175,
-      ring_strands: 9,
+      ring_strands: 8,
     }),
     Object.freeze({
       id: 'replay',
       label: 'MEMORY',
       code: '04',
       role: 'memory',
-      nx: -0.34,
-      ny: 0.24,
+      nx: -0.49,
+      ny: 0.2,
       wx: -0.78,
-      wy: -0.44,
-      wz: -0.22,
+      wy: -0.42,
+      wz: -0.24,
       nr: 0.098,
       wr: 0.17,
-      ring_strands: 9,
+      ring_strands: 8,
     }),
     Object.freeze({
       id: 'settings',
       label: 'SETTINGS',
       code: '05',
       role: 'settings',
-      nx: 0.03,
-      ny: 0.37,
-      wx: 0.05,
-      wy: -0.84,
+      nx: -0.06,
+      ny: 0.46,
+      wx: -0.1,
+      wy: -1.0,
       wz: -0.34,
       nr: 0.082,
-      wr: 0.142,
-      ring_strands: 7,
+      wr: 0.145,
+      ring_strands: 6,
     }),
   ]),
   edges: Object.freeze([
-    Object.freeze({ id: 'e_hub_worlds', from: 'hub', to: 'worlds', bundle_strands: 7, curvature: 0.19, zBow: 0.24 }),
-    Object.freeze({ id: 'e_hub_characters', from: 'hub', to: 'characters', bundle_strands: 7, curvature: -0.17, zBow: -0.18 }),
-    Object.freeze({ id: 'e_hub_bridge', from: 'hub', to: 'bridge', bundle_strands: 8, curvature: -0.15, zBow: 0.2 }),
-    Object.freeze({ id: 'e_hub_replay', from: 'hub', to: 'replay', bundle_strands: 8, curvature: 0.16, zBow: 0.18 }),
-    Object.freeze({ id: 'e_hub_settings', from: 'hub', to: 'settings', bundle_strands: 6, curvature: 0.14, zBow: -0.22 }),
-    Object.freeze({ id: 'e_worlds_characters', from: 'worlds', to: 'characters', bundle_strands: 4, curvature: -0.26, zBow: -0.35 }),
-    Object.freeze({ id: 'e_characters_bridge', from: 'characters', to: 'bridge', bundle_strands: 4, curvature: -0.2, zBow: -0.14 }),
-    Object.freeze({ id: 'e_bridge_settings', from: 'bridge', to: 'settings', bundle_strands: 4, curvature: 0.2, zBow: -0.16 }),
-    Object.freeze({ id: 'e_settings_replay', from: 'settings', to: 'replay', bundle_strands: 4, curvature: 0.18, zBow: -0.22 }),
-    Object.freeze({ id: 'e_replay_worlds', from: 'replay', to: 'worlds', bundle_strands: 5, curvature: -0.22, zBow: -0.26 }),
+    Object.freeze({ id: 'e_hub_worlds', from: 'hub', to: 'worlds', bundle_strands: 7, curvature: 0.22, zBow: 0.24 }),
+    Object.freeze({ id: 'e_hub_characters', from: 'hub', to: 'characters', bundle_strands: 7, curvature: -0.21, zBow: -0.18 }),
+    Object.freeze({ id: 'e_hub_bridge', from: 'hub', to: 'bridge', bundle_strands: 8, curvature: -0.18, zBow: 0.22 }),
+    Object.freeze({ id: 'e_hub_replay', from: 'hub', to: 'replay', bundle_strands: 8, curvature: 0.24, zBow: 0.18 }),
+    Object.freeze({ id: 'e_hub_settings', from: 'hub', to: 'settings', bundle_strands: 6, curvature: 0.19, zBow: -0.22 }),
+    Object.freeze({ id: 'e_worlds_characters', from: 'worlds', to: 'characters', bundle_strands: 5, curvature: -0.28, zBow: -0.32 }),
+    Object.freeze({ id: 'e_characters_bridge', from: 'characters', to: 'bridge', bundle_strands: 5, curvature: -0.24, zBow: -0.14 }),
+    Object.freeze({ id: 'e_bridge_settings', from: 'bridge', to: 'settings', bundle_strands: 4, curvature: 0.24, zBow: -0.16 }),
+    Object.freeze({ id: 'e_settings_replay', from: 'settings', to: 'replay', bundle_strands: 5, curvature: 0.22, zBow: -0.22 }),
+    Object.freeze({ id: 'e_replay_worlds', from: 'replay', to: 'worlds', bundle_strands: 5, curvature: -0.26, zBow: -0.26 }),
   ]),
 });
 
@@ -319,7 +325,7 @@ export function projectNodes3D(
     : null;
   const aspect = width / Math.max(1, height);
   const portraitSpreadX = aspect < 0.72 ? 0.64 : aspect < 1 ? 0.8 : 1.08;
-  const portraitSpreadY = aspect < 0.72 ? 1.18 : 1.0;
+  const portraitSpreadY = aspect < 0.72 ? 1.38 : 1.0;
 
   const adjustedWorld = (node: TopologyNode): Vec3 => {
     const base = getNodeWorldPos(node);
@@ -375,7 +381,7 @@ export function buildTopology3DFilaments(
 ): Filament3DStrand[] {
   const aspect = width / Math.max(1, height);
   const spreadX = aspect < 0.72 ? 0.64 : aspect < 1 ? 0.8 : 1.08;
-  const spreadY = aspect < 0.72 ? 1.18 : 1.0;
+  const spreadY = aspect < 0.72 ? 1.38 : 1.0;
 
   const byId = new Map<string, { pos: Vec3; r: number }>();
   for (const node of graph.nodes) {
@@ -439,6 +445,8 @@ export function buildTopology3DFilaments(
         strandIndex: s,
         fromId: edge.from,
         toId: edge.to,
+        plane: s % 3 === 0 ? 1 : 2,
+        ribbonWidth: s % 3 === 0 ? 0.018 : 0.011,
       });
     }
   });
@@ -450,37 +458,207 @@ export function buildTopology3DFilaments(
     if (!info) return;
     const baseAngle = Math.atan2(info.pos.y, info.pos.x);
     for (let t = 0; t < 4; t++) {
-      const fan = (t - 1.5) * 0.34;
+      const fan = (t - 1.5) * 0.36;
       const angle = baseAngle + fan;
-      const len = 0.75 + ((idx * 7 + t * 5) % 4) * 0.24;
+      const len = 1.05 + ((idx * 7 + t * 5) % 4) * 0.32;
       const p0: Vec3 = {
-        x: info.pos.x + Math.cos(angle) * info.r,
-        y: info.pos.y + Math.sin(angle) * info.r,
+        x: info.pos.x + Math.cos(angle) * info.r * 0.9,
+        y: info.pos.y + Math.sin(angle) * info.r * 0.9,
         z: info.pos.z,
       };
       const p1: Vec3 = {
-        x: p0.x + Math.cos(angle + 0.18) * (len * 0.45),
-        y: p0.y + Math.sin(angle + 0.18) * (len * 0.45),
-        z: p0.z - 0.18 + (t % 2 === 0 ? 0.12 : -0.14),
+        x: p0.x + Math.cos(angle + 0.24) * (len * 0.42),
+        y: p0.y + Math.sin(angle + 0.24) * (len * 0.42),
+        z: p0.z - 0.22 + (t % 2 === 0 ? 0.14 : -0.18),
       };
       const p2: Vec3 = {
-        x: p0.x + Math.cos(angle - 0.22) * (len * 0.78),
-        y: p0.y + Math.sin(angle - 0.22) * (len * 0.78),
-        z: p0.z - 0.36,
+        x: p0.x + Math.cos(angle - 0.28) * (len * 0.78),
+        y: p0.y + Math.sin(angle - 0.28) * (len * 0.78),
+        z: p0.z - 0.42,
       };
       const p3: Vec3 = {
-        x: p0.x + Math.cos(angle + 0.08) * (len * 1.15),
-        y: p0.y + Math.sin(angle + 0.08) * (len * 1.15),
-        z: p0.z - 0.55 - t * 0.06,
+        x: p0.x + Math.cos(angle + 0.1) * (len * 1.35),
+        y: p0.y + Math.sin(angle + 0.1) * (len * 1.35),
+        z: p0.z - 0.65 - t * 0.08,
       };
+      const plane: 0 | 1 | 2 = t === 0 ? 0 : t === 1 ? 1 : 2;
       strands.push({
         edgeId: `tendril_${node.id}_${t}`,
-        points: sampleCubicBezier3D(p0, p1, p2, p3, 20),
+        points: sampleCubicBezier3D(p0, p1, p2, p3, 22),
         branchIndex: (idx + 1) % 6,
         strandIndex: t,
         fromId: node.id,
         toId: node.id,
         isAmbientTendril: true,
+        plane,
+        ribbonWidth: plane === 0 ? 0.056 : plane === 1 ? 0.024 : 0.011,
+      });
+    }
+  });
+
+  // Sweeping edge-to-edge 3-plane knotted-void bundles ("God knows where" organic weave, overflowing off-screen).
+  const spanX = aspect < 0.72 ? 2.1 : 3.2;
+  const spanY = aspect < 0.72 ? 2.5 : 2.1;
+  const knotDefs: ReadonlyArray<{
+    readonly plane: 0 | 1 | 2;
+    readonly p0: Vec3;
+    readonly p1: Vec3;
+    readonly p2: Vec3;
+    readonly p3: Vec3;
+    readonly width: number;
+    readonly braids: number;
+  }> = [
+    // Far shadow tendrils (plane 0)
+    {
+      plane: 0,
+      p0: { x: -spanX, y: spanY * 0.78, z: -1.42 },
+      p1: { x: -spanX * 0.25, y: -spanY * 0.18, z: -1.2 },
+      p2: { x: spanX * 0.32, y: spanY * 0.62, z: -1.35 },
+      p3: { x: spanX, y: -spanY * 0.34, z: -1.5 },
+      width: 0.105,
+      braids: 2,
+    },
+    {
+      plane: 0,
+      p0: { x: -spanX, y: -spanY * 0.64, z: -1.38 },
+      p1: { x: -spanX * 0.1, y: spanY * 0.45, z: -1.1 },
+      p2: { x: spanX * 0.38, y: -spanY * 0.75, z: -1.28 },
+      p3: { x: spanX, y: spanY * 0.56, z: -1.45 },
+      width: 0.098,
+      braids: 2,
+    },
+    {
+      plane: 0,
+      p0: { x: -spanX * 0.65, y: spanY, z: -1.32 },
+      p1: { x: spanX * 0.45, y: spanY * 0.28, z: -1.16 },
+      p2: { x: -spanX * 0.52, y: -spanY * 0.34, z: -1.3 },
+      p3: { x: spanX * 0.62, y: -spanY, z: -1.46 },
+      width: 0.09,
+      braids: 2,
+    },
+    {
+      plane: 0,
+      p0: { x: spanX * 0.72, y: spanY, z: -1.28 },
+      p1: { x: -spanX * 0.38, y: spanY * 0.52, z: -1.14 },
+      p2: { x: spanX * 0.26, y: -spanY * 0.48, z: -1.24 },
+      p3: { x: -spanX * 0.84, y: -spanY, z: -1.42 },
+      width: 0.088,
+      braids: 2,
+    },
+    // Mid silver-grey knots (plane 1)
+    {
+      plane: 1,
+      p0: { x: -spanX, y: spanY * 0.24, z: -0.68 },
+      p1: { x: -spanX * 0.3, y: spanY * 0.9, z: -0.42 },
+      p2: { x: spanX * 0.25, y: -spanY * 0.38, z: -0.72 },
+      p3: { x: spanX, y: spanY * 0.32, z: -0.58 },
+      width: 0.04,
+      braids: 3,
+    },
+    {
+      plane: 1,
+      p0: { x: -spanX * 0.92, y: -spanY * 0.98, z: -0.62 },
+      p1: { x: spanX * 0.14, y: -spanY * 0.05, z: -0.34 },
+      p2: { x: -spanX * 0.36, y: spanY * 0.66, z: -0.64 },
+      p3: { x: spanX * 0.88, y: spanY * 0.98, z: -0.54 },
+      width: 0.036,
+      braids: 3,
+    },
+    {
+      plane: 1,
+      p0: { x: spanX, y: -spanY * 0.54, z: -0.75 },
+      p1: { x: spanX * 0.22, y: spanY * 0.16, z: -0.48 },
+      p2: { x: -spanX * 0.28, y: -spanY * 0.82, z: -0.62 },
+      p3: { x: -spanX, y: -spanY * 0.14, z: -0.7 },
+      width: 0.038,
+      braids: 2,
+    },
+    {
+      plane: 1,
+      p0: { x: -spanX * 0.42, y: spanY, z: -0.58 },
+      p1: { x: -spanX * 0.88, y: spanY * 0.36, z: -0.38 },
+      p2: { x: spanX * 0.56, y: spanY * 0.14, z: -0.66 },
+      p3: { x: spanX, y: spanY * 0.72, z: -0.52 },
+      width: 0.034,
+      braids: 2,
+    },
+    {
+      plane: 1,
+      p0: { x: -spanX, y: -spanY * 0.82, z: -0.6 },
+      p1: { x: -spanX * 0.18, y: -spanY * 0.54, z: -0.35 },
+      p2: { x: spanX * 0.42, y: -spanY * 0.92, z: -0.58 },
+      p3: { x: spanX, y: -spanY * 0.26, z: -0.68 },
+      width: 0.034,
+      braids: 2,
+    },
+    // Near crisp white silk strands (plane 2)
+    {
+      plane: 2,
+      p0: { x: -spanX, y: spanY * 0.48, z: -0.04 },
+      p1: { x: -spanX * 0.24, y: spanY * 0.12, z: 0.2 },
+      p2: { x: spanX * 0.28, y: spanY * 0.72, z: 0.08 },
+      p3: { x: spanX, y: spanY * 0.08, z: -0.08 },
+      width: 0.017,
+      braids: 3,
+    },
+    {
+      plane: 2,
+      p0: { x: -spanX, y: -spanY * 0.28, z: 0.04 },
+      p1: { x: -spanX * 0.15, y: -spanY * 0.76, z: 0.24 },
+      p2: { x: spanX * 0.34, y: -spanY * 0.16, z: 0.05 },
+      p3: { x: spanX, y: -spanY * 0.68, z: -0.1 },
+      width: 0.016,
+      braids: 3,
+    },
+    {
+      plane: 2,
+      p0: { x: -spanX * 0.12, y: spanY, z: 0.02 },
+      p1: { x: -spanX * 0.66, y: spanY * 0.22, z: 0.18 },
+      p2: { x: spanX * 0.18, y: -spanY * 0.22, z: -0.04 },
+      p3: { x: -spanX * 0.38, y: -spanY, z: 0.12 },
+      width: 0.015,
+      braids: 2,
+    },
+    {
+      plane: 2,
+      p0: { x: spanX * 0.36, y: spanY, z: -0.02 },
+      p1: { x: spanX * 0.88, y: spanY * 0.16, z: 0.19 },
+      p2: { x: -spanX * 0.06, y: -spanY * 0.36, z: 0.08 },
+      p3: { x: spanX * 0.56, y: -spanY, z: -0.06 },
+      width: 0.015,
+      braids: 2,
+    },
+    {
+      plane: 2,
+      p0: { x: -spanX, y: spanY * 0.86, z: 0.08 },
+      p1: { x: -spanX * 0.42, y: spanY * 0.64, z: 0.22 },
+      p2: { x: spanX * 0.14, y: spanY * 0.92, z: 0.06 },
+      p3: { x: spanX, y: spanY * 0.44, z: -0.05 },
+      width: 0.014,
+      braids: 2,
+    },
+  ];
+
+  knotDefs.forEach((def, kIdx) => {
+    for (let b = 0; b < def.braids; b++) {
+      const off = (b - (def.braids - 1) / 2) * (def.plane === 0 ? 0.18 : def.plane === 1 ? 0.095 : 0.048);
+      const wave = Math.sin(kIdx * 1.7 + b * 2.1) * 0.14;
+      strands.push({
+        edgeId: `knot_p${def.plane}_${kIdx}_${b}`,
+        points: sampleCubicBezier3D(
+          { x: def.p0.x, y: def.p0.y + off, z: def.p0.z },
+          { x: def.p1.x + wave, y: def.p1.y - off * 0.9, z: def.p1.z + b * 0.04 },
+          { x: def.p2.x - wave, y: def.p2.y + off * 1.1, z: def.p2.z - b * 0.04 },
+          { x: def.p3.x, y: def.p3.y - off, z: def.p3.z },
+          30,
+        ),
+        branchIndex: (kIdx + b) % 6,
+        strandIndex: b,
+        fromId: `knot_${kIdx}`,
+        toId: `knot_${kIdx}`,
+        isAmbientTendril: true,
+        plane: def.plane,
+        ribbonWidth: def.width * (b === 0 ? 1.0 : 0.74),
       });
     }
   });
@@ -500,7 +678,7 @@ export function buildNodeMembraneRing3D(
 ): Vec3[] {
   const aspect = width / Math.max(1, height);
   const spreadX = aspect < 0.72 ? 0.64 : aspect < 1 ? 0.8 : 1.08;
-  const spreadY = aspect < 0.72 ? 1.18 : 1.0;
+  const spreadY = aspect < 0.72 ? 1.38 : 1.0;
   const base = getNodeWorldPos(node);
   const center: Vec3 = { x: base.x * spreadX, y: base.y * spreadY, z: base.z };
   const rBase = getNodeWorldRadius(node) * (aspect < 0.72 ? 0.92 : 1.0);

@@ -1,14 +1,16 @@
 /**
- * Main Eye Hub diegetic 1+5 void-ring node layer, Command Palette, Observer toast rail,
- * plus backward-compatible M1 `mountHubBars` / `getMobileActionBarDescriptors` exports.
- *
- * Zero stacked top/bottom wireframe button walls. Circles ARE the menus (>=56px hit targets).
+ * Locked Front Menu — Knotted Void Hub (`front_menu_knotted_void_hub.html`):
+ * - Wide `>=56px` Apple Spatial Liquid Glass pill capsules resting organically over live wire clearings.
+ * - ~2% pinpoint `#00E5FF`: tiny 6px glowing dots on `PLAY` and active node (`CHARACTERS` default whisper-rim).
+ * - Minimal bottom whisper: `SELECT NODE // DRAG PARALLAX // ESC BLINKS`.
+ * - Preserves backward-compatible M1 exports (`getMobileActionBarDescriptors`, `mountHubBars`).
  */
 import type { EyeFontScale, EyeSurfaceId } from '../adapters/engine-session.js';
 import type { EyeRendererPreference } from '../graphics/fallback-controller.js';
 import type { ProjectedNode, TopologyGraph } from '../graphics/topology.js';
 import { animateSpringEntrance, triggerHaptic } from '../gestures/springs.js';
 import { A11Y_COPY, LIFECYCLE_COPY } from './observer-copy-b.js';
+import { buildHubCornerVines } from './vines.js';
 
 export interface HubActionDescriptor {
   readonly id: string;
@@ -48,8 +50,8 @@ export interface VoidNodeLayerController {
 }
 
 /**
- * Mounts crisp accessible DOM `<button>` hit-targets positioned directly over the
- * 3D-projected hollow void rings (`>=56px` hit diameter, keyboard navigable).
+ * Mounts wide Liquid Glass pill capsules (`>=56px` tall, smooth pill ends) positioned over
+ * 3D-projected wire clearings inside the locked `1+5` knotted-void layout.
  */
 export function mountVoidNodeLayer(
   host: HTMLElement,
@@ -59,33 +61,41 @@ export function mountVoidNodeLayer(
   const buttons = new Map<string, HTMLButtonElement>();
   const hint = document.createElement('div');
   hint.className = 'eye-hub-hint';
-  hint.textContent = 'SELECT NODE  //  DRAG PARALLAX  //  ESC BLINKS';
+  hint.textContent = 'SELECT NODE // DRAG PARALLAX // ESC BLINKS';
 
   const handlers: Array<{ el: HTMLButtonElement; type: string; fn: EventListener }> = [];
 
   graph.nodes.forEach((node, idx) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'eye-void-node';
+    btn.className = `eye-void-capsule liquid-glass${node.isPupil ? ' is-pupil liquid-glass-elevated' : ''}`;
     btn.dataset['nodeId'] = node.id;
     btn.dataset['pupil'] = node.isPupil ? 'true' : 'false';
-    btn.dataset['active'] = node.isPupil ? 'true' : 'false';
+    const defaultPinpoint = Boolean(node.isPupil || node.id === 'characters');
+    btn.dataset['active'] = node.id === 'characters' ? 'true' : 'false';
     btn.setAttribute('aria-label', `${node.label} node (shortcut ${idx + 1})`);
     btn.setAttribute('aria-keyshortcuts', String(idx + 1));
 
-    const ring = document.createElement('span');
-    ring.className = 'eye-void-node-ring';
-    ring.setAttribute('aria-hidden', 'true');
+    const labelRow = document.createElement('span');
+    labelRow.className = 'eye-capsule-label-row';
+
+    if (defaultPinpoint) {
+      const dot = document.createElement('span');
+      dot.className = 'eye-pinpoint-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      labelRow.appendChild(dot);
+    }
 
     const label = document.createElement('span');
-    label.className = 'eye-void-node-label';
+    label.className = node.isPupil ? 'eye-capsule-label is-pupil' : 'eye-capsule-label';
     label.textContent = node.label;
+    labelRow.appendChild(label);
 
     const code = document.createElement('span');
-    code.className = 'eye-void-node-code';
+    code.className = 'eye-capsule-code';
     code.textContent = node.code;
 
-    btn.append(ring, label, code);
+    btn.append(labelRow, code);
 
     const onClick = (): void => {
       triggerHaptic('portal');
@@ -113,12 +123,18 @@ export function mountVoidNodeLayer(
   });
 
   const parentShell = host.parentElement;
+  const hubVines = buildHubCornerVines('hub');
   if (parentShell) {
+    parentShell.appendChild(hubVines);
     parentShell.appendChild(hint);
   }
+  const lastTransform = new Map<string, string>();
 
   return {
     updateProjected(nodes, activeNodeId): void {
+      const hostRect = host.getBoundingClientRect();
+      const hw = hostRect.width || 390;
+      const hh = hostRect.height || 844;
       for (const pn of nodes) {
         const btn = buttons.get(pn.node.id);
         if (!btn) continue;
@@ -127,17 +143,29 @@ export function mountVoidNodeLayer(
           btn.style.pointerEvents = 'none';
           continue;
         }
-        const diam = Math.max(56, Math.round(pn.hitDiameterPx * 0.92));
+        // Subtle radial lens scale falloff ("Zylo Eye-Lens Curvature") via 2D-safe translate3d
+        // (avoids per-frame inline perspective/rotateX compositing bugs with backdrop-filter on Android Chrome).
+        const dx = (pn.cx - hw * 0.5) / Math.max(1, hw * 0.5);
+        const dy = (pn.cy - hh * 0.5) / Math.max(1, hh * 0.5);
+        const radial = Math.min(1, Math.hypot(dx, dy));
+        const lensScale = pn.node.isPupil ? 1.0 : 1 - radial * 0.035;
+        const rx = Math.round(pn.cx * 2) / 2;
+        const ry = Math.round(pn.cy * 2) / 2;
+        const sc = Math.round(lensScale * 200) / 200;
+        const tf = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -50%) scale(${sc})`;
+
+        if (lastTransform.get(pn.node.id) !== tf) {
+          btn.style.transform = tf;
+          lastTransform.set(pn.node.id, tf);
+        }
         btn.style.opacity = '1';
         btn.style.pointerEvents = 'auto';
-        btn.style.width = `${diam}px`;
-        btn.style.height = `${diam}px`;
-        btn.style.transform = `translate3d(${pn.cx.toFixed(1)}px, ${pn.cy.toFixed(1)}px, 0) translate(-50%, -50%)`;
-        const isActive = activeNodeId ? activeNodeId === pn.node.id : Boolean(pn.node.isPupil);
+        const isActive = activeNodeId ? activeNodeId === pn.node.id : pn.node.id === 'characters';
         btn.dataset['active'] = isActive ? 'true' : 'false';
       }
       const inHub = parentShell?.dataset['surface'] === 'hub';
-      hint.style.opacity = inHub ? '0.68' : '0';
+      hint.style.opacity = inHub ? '0.78' : '0';
+      hubVines.style.opacity = inHub ? '1' : '0';
     },
     dispose(): void {
       for (const h of handlers) {
@@ -145,6 +173,8 @@ export function mountVoidNodeLayer(
       }
       for (const btn of buttons.values()) btn.remove();
       buttons.clear();
+      lastTransform.clear();
+      hubVines.remove();
       hint.remove();
     },
   };
@@ -170,7 +200,7 @@ export function mountCommandPalette(
   backdrop.setAttribute('aria-label', 'Command palette');
 
   const panel = document.createElement('div');
-  panel.className = 'eye-palette-panel';
+  panel.className = 'eye-palette-panel liquid-glass liquid-glass-elevated';
 
   const input = document.createElement('input');
   input.type = 'search';
@@ -222,7 +252,7 @@ export function mountCommandPalette(
   backdrop.appendChild(panel);
   host.appendChild(backdrop);
   renderItems('');
-  const anim = animateSpringEntrance(panel, { fromY: -10, fromScale: 0.99, durationMs: 220 });
+  const anim = animateSpringEntrance(panel, { fromY: -10, fromScale: 0.985, durationMs: 240 });
   globalThis.setTimeout(() => input.focus(), 10);
 
   return () => {
@@ -235,7 +265,7 @@ export function showObserverToast(railEl: HTMLElement | null, message: string, d
   if (!railEl) return;
   railEl.innerHTML = '';
   const toast = document.createElement('div');
-  toast.className = 'eye-toast';
+  toast.className = 'eye-toast liquid-glass';
   toast.textContent = message;
   railEl.appendChild(toast);
   const anim = animateSpringEntrance(toast, { fromY: -6, fromScale: 0.98, durationMs: 220 });
@@ -245,7 +275,7 @@ export function showObserverToast(railEl: HTMLElement | null, message: string, d
   }, durationMs);
 }
 
-/* --- Backward-compatible M1 HubBar exports (zero permanent bar rendered in Phase 1.5 shell) --- */
+/* --- Backward-compatible M1 HubBar exports --- */
 
 export interface HubBarCallbacks {
   readonly onSave: () => void;

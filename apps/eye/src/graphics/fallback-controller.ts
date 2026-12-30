@@ -102,6 +102,7 @@ export class EyeFallbackController {
   private readonly onNodeSelect?: (nodeId: string) => void;
   private readonly onProjectedNodes?: (nodes: readonly ProjectedNode[], width: number, height: number) => void;
   private readonly onApertureUpdate?: (openAmount: number) => void;
+  private readonly onParallaxUpdate?: (px: number, py: number) => void;
 
   private preference: EyeRendererPreference = 'auto';
   private activeMode: EyeRendererMode = 'plain_text';
@@ -112,6 +113,7 @@ export class EyeFallbackController {
   private timeSec = 0;
   private framesRendered = 0;
   private avgFrameMs = 0;
+  private avgRafMs = 0;
 
   private parallaxTargetX = 0;
   private parallaxTargetY = 0;
@@ -133,6 +135,7 @@ export class EyeFallbackController {
     errorMode: false,
     paused: false,
     lowPower: false,
+    presenceOpacity: 0.9,
     apertureOpen: 1,
     parallaxX: 0,
     parallaxY: 0,
@@ -156,6 +159,7 @@ export class EyeFallbackController {
       readonly onNodeSelect?: (nodeId: string) => void;
       readonly onProjectedNodes?: (nodes: readonly ProjectedNode[], width: number, height: number) => void;
       readonly onApertureUpdate?: (openAmount: number) => void;
+      readonly onParallaxUpdate?: (px: number, py: number) => void;
     },
   ) {
     this.host = host;
@@ -165,6 +169,7 @@ export class EyeFallbackController {
     if (options?.onNodeSelect) this.onNodeSelect = options.onNodeSelect;
     if (options?.onProjectedNodes) this.onProjectedNodes = options.onProjectedNodes;
     if (options?.onApertureUpdate) this.onApertureUpdate = options.onApertureUpdate;
+    if (options?.onParallaxUpdate) this.onParallaxUpdate = options.onParallaxUpdate;
     const hw = probeEyeHardware();
     this.preference = options?.preference ?? 'auto';
     const initAp = options?.initialAperture ?? 1;
@@ -190,8 +195,12 @@ export class EyeFallbackController {
     return this.state;
   }
 
-  get frameStats(): { readonly frames: number; readonly avgFrameMs: number } {
-    return { frames: this.framesRendered, avgFrameMs: Number(this.avgFrameMs.toFixed(2)) };
+  get frameStats(): { readonly frames: number; readonly avgFrameMs: number; readonly avgRafMs: number } {
+    return {
+      frames: this.framesRendered,
+      avgFrameMs: Number(this.avgFrameMs.toFixed(2)),
+      avgRafMs: Number(this.avgRafMs.toFixed(2)),
+    };
   }
 
   setPreference(pref: EyeRendererPreference): EyeRendererMode {
@@ -219,6 +228,13 @@ export class EyeFallbackController {
   setLowPower(lowPower: boolean): void {
     if (this.state.lowPower === lowPower) return;
     this.state = { ...this.state, lowPower };
+    this.renderNow();
+  }
+
+  setPresenceOpacity(presenceOpacity: number): void {
+    const clamped = Math.max(0.06, Math.min(1, presenceOpacity));
+    if (this.state.presenceOpacity === clamped) return;
+    this.state = { ...this.state, presenceOpacity: clamped };
     this.renderNow();
   }
 
@@ -319,7 +335,11 @@ export class EyeFallbackController {
         this.rafId = globalThis.requestAnimationFrame(tick);
         return;
       }
-      const dt = this.lastFrameTs > 0 ? Math.min(0.06, (ts - this.lastFrameTs) / 1000) : 0.016;
+      const rawDtMs = this.lastFrameTs > 0 ? ts - this.lastFrameTs : 0;
+      const dt = this.lastFrameTs > 0 ? Math.min(0.06, rawDtMs / 1000) : 0.016;
+      if (rawDtMs > 0 && rawDtMs < 250) {
+        this.avgRafMs = this.avgRafMs === 0 ? rawDtMs : this.avgRafMs * 0.9 + rawDtMs * 0.1;
+      }
       this.lastFrameTs = ts;
       this.lastRenderTs = ts;
       this.timeSec += dt;
@@ -327,6 +347,7 @@ export class EyeFallbackController {
       // Damped spring parallax.
       this.parallaxXSpring = stepSpring(this.parallaxXSpring, this.parallaxTargetX, EYE_SPRINGS.parallax, dt);
       this.parallaxYSpring = stepSpring(this.parallaxYSpring, this.parallaxTargetY, EYE_SPRINGS.parallax, dt);
+      this.onParallaxUpdate?.(this.parallaxXSpring.value, this.parallaxYSpring.value);
 
       // Eyelid aperture spring.
       let apertureOpen = this.state.apertureOpen ?? 1;
@@ -340,18 +361,18 @@ export class EyeFallbackController {
         this.onApertureUpdate?.(apertureOpen);
       }
 
-      // 3D Bezier portal fly-through progression (~580ms).
+      // 3D Bezier wire-driven portal fly-through (~310ms, within 280-340ms spec).
       let portalProgress = this.state.portalProgress ?? 0;
       let portalNodeId = this.state.portalNodeId ?? null;
       if (this.portalTarget > 0.5 && portalProgress < 1) {
-        portalProgress = Math.min(1, portalProgress + dt * 1.85);
+        portalProgress = Math.min(1, portalProgress + dt * 3.25);
         if (portalProgress >= 1 && this.portalDoneCb) {
           const cb = this.portalDoneCb;
           this.portalDoneCb = null;
           cb();
         }
       } else if (this.portalTarget < 0.5 && portalProgress > 0) {
-        portalProgress = Math.max(0, portalProgress - dt * 2.2);
+        portalProgress = Math.max(0, portalProgress - dt * 3.5);
         if (portalProgress <= 0.001) {
           portalProgress = 0;
           portalNodeId = null;

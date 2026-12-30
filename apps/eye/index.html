@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* http://[::1]:* ws://127.0.0.1:* ws://localhost:* ws://[::1]:*; img-src 'self' data:;"
+    />
+    <title>Zylo — The Eye (Lane A Shell)</title>
+    <link rel="stylesheet" href="./styles/eye.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "zylo-core": "../../dist/index.js",
+          "zylo-bridge": "../../zylo-dev/dist/bridge.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <main id="eye-root" class="eye-shell" aria-label="Zylo Eye Harness">
+      <header class="eye-hud-top">
+        <div class="eye-brand-lockup">
+          <div id="eye-emblem" class="eye-emblem" aria-hidden="true"></div>
+          <div class="eye-brand-meta">
+            <span class="eye-wordmark">ZYLO</span>
+            <span id="eye-status-line" class="eye-status-text" role="status" aria-live="polite">
+              Zylo is watching.
+            </span>
+          </div>
+        </div>
+        <div class="eye-controls" role="toolbar" aria-label="Renderer controls">
+          <button type="button" id="eye-toggle-renderer" class="eye-btn" data-renderer-cycle>
+            Renderer: auto
+          </button>
+          <button type="button" id="eye-toggle-motion" class="eye-btn" data-motion-toggle>
+            Pause
+          </button>
+        </div>
+      </header>
+
+      <section id="eye-viewport" class="eye-viewport" aria-label="Neural topology viewport"></section>
+
+      <footer class="eye-hud-bottom">
+        <span id="eye-telemetry" class="eye-telemetry">mode=pending | nodes=0 | state=idle</span>
+        <span class="eye-ledger-line">Only you, and the ledger.</span>
+      </footer>
+    </main>
+
+    <script type="module">
+      import { mountEyeLaneAPreview } from './dist/index.js';
+      const root = document.getElementById('eye-root');
+      if (root) {
+        mountEyeLaneAPreview(root);
+      }
+    </script>
+  </body>
+</html>

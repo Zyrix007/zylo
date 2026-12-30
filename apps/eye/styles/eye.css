@@ -1,0 +1,266 @@
+/* Zylo Taste Filter visual tokens (void black, structural white/gray, cyan active-only). */
+:root {
+  --eye-void: #000000;
+  --eye-surface: #0a0a0a;
+  --eye-hairline: #2a2a2a;
+  --eye-wire: #6b6b6b;
+  --eye-wire-bright: #dcdcdc;
+  --eye-ink: #f2f2f2;
+  --eye-ink-muted: #9a9a9a;
+  --eye-cyan: #00e5ff;
+  --eye-cyan-dim: rgba(0, 229, 255, 0.24);
+  --eye-error-wire: #4a4a4a;
+  --eye-touch-min: 56px;
+  --eye-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --eye-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --eye-vv-offset-bottom: 0px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background-color: var(--eye-void);
+  color: var(--eye-ink);
+  font-family: var(--eye-sans);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.eye-shell {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  width: 100%;
+  height: 100dvh;
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--eye-vv-offset-bottom));
+  background: var(--eye-void);
+}
+
+.eye-hud-top,
+.eye-hud-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-color: var(--eye-hairline);
+  background: rgba(0, 0, 0, 0.88);
+  z-index: 4;
+}
+
+.eye-hud-top {
+  border-bottom: 1px solid var(--eye-hairline);
+  flex-wrap: wrap;
+}
+
+.eye-hud-bottom {
+  border-top: 1px solid var(--eye-hairline);
+  font-family: var(--eye-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  color: var(--eye-ink-muted);
+  flex-wrap: wrap;
+}
+
+.eye-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.eye-emblem {
+  width: 56px;
+  height: 28px;
+  flex: 0 0 auto;
+}
+
+.eye-brand-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.eye-wordmark {
+  font-family: var(--eye-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.28em;
+  color: var(--eye-ink);
+}
+
+.eye-status-text {
+  font-family: var(--eye-mono);
+  font-size: 0.72rem;
+  color: var(--eye-ink-muted);
+}
+
+.eye-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.eye-btn {
+  min-width: var(--eye-touch-min);
+  min-height: var(--eye-touch-min);
+  padding: 0 14px;
+  border: 1px solid var(--eye-hairline);
+  background: var(--eye-void);
+  color: var(--eye-ink);
+  font-family: var(--eye-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.eye-btn:hover {
+  border-color: var(--eye-wire-bright);
+}
+
+.eye-btn:focus-visible {
+  outline: 2px solid var(--eye-cyan);
+  outline-offset: 2px;
+}
+
+.eye-btn[data-active="true"] {
+  border-color: var(--eye-cyan);
+  color: var(--eye-cyan);
+  background: rgba(0, 229, 255, 0.06);
+}
+
+.eye-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--eye-void);
+}
+
+.eye-surface-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.eye-plain-view {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--eye-void);
+}
+
+.eye-plain-log {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--eye-hairline);
+  font-family: var(--eye-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--eye-ink-muted);
+  white-space: pre-wrap;
+}
+
+.eye-plain-nodes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.eye-node-card {
+  min-width: var(--eye-touch-min);
+  min-height: var(--eye-touch-min);
+  padding: 12px 14px;
+  border: 1px solid var(--eye-hairline);
+  background: var(--eye-surface);
+  color: var(--eye-ink);
+  font-family: var(--eye-mono);
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.eye-node-card:focus-visible {
+  outline: 2px solid var(--eye-cyan);
+  outline-offset: 2px;
+}
+
+.eye-node-card[data-active="true"] {
+  border-color: var(--eye-cyan);
+}
+
+.eye-node-chip {
+  display: inline-block;
+  padding: 2px 6px;
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  border: 1px solid var(--eye-wire);
+  color: var(--eye-ink-muted);
+  align-self: flex-start;
+}
+
+.eye-node-card[data-active="true"] .eye-node-chip {
+  border-color: var(--eye-cyan);
+  background: var(--eye-cyan);
+  color: var(--eye-void);
+}
+
+.eye-telemetry {
+  color: var(--eye-ink);
+}
+
+.eye-ledger-line {
+  color: var(--eye-ink-muted);
+}
+
+/* Reduced-motion safe SVG blink opt-in */
+.eye-emblem svg .eye-lid-anim {
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .eye-emblem svg[data-motion="active"] .eye-lid-anim {
+    animation: eye-blink 7.5s infinite;
+  }
+}
+
+@keyframes eye-blink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.12);
+  }
+}
+
+@media (max-width: 480px) {
+  .eye-hud-top,
+  .eye-hud-bottom {
+    padding: 8px 10px;
+  }
+  .eye-btn {
+    padding: 0 10px;
+    font-size: 0.68rem;
+  }
+}

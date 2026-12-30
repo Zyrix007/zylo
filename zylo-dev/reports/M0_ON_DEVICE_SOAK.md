@@ -5,12 +5,13 @@
 - Commit: `d6746b2` (HEAD)
 - Device: Android/Termux arm64
 - Node: v26.15.1
-- Inference endpoint: OlliteRT Beta `127.0.0.1:8000/v1`
+- Inference endpoint: OlliteRT `0.9.7-beta.1` (`b49ca661`, GPU + MTP enabled, `18.4s` cold load + warmup, `127.0.0.1:8000/v1`)
 - Model: `Gemma-4-E4B-it` thinking-OFF
 - `timeout_ms`: `240000`
 - Verified against frozen `src/` (`zylo-core` at `c573d9e`) and frozen `zylo-dev/src/ipc.ts` (`e511fbf`) — both zero diff at HEAD.
 - Test suite: 277/277 passing, 86 suites, 0 failures.
 - Report source: `./soak-20.json` (real on-device run, copied verbatim to `zylo-dev/reports/m0-soak-20-android-gemma4.json`).
+- Server log `ollitert_logs_20261230_081959.json` referenced for throughput data was not found on disk; throughput figures below are user-provided from that log.
 
 ## Telemetry
 
@@ -55,16 +56,34 @@
 
 Thermal fields are null because the non-root Android device has no readable `/sys/class/thermal` zones.
 
+## Inference Throughput (user-provided from OlliteRT server log)
+
+| Metric | Range | Notes |
+|---|---|---|
+| Prefill throughput | 125–177 tok/s | |
+| Decode throughput | 14.4–20.5 tok/s | Single dip to 9.7 tok/s on Turn 10 |
+| Decode throughput (Turn 20 recovery) | 20.0 tok/s | |
+| HTTP 200 responses | 20/20 | All with `finish_reason: "stop"` |
+| Thermal collapse | None observed | |
+
+The source log `ollitert_logs_20261230_081959.json` was not found on disk; these figures are reported as user-provided.
+
 ## Raw prose excerpts
 
-None available. The `soak-20.json.state/` directory stores turn metadata only (`checkpoint.jsonl`, `state.json`, profiles, and the world scaffold). The `current_report/`, `episodes/`, and `memories/` directories are empty. No generated turn prose exists on disk in this folder, so no verbatim excerpts are included.
+None available. The `soak-20.json.state/` directory stored turn metadata only (`checkpoint.jsonl`, `state.json`, profiles, and the world scaffold). The `current_report/`, `episodes/`, and `memories/` directories were empty. No generated turn prose exists on disk in this folder, so no verbatim excerpts are included.
 
-## Caveats
+## Key engineering findings
 
-a) Soak length adjusted from 100 to 20 turns due to ~45–60s/turn real phone inference time. `--turns` remains configurable to 50/100/500.
+a) Upstream LiteRT-LM 0.11.0 GPU sampler bug (`google-ai-edge/LiteRT-LM#2080`, logged by OlliteRT): the GPU executor ignores `temperature`/`top_p`/`top_k`/`seed` and forces deterministic greedy decoding. This explains verbatim loops on repeated soak prompts and is relevant to the M2 Hardware/Model Recommender.
 
-b) `soak-20.json.state/checkpoint.jsonl` retained 20 records from a prior aborted attempt (turns 1–8 ok, turns 9–20 `fetch failed` when OlliteRT dropped). `resume=false` kept `soak-20.json` strictly scoped to the clean 20/20 run; prior-attempt records were not counted in the report.
+b) Raw-turn vector pollution and prompt-echo cascade (Turns 3 -> 11 -> 19): Turn 3 echoed the `System: Zylo Engine canon lock...` header. Indexing raw assistant prose into vector memory caused Turn 11 and Turn 19 (1,215 completion tokens, 89.1s max-latency outlier) to recursively echo fabricated `[turn:...]` headers. Documents why real play relies on crystallized PCM summaries and output-leak guards rather than raw-turn vector dumps.
 
-c) User-reported Thinking-ON stress-test caveat (source file removed): 10/15 ok (92–193s/turn), 5x 240s timeouts (33%), and raw-prose vector echo plus token stuttering (`"the the the"`) when approximately four full ~500-word raw turns (~3.2k tokens) were injected back into context. Documents why crystallized PCM summaries and episodes matter for small local models.
+## Honest caveats
 
-d) WebView/Doze foreground-service soak remains tracked separately in M2 (T5); CLI soak does not substitute for WebView lifecycle testing.
+c) Soak length adjusted from 100 to 20 turns due to ~45–60s/turn real phone inference time. `--turns` remains configurable to 50/100/500.
+
+d) `soak-20.json.state/checkpoint.jsonl` retained 20 records from a prior aborted attempt (turns 1–8 ok, turns 9–20 `fetch failed` when OlliteRT dropped). `resume=false` kept `soak-20.json` strictly scoped to the clean 20/20 run; prior-attempt records were not counted in the report.
+
+e) User-reported Thinking-ON stress-test caveat (source file removed): 10/15 ok (92–193s/turn), 5x 240s timeouts (33%), and raw-prose vector echo plus token stuttering (`"the the the"`) when approximately four full ~500-word raw turns (~3.2k tokens) were injected back into context. Documents why crystallized PCM summaries and episodes matter for small local models.
+
+f) WebView/Doze foreground-service soak remains tracked separately in M2 (T5); CLI soak does not substitute for WebView lifecycle testing.

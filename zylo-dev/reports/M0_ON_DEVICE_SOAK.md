@@ -66,11 +66,26 @@ Thermal fields are null because the non-root Android device has no readable `/sy
 | HTTP 200 responses | 20/20 | All with `finish_reason: "stop"` |
 | Thermal collapse | None observed | |
 
-The source log `ollitert_logs_20261230_081959.json` was not found on disk; these figures are reported as user-provided.
+Source: `zylo-dev/reports/raw/ollitert_logs_20261230_081959.json`.
 
-## Raw prose excerpts
+## Verbatim Excerpts
 
-None available. The `soak-20.json.state/` directory stored turn metadata only (`checkpoint.jsonl`, `state.json`, profiles, and the world scaffold). The `current_report/`, `episodes/`, and `memories/` directories were empty. No generated turn prose exists on disk in this folder, so no verbatim excerpts are included.
+Quoted verbatim from `zylo-dev/reports/raw/ollitert_logs_20261230_081959.json`:
+
+### Turn 1 — Clean 4B local prose floor (`584` completion tokens, `20.2 tok/s`, `43348 ms`)
+
+> The air in the Soak World, even in the relative stillness of the main hub, carries the heavy, metallic tang of aged brass and damp stone. The light here is not the clean, sharp illumination of a modern city, but a diffused, amber glow that seems to seep from the very mortar of the architecture.
+>
+> You approach the front archway, the massive, soot-stained stone framing a view into the deeper, more shadowed recesses of the world. Near the base of this imposing structure, resting on a low, moss-covered plinth, sits the brass lantern.
+
+### Turn 19 — Raw-turn vector cascade outlier (`1,215` completion tokens, `89.1 s` / `89060 ms`)
+
+> System: Zylo Engine canon lock: world_id=bmap_zylo_m0_soak_world_1897_v1, stage=immersive_world, gravity=deep_immersive.
+>
+> [...]
+>
+> Retrieved local memory:
+> - [turn:1798599999999999:999999999999999] Player: [Turn 1] Listen quietly by the heavy oak door.
 
 ## Key engineering findings
 

@@ -32,7 +32,7 @@ import { A11Y_COPY, BYOM_PROBE_COPY, LADDER_BLIND_COPY, LIFECYCLE_COPY } from '.
 import { formatCount, formatRelativeTime } from './text-format.js';
 import { buildSectionGutterVines, buildVineOverLayer, buildVineUnderLayer, triggerVineTransmit } from './vines.js';
 import { renderWorldsGallery, type WorldCardEntry } from './worlds-gallery.js';
-import { animateZyloIconVerb, createZyloIcon, nodeIdToZyloIcon } from './zylo-icons.js';
+import { animateZyloIconVerb, createZyloIcon } from './zylo-icons.js';
 
 export type LifecycleTabId =
   | 'gallery'
@@ -115,8 +115,8 @@ const CHAMBER_META: Readonly<
   >
 > = Object.freeze({
   worlds: {
-    code: '01 // DISCOVERY',
-    title: 'Worlds & Creator',
+    code: 'Indexes and timelines',
+    title: 'Worlds',
     footer: 'Branch paths stay isolated until merged.',
     defaultTab: 'gallery',
     tabs: [
@@ -126,15 +126,15 @@ const CHAMBER_META: Readonly<
     ],
   },
   characters: {
-    code: '02 // CAST',
+    code: 'Profiles and knowledge bounds',
     title: 'Characters',
     footer: 'Dossiers stay local on this device.',
     defaultTab: 'characters',
     tabs: [{ id: 'characters', label: 'Profiles' }],
   },
   models: {
-    code: '03 // MODELS',
-    title: 'Models & Seals',
+    code: 'Endpoints and verification seals',
+    title: 'Models',
     footer: 'Endpoints are probed before claiming availability.',
     defaultTab: 'probe',
     tabs: [
@@ -144,8 +144,8 @@ const CHAMBER_META: Readonly<
     ],
   },
   memory: {
-    code: '04 // MEMORY',
-    title: 'Memory & Ledger',
+    code: 'Checkpoints and pacing',
+    title: 'Memory',
     footer: 'Checkpoints remain sealed across model swaps.',
     defaultTab: 'memory',
     tabs: [
@@ -154,7 +154,7 @@ const CHAMBER_META: Readonly<
     ],
   },
   settings: {
-    code: '05 // SETTINGS',
+    code: 'Reading, motion, and display',
     title: 'Settings',
     footer: LIFECYCLE_COPY.save_exit_line_1 + ' ' + LIFECYCLE_COPY.save_exit_line_2,
     defaultTab: 'settings',
@@ -226,11 +226,9 @@ export function mountLifecycleView(
 
   const backBtn = document.createElement('button');
   backBtn.type = 'button';
-  backBtn.className = 'eye-back-btn liquid-glass';
-  backBtn.setAttribute('aria-label', 'Back to neural hub');
-  const backLabel = document.createElement('span');
-  backLabel.textContent = 'Back';
-  backBtn.append(createZyloIcon('back', { size: 16 }), backLabel);
+  backBtn.className = 'eye-back-btn';
+  backBtn.setAttribute('aria-label', 'Back to hub');
+  backBtn.append(createZyloIcon('back', { size: 18 }));
   backBtn.addEventListener('click', () => {
     triggerHaptic('blink');
     animateZyloIconVerb(backBtn, 'back', {
@@ -242,25 +240,20 @@ export function mountLifecycleView(
     callbacks.onBlinkHome?.();
   });
 
-  const chamberIconName = nodeIdToZyloIcon(chamber);
   const titleGroup = document.createElement('div');
   titleGroup.className = 'eye-chamber-title-group';
-  const kickerRow = document.createElement('div');
-  kickerRow.className = 'eye-chamber-kicker-row';
-  const chamberIcon = createZyloIcon(chamberIconName, { size: 14, active: true });
-  const kicker = document.createElement('span');
-  kicker.className = 'eye-chamber-kicker';
-  kicker.textContent = meta.code;
-  kickerRow.append(chamberIcon, kicker);
   const h1 = document.createElement('h1');
   h1.className = 'eye-panel-title';
   h1.textContent = meta.title;
-  titleGroup.append(kickerRow, h1);
+  const kicker = document.createElement('span');
+  kicker.className = 'eye-chamber-kicker';
+  kicker.textContent = meta.code;
+  titleGroup.append(h1, kicker);
   leftHead.append(backBtn, titleGroup);
 
   const cmdKeyBtn = document.createElement('button');
   cmdKeyBtn.type = 'button';
-  cmdKeyBtn.className = 'eye-icon-btn liquid-glass';
+  cmdKeyBtn.className = 'eye-icon-btn';
   cmdKeyBtn.setAttribute('aria-label', 'Open quick search');
   cmdKeyBtn.textContent = 'K';
   cmdKeyBtn.addEventListener('click', () => {
@@ -509,11 +502,6 @@ export function mountLifecycleView(
       btn.addEventListener('click', () => {
         triggerHaptic('tap');
         pulseTransmit();
-        animateZyloIconVerb(chamberIcon, chamberIconName, {
-          reducedMotion: callbacks.isReducedMotion?.(),
-          onWireBurst: callbacks.onWireBurst,
-          originId: chamber,
-        });
         activeTab = spec.id;
         lastError = null;
         render();
@@ -558,8 +546,8 @@ export function mountLifecycleView(
 
   const renderProbeTab = (): void => {
     const lp = session.lastProbe;
-    const statusText = lp ? lp.status.toUpperCase() : 'UNPROBED';
-    const { wrap, box } = mkGroup(`MODEL ENDPOINT // ${statusText}`, true);
+    const statusText = lp ? lp.status : 'unprobed';
+    const { wrap, box } = mkGroup(`Model endpoint · ${statusText}`, true);
 
     const fields = document.createElement('div');
     fields.className = 'eye-group-pad';
@@ -677,7 +665,7 @@ export function mountLifecycleView(
     ladderPad.append(note, ladderRow);
     ladderGroup.box.appendChild(ladderPad);
 
-    const sealsGroup = mkGroup(`COMPATIBILITY SEALS // ${session.getBlindSpecRef()}`, true);
+    const sealsGroup = mkGroup(`Compatibility seals · ${session.getBlindSpecRef()}`, true);
     const audit = session.getBlindGateAudit();
     if (audit.total_gates === 0) {
       const empty = document.createElement('div');
@@ -832,7 +820,7 @@ export function mountLifecycleView(
         t.textContent = c.name;
         const s = document.createElement('span');
         s.className = 'eye-row-sub';
-        s.textContent = `${c.character_id} // ${c.voice || 'neutral voice'}`;
+        s.textContent = `${c.character_id} · ${c.voice || 'neutral voice'}`;
         info.append(t, s);
         const dot = document.createElement('span');
         dot.className = session.activeCharacterIds.includes(c.character_id)
@@ -928,7 +916,7 @@ export function mountLifecycleView(
 
     addNode(session.baseMap.title || 'Baseline Ledger', `TURN ${session.currentTurn}`, true, 'TRUNK');
     session.forks.forEach((f, idx) => {
-      addNode(`WHAT-IF // ${f.fork_id}`, `${f.report.entries.length} entries`, false, `BRANCH ${idx + 1}`);
+      addNode(`What-if · ${f.fork_id}`, `${f.report.entries.length} entries`, false, `Branch ${idx + 1}`);
     });
     tlGroup.box.appendChild(tlList);
 
@@ -1006,7 +994,8 @@ export function mountLifecycleView(
     );
 
     // Saved Episode Checkpoints tied along a glowing white vertical thread
-    const cpGroup = mkGroup(`SAVED CHECKPOINTS // ${formatCount(session.snapshots.length)} LEDGER POINTS`);
+    const cpCount = session.snapshots.length;
+    const cpGroup = mkGroup(`Saved checkpoints · ${formatCount(cpCount)} ${cpCount === 1 ? 'point' : 'points'}`);
     const thread = document.createElement('div');
     thread.className = 'eye-thread-list';
     const line = document.createElement('span');
@@ -1034,7 +1023,7 @@ export function mountLifecycleView(
         t.textContent = s.snapshot_id;
         const sub = document.createElement('span');
         sub.className = 'eye-row-sub';
-        sub.textContent = `TURN ${formatCount(s.turn)} // ${formatRelativeTime(s.saved_at)}`;
+        sub.textContent = `Turn ${formatCount(s.turn)} · ${formatRelativeTime(s.saved_at)}`;
         info.append(t, sub);
         const tag = document.createElement('span');
         tag.className = 'eye-row-sub';
@@ -1136,11 +1125,11 @@ export function mountLifecycleView(
 
   const renderSettingsTab = (): void => {
     const rm = options?.getRuntimeMeta?.();
-    const displayGroup = mkGroup('DISPLAY & MOTION');
+    const displayGroup = mkGroup('Display & motion');
     displayGroup.box.append(
       makeSwitchRow(
         'Guided Watcher',
-        guidedWatcherVoice ? 'OBSERVER PRESENCE' : 'CLINICAL LABELS',
+        guidedWatcherVoice ? 'Observer presence' : 'Clinical labels',
         guidedWatcherVoice,
         () => {
           guidedWatcherVoice = !guidedWatcherVoice;
@@ -1149,7 +1138,7 @@ export function mountLifecycleView(
       ),
       makeSwitchRow(
         A11Y_COPY.motion_kill_label,
-        rm?.reducedMotion ? 'STATIC FALLBACK' : 'LIVE SPRINGS',
+        rm?.reducedMotion ? 'Static fallback' : 'Live springs',
         Boolean(rm?.reducedMotion),
         () => {
           callbacks.onToggleReducedMotion?.();
@@ -1158,7 +1147,7 @@ export function mountLifecycleView(
       ),
       makeSwitchRow(
         A11Y_COPY.plain_text_toggle,
-        rm?.rendererPref === 'plain_text' ? 'TEXT ACCESSIBILITY' : '3D KNOTTED VOID',
+        rm?.rendererPref === 'plain_text' ? 'Text accessibility' : '3D field active',
         rm?.rendererPref === 'plain_text',
         () => {
           callbacks.onTogglePlainText?.();
@@ -1185,7 +1174,7 @@ export function mountLifecycleView(
     displayGroup.box.append(
       makeSwitchRow(
         'Serif prose (PLAY)',
-        rm?.playSerif ? 'SOURCE SERIF 4 ACTIVE' : 'SANS DEFAULT (OFF)',
+        rm?.playSerif ? 'Source Serif 4 active' : 'Sans default (off)',
         Boolean(rm?.playSerif),
         () => {
           callbacks.onTogglePlaySerif?.();
@@ -1194,7 +1183,7 @@ export function mountLifecycleView(
       ),
       makeSwitchRow(
         'Audio cues',
-        rm?.audioCues ? 'SUBTLE SEAL TONE ON' : 'SILENT DEFAULT (OFF)',
+        rm?.audioCues ? 'Subtle seal tone on' : 'Silent default (off)',
         Boolean(rm?.audioCues),
         () => {
           callbacks.onToggleAudioCues?.();
@@ -1203,7 +1192,7 @@ export function mountLifecycleView(
       ),
     );
 
-    const lumVal = Math.max(72, Math.min(100, rm?.inkLuminance ?? 90));
+    const lumVal = Math.max(72, Math.min(100, rm?.inkLuminance ?? 93));
     const lumRow = document.createElement('label');
     lumRow.className = 'eye-range-row';
     const lumMeta = document.createElement('div');
@@ -1213,7 +1202,7 @@ export function mountLifecycleView(
     lumTitle.textContent = 'Ink luminance';
     const lumSub = document.createElement('span');
     lumSub.className = 'eye-row-sub';
-    lumSub.textContent = `${lumVal}% // PAPER-WHITE FLOOR >= 4.5:1`;
+    lumSub.textContent = `${lumVal}% · contrast floor ≥ 4.5:1`;
     lumMeta.append(lumTitle, lumSub);
     const lumSlider = document.createElement('input');
     lumSlider.type = 'range';
@@ -1225,13 +1214,13 @@ export function mountLifecycleView(
     lumSlider.setAttribute('aria-label', 'Ink luminance percentage');
     lumSlider.addEventListener('input', () => {
       const next = Number(lumSlider.value);
-      lumSub.textContent = `${next}% // PAPER-WHITE FLOOR >= 4.5:1`;
+      lumSub.textContent = `${next}% · contrast floor ≥ 4.5:1`;
       callbacks.onSetInkLuminance?.(next);
     });
     lumRow.append(lumMeta, lumSlider);
     displayGroup.box.appendChild(lumRow);
 
-    const harnessGroup = mkGroup('HARNESS & PREVIEW');
+    const harnessGroup = mkGroup('Harness & preview');
     harnessGroup.box.append(
       makeSwitchRow(
         LIFECYCLE_COPY.hub_bar_pure_harness,

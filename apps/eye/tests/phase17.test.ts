@@ -29,29 +29,38 @@ describe('Phase 1.7 — Feel & Lens (clear lens tokens, spring fluidity, B2-B7, 
   it('enforces clear lens tokens within fill 0.30-0.35, rim 0.12-0.16, 1px specular inset, blur 16-20px saturate(1.5), and opaque fallbacks', () => {
     const tokens = stripComments(fs.readFileSync(path.join(EYE_ROOT, 'styles', 'design-tokens.css'), 'utf8'));
 
-    const fillMatch = tokens.match(/--eye-lens-fill:\s*rgba\(\s*6,\s*8,\s*11,\s*([0-9.]+)\s*\)/);
-    assert.ok(fillMatch, 'Missing --eye-lens-fill: rgba(6, 8, 11, 0.30..0.35)');
+    // Phase 1.8 Design Lab ("Darkroom Instrument") smoked neutral-density optical glass.
+    const fillMatch = tokens.match(/--eye-lens-fill:\s*rgba\(\s*16,\s*19,\s*24,\s*([0-9.]+)\s*\)/);
+    assert.ok(fillMatch, 'Missing --eye-lens-fill smoked graphite token');
     const fillAlpha = Number(fillMatch[1]);
-    assert.ok(fillAlpha >= 0.30 && fillAlpha <= 0.35, `Lens fill alpha out of range: ${fillAlpha}`);
+    assert.ok(fillAlpha >= 0.65 && fillAlpha <= 0.80, `Smoked lens fill alpha out of range: ${fillAlpha}`);
 
-    const elevMatch = tokens.match(/--eye-lens-fill-elevated:\s*rgba\(\s*6,\s*8,\s*11,\s*([0-9.]+)\s*\)/);
+    const elevMatch = tokens.match(/--eye-lens-fill-elevated:\s*rgba\(\s*23,\s*27,\s*34,\s*([0-9.]+)\s*\)/);
     assert.ok(elevMatch, 'Missing --eye-lens-fill-elevated');
     const elevAlpha = Number(elevMatch[1]);
-    assert.ok(elevAlpha >= 0.30 && elevAlpha <= 0.35, `Lens elevated fill alpha out of range: ${elevAlpha}`);
+    assert.ok(elevAlpha >= 0.80 && elevAlpha <= 0.92, `Smoked lens elevated alpha out of range: ${elevAlpha}`);
 
-    const rimMatch = tokens.match(/--eye-lens-rim:\s*rgba\(\s*229,\s*231,\s*235,\s*([0-9.]+)\s*\)/);
-    assert.ok(rimMatch, 'Missing --eye-lens-rim: rgba(229, 231, 235, 0.12..0.16)');
+    const rimMatch = tokens.match(/--eye-lens-rim:\s*rgba\(\s*242,\s*239,\s*233,\s*([0-9.]+)\s*\)/);
+    assert.ok(rimMatch, 'Missing --eye-lens-rim paper-hairline token');
     const rimAlpha = Number(rimMatch[1]);
-    assert.ok(rimAlpha >= 0.12 && rimAlpha <= 0.16, `Lens rim alpha out of range: ${rimAlpha}`);
+    assert.ok(rimAlpha >= 0.08 && rimAlpha <= 0.16, `Lens rim alpha out of range: ${rimAlpha}`);
 
     const blurMatch = tokens.match(/--eye-lens-blur:\s*blur\((\d+)px\)\s*saturate\(([0-9.]+)\)/);
     assert.ok(blurMatch, 'Missing --eye-lens-blur');
     const blurPx = Number(blurMatch[1]);
     const sat = Number(blurMatch[2]);
-    assert.ok(blurPx >= 16 && blurPx <= 20, `Lens blur out of range: ${blurPx}px`);
-    assert.equal(sat, 1.5, `Lens saturate should be 1.5, got ${sat}`);
+    assert.ok(blurPx >= 18 && blurPx <= 26, `Lens blur out of range: ${blurPx}px`);
+    assert.ok(sat >= 1.2 && sat <= 1.5, `Lens saturate out of range: ${sat}`);
+
+    assert.ok(tokens.includes('--lab-primary-bg: #f2efe9'));
+    assert.ok(tokens.includes('--lab-primary-ink: #0b0d10'));
+    assert.ok(tokens.includes('--eye-cyan: var(--lab-tungsten)'));
 
     const eyeCss = stripComments(fs.readFileSync(path.join(EYE_ROOT, 'styles', 'eye.css'), 'utf8'));
+    const indexHtml = fs.readFileSync(path.join(EYE_ROOT, 'index.html'), 'utf8');
+    for (const [label, src] of [['design-tokens.css', tokens], ['eye.css', eyeCss], ['index.html', indexHtml]] as const) {
+      assert.ok(!/0,\s*229,\s*255|#00e5ff/i.test(src), `Stray Phase 1.7 cyan remained in ${label}`);
+    }
     assert.ok(eyeCss.includes('inset 0 1px 0 var(--eye-lens-specular-top)'), 'Missing 1px top specular inset on lenses');
     assert.ok(eyeCss.includes('-webkit-backdrop-filter: var(--eye-lens-blur)'));
     assert.ok(eyeCss.includes('@supports not ((backdrop-filter: blur(1px))'));
@@ -60,6 +69,11 @@ describe('Phase 1.7 — Feel & Lens (clear lens tokens, spring fluidity, B2-B7, 
     const glassBlock = eyeCss.match(/\.liquid-glass\s*\{[^}]+\}/)?.[0] ?? '';
     assert.ok(glassBlock.includes('var(--eye-lens-fill)'), 'Base .liquid-glass must use --eye-lens-fill');
     assert.ok(!glassBlock.includes('rgba(255, 255, 255, 0.13)'), 'Milky white wash gradient must be removed from .liquid-glass');
+    // Inverted bone-paper primary CTA & solid tungsten active switch track.
+    const primaryBlock = eyeCss.match(/\.eye-btn-primary\s*\{[^}]+\}/)?.[0] ?? '';
+    assert.ok(primaryBlock.includes('var(--lab-primary-bg)') && primaryBlock.includes('var(--lab-primary-ink)'));
+    const switchCheckedBlock = eyeCss.match(/\.eye-switch\[aria-checked="true"\]::before\s*\{[^}]+\}/)?.[0] ?? '';
+    assert.ok(switchCheckedBlock.includes('var(--lab-tungsten)'));
   });
 
   it('preserves f70b118 filament glyph strokes (1.5px round caps/joins) with zero stock remnants and harmonized favicon', () => {
@@ -230,7 +244,7 @@ describe('Phase 1.7 — Feel & Lens (clear lens tokens, spring fluidity, B2-B7, 
     assert.ok(footerBlock.includes('background: linear-gradient('), 'Footer must carry local obsidian scrim');
 
     const hintBlock = eyeCss.match(/\.eye-hub-hint\s*\{[^}]+\}/)?.[0] ?? '';
-    assert.ok(hintBlock.includes('background: rgba(0, 0, 0,'), 'Hub whisper must carry local scrim');
+    assert.ok(hintBlock.includes('background: rgba(6, 7, 9,'), 'Hub whisper must carry local obsidian scrim');
 
     // REFRACTION key / frosted_baseline wrap guard
     const gridBlock = eyeCss.match(/\.eye-telemetry-grid\s*\{[^}]+\}/)?.[0] ?? '';
@@ -247,7 +261,7 @@ describe('Phase 1.7 — Feel & Lens (clear lens tokens, spring fluidity, B2-B7, 
   it('closes census gaps (switch lens track, thread/avatar/palette/plain-text scale:0.97, icon verb callers, strict streaming trailing shimmer)', () => {
     const eyeCss = stripComments(fs.readFileSync(path.join(EYE_ROOT, 'styles', 'eye.css'), 'utf8'));
     const switchTrackBlock = eyeCss.match(/\.eye-switch::before\s*\{[^}]+\}/)?.[0] ?? '';
-    assert.ok(switchTrackBlock.includes('var(--eye-lens-fill)'), 'Unchecked switch track must use lens fill');
+    assert.ok(switchTrackBlock.includes('var(--lab-slate-well)'), 'Unchecked switch track must use recessed slate-well');
     assert.ok(!switchTrackBlock.includes('rgba(255, 255, 255, 0.14)'), 'Milky switch track fill must be gone');
 
     for (const sel of [

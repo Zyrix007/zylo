@@ -9,20 +9,20 @@
  */
 
 export const OBSERVER_CORE_LINES = Object.freeze({
-  status_watching: 'Zylo is watching.',
+  status_watching: 'Local workspace ready.',
   privacy_ledger: 'Only you, and the ledger.',
-  pure_harness_ready: 'Pure harness. Ready.',
-  workshop_bridge_ready: 'Bridge attached. Read-only.',
-  stream_idle: 'Idle. Awaiting input.',
+  pure_harness_ready: 'Pure harness ready.',
+  workshop_bridge_ready: 'Bridge attached (read-only).',
+  stream_idle: 'Ready for input.',
   stream_connecting: 'Connecting to endpoint.',
-  stream_prefill: 'Prefill in progress. Local baseline 11-18s. No synthetic progress.',
-  stream_thinking: 'Endpoint silent. Reasoning pause tolerated.',
+  stream_prefill: 'Prefill in progress. Local baseline 11-18s.',
+  stream_thinking: 'Waiting on model reasoning.',
   stream_streaming: 'Receiving stream.',
-  stream_complete: 'Stream complete.',
-  stream_aborted: 'Request aborted by caller.',
-  save_exit_line_1: 'State flushed to ledger.',
-  save_exit_line_2: 'Zylo remains until resumed.',
-  rare_easter_egg: 'The wire remembers what the window forgets.',
+  stream_complete: 'Complete.',
+  stream_aborted: 'Stopped by caller.',
+  save_exit_line_1: 'Session saved locally.',
+  save_exit_line_2: 'Ready when you return.',
+  rare_easter_egg: 'The ledger remembers what the window forgets.',
 });
 
 export interface DualVoiceError {

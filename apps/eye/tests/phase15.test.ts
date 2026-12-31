@@ -180,10 +180,11 @@ describe('Phase 1.5 — 3D topology, shaders, aperture morph, gestures, and desi
     assert.ok(glRendererSrc.includes('readPixels'), 'WebGL2 init must self-test solid white test ribbon via readPixels');
 
     const tokensCss = fs.readFileSync(path.join(EYE_ROOT, 'styles', 'design-tokens.css'), 'utf8');
-    assert.ok(tokensCss.includes('#000000'));
-    assert.ok(tokensCss.includes('#e5e7eb'));
-    assert.ok(tokensCss.includes('#6b7280'));
-    assert.ok(tokensCss.includes('#00e5ff'));
+    // Phase 1.8 Design Lab ("Darkroom Instrument") intentionally replaces #000000/#00e5ff skin tokens.
+    assert.ok(tokensCss.includes('#060709'));
+    assert.ok(tokensCss.includes('#f2efe9'));
+    assert.ok(tokensCss.includes('#a4abb6'));
+    assert.ok(tokensCss.includes('#e5a94c'));
     assert.ok(tokensCss.includes('@property'));
     assert.ok(tokensCss.includes('prefers-reduced-motion'));
 

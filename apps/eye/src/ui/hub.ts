@@ -75,7 +75,19 @@ export function mountVoidNodeLayer(
   const buttons = new Map<string, HTMLButtonElement>();
   const hint = document.createElement('div');
   hint.className = 'eye-hub-hint';
-  hint.textContent = 'SELECT NODE // DRAG PARALLAX // ESC BLINKS';
+  hint.textContent = 'Press 1–6 to open · K for commands · Esc returns';
+
+  const NODE_DESCRIPTORS: Readonly<Record<string, string>> = {
+    hub: 'Resume session',
+    worlds: 'Indexes & forks',
+    characters: 'Cast & bounds',
+    bridge: 'Endpoints & seals',
+    replay: 'Checkpoints & pacing',
+    settings: 'Reading & display',
+  };
+
+  const toTitleCase = (raw: string): string =>
+    raw.toLowerCase().replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
 
   const handlers: Array<{ el: HTMLButtonElement; type: string; fn: EventListener }> = [];
   const magneticCleanups: Array<() => void> = [];
@@ -83,32 +95,43 @@ export function mountVoidNodeLayer(
 
   graph.nodes.forEach((node, idx) => {
     const iconName = nodeIdToZyloIcon(node.id);
+    const displayLabel = toTitleCase(node.label);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `eye-void-capsule liquid-glass${node.isPupil ? ' is-pupil liquid-glass-elevated' : ''}`;
     btn.dataset['nodeId'] = node.id;
     btn.dataset['pupil'] = node.isPupil ? 'true' : 'false';
     const defaultActive = Boolean(node.isPupil || node.id === 'characters');
-    btn.dataset['active'] = node.id === 'characters' ? 'true' : 'false';
-    btn.setAttribute('aria-label', `${node.label} node (shortcut ${idx + 1})`);
+    btn.dataset['active'] = node.isPupil ? 'true' : 'false';
+    btn.setAttribute('aria-label', `${displayLabel} (${NODE_DESCRIPTORS[node.id] ?? node.label}, shortcut ${idx + 1})`);
     btn.setAttribute('aria-keyshortcuts', String(idx + 1));
 
     const labelRow = document.createElement('span');
     labelRow.className = 'eye-capsule-label-row';
 
-    const icon = createZyloIcon(iconName, { size: node.isPupil ? 16 : 14, active: defaultActive });
+    const icon = createZyloIcon(iconName, { size: node.isPupil ? 16 : 15, active: defaultActive });
     labelRow.appendChild(icon);
+
+    const textCol = document.createElement('span');
+    textCol.className = 'eye-capsule-text';
 
     const label = document.createElement('span');
     label.className = node.isPupil ? 'eye-capsule-label is-pupil' : 'eye-capsule-label';
-    label.textContent = node.label;
-    labelRow.appendChild(label);
+    label.textContent = displayLabel;
 
-    const code = document.createElement('span');
-    code.className = 'eye-capsule-code';
-    code.textContent = node.code;
+    const desc = document.createElement('span');
+    desc.className = 'eye-capsule-code';
+    desc.textContent = NODE_DESCRIPTORS[node.id] ?? '';
 
-    btn.append(labelRow, code);
+    textCol.append(label, desc);
+    labelRow.appendChild(textCol);
+
+    const kbd = document.createElement('kbd');
+    kbd.className = 'eye-capsule-kbd';
+    kbd.setAttribute('aria-hidden', 'true');
+    kbd.textContent = String(idx + 1);
+
+    btn.append(labelRow, kbd);
 
     const onClick = (): void => {
       triggerHaptic('portal');
@@ -190,7 +213,7 @@ export function mountVoidNodeLayer(
           btn.style.opacity = '1';
         }
         btn.style.pointerEvents = 'auto';
-        const isActive = activeNodeId ? activeNodeId === pn.node.id : pn.node.id === 'characters';
+        const isActive = activeNodeId ? activeNodeId === pn.node.id : pn.node.isPupil;
         btn.dataset['active'] = isActive ? 'true' : 'false';
       }
       // Apply distance-based spatial transition stagger from active node (0..140ms capped).

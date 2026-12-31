@@ -1,7 +1,7 @@
-/* Zylo Phase 1.5 v5 — Apple Spatial Liquid Glass over Live 3-Plane WebGL2 Knotted Void
- * Pure #000000 AMOLED void + airy-void-haze + ~2% pinpoint #00E5FF cyan ONLY.
- * Zero chat bubbles, zero neon fills, zero red/amber/green, zero external URLs.
- * Every interactive hit-target meets >=56px touch minimum (sleek visual pills via ::before where compact).
+/* Zylo Phase 1.8 Design Lab — "Darkroom Instrument"
+ * Calibrated obsidian (#060709), machined graphite (#101318), warm paper ink (#F2EFE9),
+ * inverted bone-paper primary CTAs, and ~1.5% Leica tungsten (#E5A94C) signal accents.
+ * Every interactive hit-target meets >=56px touch minimum with >=8px gaps.
  */
 
 @layer reset {
@@ -50,8 +50,8 @@
 
 @layer base {
   ::selection {
-    background: var(--eye-cyan);
-    color: var(--eye-void);
+    background: var(--eye-cyan-dim);
+    color: var(--eye-ink-bright);
   }
 
   .eye-skip-link {
@@ -66,11 +66,11 @@
     background: var(--eye-void);
     color: var(--eye-cyan);
     border: 1px solid var(--eye-cyan);
-    border-radius: var(--radius-pill);
-    font-family: var(--eye-mono);
+    border-radius: var(--radius-control);
+    font-family: var(--eye-sans);
     font-size: var(--text-label);
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    font-weight: 500;
+    letter-spacing: -0.005em;
     text-decoration: none;
   }
 
@@ -94,10 +94,15 @@
   .airy-void-haze {
     background:
       radial-gradient(
-        ellipse 66% 56% at 50% 48%,
+        ellipse 82% 52% at 50% -10%,
+        rgba(242, 239, 233, 0.052) 0%,
+        rgba(28, 26, 22, 0.14) 44%,
+        transparent 74%
+      ),
+      radial-gradient(
+        ellipse 64% 48% at 50% 56%,
         var(--eye-void-haze) 0%,
-        rgba(10, 13, 19, 0.14) 50%,
-        var(--eye-void) 100%
+        transparent 72%
       ),
       var(--eye-void);
   }
@@ -172,8 +177,8 @@
     background:
       radial-gradient(
         ellipse 110% 34% at 50% 50%,
-        rgba(255, 255, 255, 0.16) 0%,
-        rgba(0, 229, 255, 0.08) 42%,
+        rgba(242, 239, 233, 0.14) 0%,
+        rgba(229, 169, 76, 0.08) 42%,
         transparent 74%
       ),
       repeating-linear-gradient(
@@ -236,11 +241,7 @@
     border: 0;
   }
 
-  /* Cyan-dim text selection */
-  ::selection {
-    background: var(--eye-cyan-dim);
-    color: var(--eye-ink-bright);
-  }
+  /* Quiet optical scrollbars */
 
   /* Scrollbars */
   .eye-scroller {
@@ -294,8 +295,8 @@
     border: 1px solid var(--eye-lens-rim);
     box-shadow:
       inset 0 1px 0 var(--eye-lens-specular-top),
-      inset 0 -1px 0 rgba(229, 231, 235, 0.05),
-      0 10px 28px rgba(0, 0, 0, 0.44);
+      inset 0 -1px 0 rgba(242, 239, 233, 0.04),
+      0 12px 32px rgba(0, 0, 0, 0.56);
   }
 
   .liquid-glass::before {
@@ -305,9 +306,9 @@
     border-radius: inherit;
     pointer-events: none;
     background: radial-gradient(
-      140px circle at var(--mx) var(--my),
-      rgba(229, 231, 235, 0.14) 0%,
-      rgba(229, 231, 235, 0.03) 44%,
+      160px circle at var(--mx) var(--my),
+      rgba(242, 239, 233, 0.11) 0%,
+      rgba(242, 239, 233, 0.025) 44%,
       transparent 72%
     );
     opacity: 0.62;
@@ -404,7 +405,7 @@
     min-height: var(--eye-touch-min);
     padding: 0 var(--space-3) 0 var(--space-1);
     border: 0;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-control);
     background: transparent;
     cursor: pointer;
     text-align: left;
@@ -444,23 +445,21 @@
   }
 
   .eye-wordmark {
-    font-family: var(--eye-mono);
-    font-size: var(--text-wordmark);
-    font-weight: 500;
-    letter-spacing: 0.34em;
+    font-family: var(--eye-sans);
+    font-size: 0.96rem;
+    font-weight: 600;
+    letter-spacing: -0.025em;
     color: var(--eye-ink-bright);
     line-height: 1.1;
   }
 
   .eye-status-text {
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.06em;
+    font-family: var(--eye-sans);
+    font-size: 0.72rem;
+    letter-spacing: 0.005em;
     color: var(--eye-ink-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    line-height: 1.2;
+    white-space: normal;
+    line-height: 1.25;
   }
 
   .eye-corner-cmd {
@@ -470,14 +469,18 @@
     justify-content: center;
     min-width: var(--eye-touch-min);
     min-height: var(--eye-touch-min);
-    border-radius: var(--radius-pill);
-    color: var(--eye-ink-bright);
+    border-radius: var(--radius-control);
+    border: 1px solid transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--eye-ink-secondary);
     font-family: var(--eye-mono);
-    font-size: var(--text-label);
-    letter-spacing: 0.12em;
+    font-size: 0.78rem;
+    font-weight: 500;
+    letter-spacing: 0.02em;
     cursor: pointer;
     touch-action: manipulation;
-    transition: scale 180ms var(--ease-spring), border-color var(--dur-fast) ease;
+    transition: scale 180ms var(--ease-spring), background-color var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
   }
 
   .eye-corner-cmd:active:not(:disabled) {
@@ -485,7 +488,9 @@
   }
 
   .eye-corner-cmd:hover {
-    border-color: var(--eye-border-strong);
+    color: var(--eye-ink-bright);
+    background: rgba(255, 255, 255, 0.065);
+    border-color: rgba(242, 239, 233, 0.12);
   }
 
   .eye-corner-cmd:focus-visible {
@@ -522,11 +527,10 @@
 
   .eye-toast {
     padding: var(--space-2) var(--space-4);
-    border-radius: var(--radius-pill);
-    border-color: var(--eye-cyan-rim);
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.06em;
+    border-radius: 12px;
+    border-left: 2px solid var(--eye-cyan);
+    font-family: var(--eye-sans);
+    font-size: 0.78rem;
     color: var(--eye-ink-bright);
     white-space: nowrap;
     overflow: hidden;
@@ -534,7 +538,7 @@
     max-width: 100%;
   }
 
-  /* --- LOCKED FRONT MENU: 1+5 LIQUID LENS PILL CAPSULES --- */
+  /* --- DARKROOM INSTRUMENT HUB: 1+5 ARCHITECTURAL LAUNCHER PLAQUES --- */
   .eye-nodes-layer {
     position: absolute;
     inset: 0;
@@ -549,14 +553,14 @@
     top: 0;
     pointer-events: auto;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     align-items: center;
-    justify-content: center;
-    gap: 2px;
-    min-width: 122px;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 162px;
     min-height: 60px;
-    padding: 8px 18px;
-    border-radius: var(--radius-pill);
+    padding: 10px 12px 10px 14px;
+    border-radius: 14px;
     color: var(--eye-ink-bright);
     cursor: pointer;
     touch-action: manipulation;
@@ -566,6 +570,7 @@
       scale 180ms var(--ease-spring),
       border-color var(--dur-fast) ease,
       box-shadow var(--dur-fast) ease,
+      background-color var(--dur-fast) ease,
       opacity 220ms var(--ease-spring);
   }
 
@@ -575,28 +580,30 @@
   }
 
   .eye-void-capsule.is-pupil {
-    min-width: 138px;
+    min-width: 176px;
     min-height: 64px;
-    padding: 10px 24px;
-    border-color: var(--eye-lens-rim-strong);
+    padding: 11px 14px 11px 16px;
+    background: rgba(23, 27, 34, 0.88);
+    border-color: rgba(229, 169, 76, 0.38);
     box-shadow:
       inset 0 1px 0 var(--eye-lens-specular-top),
-      inset 0 -1px 0 rgba(229, 231, 235, 0.06),
-      0 14px 36px rgba(0, 0, 0, 0.56),
-      0 0 22px rgba(0, 229, 255, 0.06);
+      inset 0 -1px 0 rgba(229, 169, 76, 0.12),
+      0 18px 42px rgba(0, 0, 0, 0.68),
+      0 0 28px rgba(229, 169, 76, 0.08);
   }
 
   .eye-void-capsule[data-active="true"] {
     border-color: var(--eye-cyan-rim);
     box-shadow:
       inset 0 1px 0 var(--eye-lens-specular-top),
-      inset 0 -1px 0 rgba(0, 229, 255, 0.12),
-      0 12px 30px rgba(0, 0, 0, 0.52),
-      0 0 18px rgba(0, 229, 255, 0.09);
+      inset 0 -1px 0 rgba(229, 169, 76, 0.16),
+      0 14px 34px rgba(0, 0, 0, 0.62),
+      0 0 20px rgba(229, 169, 76, 0.10);
   }
 
   .eye-void-capsule:hover {
-    border-color: rgba(229, 231, 235, 0.28);
+    border-color: rgba(242, 239, 233, 0.24);
+    background: rgba(26, 31, 39, 0.82);
   }
 
   .eye-void-capsule:focus-visible {
@@ -612,32 +619,53 @@
   .eye-capsule-label-row {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    gap: 7px;
+    justify-content: flex-start;
+    gap: 10px;
+  }
+
+  .eye-capsule-text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    text-align: left;
   }
 
   .eye-capsule-label {
-    font-family: var(--eye-mono);
-    font-size: var(--text-label);
+    font-family: var(--eye-sans);
+    font-size: 0.88rem;
     font-weight: 500;
-    letter-spacing: 0.16em;
+    letter-spacing: -0.015em;
     color: var(--eye-ink-bright);
-    text-transform: uppercase;
     white-space: nowrap;
+    line-height: 1.2;
   }
 
   .eye-capsule-label.is-pupil {
-    font-size: var(--text-body);
-    letter-spacing: 0.24em;
+    font-size: 0.98rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
   }
 
   .eye-capsule-code {
-    font-family: var(--eye-mono);
-    font-size: 0.56rem;
-    letter-spacing: 0.14em;
+    font-family: var(--eye-sans);
+    font-size: 0.68rem;
+    letter-spacing: 0;
     color: var(--eye-ink-secondary);
-    text-transform: uppercase;
     white-space: nowrap;
+    line-height: 1.2;
+  }
+
+  .eye-capsule-kbd {
+    font-family: var(--eye-mono);
+    font-size: 0.62rem;
+    font-variant-numeric: tabular-nums;
+    padding: 2px 6px;
+    border-radius: 6px;
+    border: 1px solid rgba(242, 239, 233, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--eye-ink-secondary);
+    line-height: 1.2;
   }
 
   .eye-hub-hint {
@@ -648,15 +676,14 @@
     z-index: 12;
     pointer-events: none;
     max-width: 92vw;
-    padding: 5px 14px;
-    border-radius: var(--radius-pill);
-    background: rgba(0, 0, 0, 0.78);
-    border: 1px solid rgba(229, 231, 235, 0.08);
+    padding: 6px 14px;
+    border-radius: 10px;
+    background: rgba(6, 7, 9, 0.82);
+    border: 1px solid rgba(242, 239, 233, 0.07);
     text-align: center;
-    font-family: var(--eye-mono);
-    font-size: 0.56rem;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.72rem;
+    letter-spacing: 0.01em;
     color: var(--eye-ink-secondary);
     white-space: nowrap;
     transition: opacity 220ms var(--ease-spring);
@@ -681,8 +708,8 @@
     margin: 0;
     padding: 8px 10px;
     border-radius: 10px;
-    border: 1px solid rgba(0, 229, 255, 0.42);
-    background: rgba(0, 0, 0, 0.86);
+    border: 1px solid rgba(229, 169, 76, 0.42);
+    background: rgba(6, 7, 9, 0.90);
     color: var(--eye-ink-bright);
     font-family: var(--eye-mono);
     font-size: 0.62rem;
@@ -698,19 +725,19 @@
     padding: 0 var(--space-5);
     border-radius: 10px;
     color: var(--eye-ink-bright);
-    font-family: var(--eye-mono);
-    font-size: var(--text-label);
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.86rem;
+    font-weight: 500;
+    letter-spacing: -0.005em;
     cursor: pointer;
     touch-action: manipulation;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
-    border: 1px solid var(--eye-lens-rim);
-    background: var(--eye-lens-fill);
-    box-shadow: inset 0 1px 0 var(--eye-lens-specular-top);
+    border: 1px solid rgba(242, 239, 233, 0.11);
+    background: rgba(255, 255, 255, 0.055);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     transition:
       scale 180ms var(--ease-spring),
       border-color var(--dur-fast) ease,
@@ -724,7 +751,8 @@
   }
 
   .eye-btn:hover:not(:disabled) {
-    border-color: rgba(229, 231, 235, 0.28);
+    border-color: rgba(242, 239, 233, 0.22);
+    background: rgba(255, 255, 255, 0.09);
     color: var(--eye-ink-bright);
   }
 
@@ -744,25 +772,28 @@
 
   .eye-btn[data-active="true"] {
     border-color: var(--eye-cyan-rim);
+    background: var(--eye-cyan-dim);
     color: var(--eye-ink-bright);
     box-shadow:
-      inset 2px 0 0 var(--eye-cyan),
-      inset 0 1px 0 var(--eye-lens-specular-top),
-      0 0 14px rgba(0, 229, 255, 0.08);
+      inset 0 1px 0 rgba(255, 255, 255, 0.12),
+      0 0 14px rgba(229, 169, 76, 0.10);
   }
 
+  /* Inverted bone-paper primary action — unmistakable figure-ground hierarchy */
   .eye-btn-primary {
-    border-color: var(--eye-cyan-rim);
-    background: var(--eye-lens-fill-elevated);
-    color: var(--eye-ink-bright);
+    border-color: rgba(250, 248, 244, 0.9);
+    background: var(--lab-primary-bg);
+    color: var(--lab-primary-ink);
+    font-weight: 600;
     box-shadow:
-      inset 2px 0 0 var(--eye-cyan),
-      inset 0 1px 0 var(--eye-lens-specular-top);
+      inset 0 1px 0 rgba(255, 255, 255, 0.55),
+      0 6px 18px rgba(0, 0, 0, 0.42);
   }
 
   .eye-btn-primary:hover:not(:disabled) {
-    border-color: rgba(0, 229, 255, 0.5);
-    background: rgba(6, 8, 11, 0.44);
+    border-color: #faf8f4;
+    background: #faf8f4;
+    color: var(--lab-primary-ink);
   }
 
   .eye-btn-ghost {
@@ -781,10 +812,10 @@
     border: 0;
     background: transparent;
     color: var(--eye-ink-secondary);
-    font-family: var(--eye-mono);
-    font-size: 0.62rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.74rem;
+    font-weight: 500;
+    letter-spacing: 0;
     white-space: nowrap;
     cursor: pointer;
     touch-action: manipulation;
@@ -798,13 +829,10 @@
   .eye-chip-btn::before {
     content: "";
     position: absolute;
-    inset: 11px 0;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--eye-lens-rim);
-    background: var(--eye-lens-fill);
-    -webkit-backdrop-filter: var(--eye-lens-blur);
-    backdrop-filter: var(--eye-lens-blur);
-    box-shadow: inset 0 1px 0 var(--eye-lens-specular-top);
+    inset: 12px 0;
+    border-radius: 8px;
+    border: 1px solid rgba(242, 239, 233, 0.09);
+    background: rgba(255, 255, 255, 0.035);
     z-index: -1;
     transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
   }
@@ -826,7 +854,7 @@
   .eye-chip-btn:focus-visible {
     outline: 2px solid var(--eye-cyan);
     outline-offset: -4px;
-    border-radius: var(--radius-pill);
+    border-radius: 8px;
   }
 
   .eye-chip-btn:disabled {
@@ -841,16 +869,25 @@
     gap: 4px;
     min-width: var(--eye-touch-min);
     min-height: var(--eye-touch-min);
-    padding: 0 14px 0 10px;
-    border-radius: var(--radius-pill);
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--eye-ink-bright);
+    width: var(--eye-touch-min);
+    height: var(--eye-touch-min);
+    padding: 0;
+    border-radius: var(--radius-control);
+    border: 1px solid transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--eye-ink-secondary);
+    font-family: var(--eye-sans);
+    font-size: 0.80rem;
     cursor: pointer;
     touch-action: manipulation;
-    transition: scale 180ms var(--ease-spring), border-color var(--dur-fast) ease;
+    transition: scale 180ms var(--ease-spring), background-color var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+  }
+
+  .eye-back-btn:hover:not(:disabled) {
+    color: var(--eye-ink-bright);
+    background: rgba(255, 255, 255, 0.065);
+    border-color: rgba(242, 239, 233, 0.10);
   }
 
   .eye-back-btn > * {
@@ -876,13 +913,23 @@
     width: var(--eye-touch-min);
     height: var(--eye-touch-min);
     padding: 0;
-    border-radius: var(--radius-pill);
-    color: var(--eye-ink-bright);
+    border-radius: var(--radius-control);
+    border: 1px solid transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--eye-ink-secondary);
     font-family: var(--eye-mono);
-    font-size: var(--text-label);
+    font-size: 0.78rem;
+    font-weight: 500;
     cursor: pointer;
     touch-action: manipulation;
-    transition: scale 180ms var(--ease-spring), border-color var(--dur-fast) ease;
+    transition: scale 180ms var(--ease-spring), background-color var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+  }
+
+  .eye-icon-btn:hover:not(:disabled) {
+    color: var(--eye-ink-bright);
+    background: rgba(255, 255, 255, 0.065);
+    border-color: rgba(242, 239, 233, 0.10);
   }
 
   .eye-icon-btn > * {
@@ -892,6 +939,7 @@
 
   .eye-icon-btn[data-active="true"] {
     border-color: var(--eye-cyan-rim);
+    background: var(--eye-cyan-dim);
     color: var(--eye-ink-bright);
   }
 
@@ -934,9 +982,9 @@
   }
 
   .eye-row-sub {
-    font-family: var(--eye-mono);
-    font-size: 0.6rem;
-    letter-spacing: 0.1em;
+    font-family: var(--eye-sans);
+    font-size: 0.74rem;
+    letter-spacing: 0;
     color: var(--eye-ink-secondary);
     line-height: 1.4;
     overflow-wrap: anywhere;
@@ -988,20 +1036,19 @@
   }
 
   .eye-boot-eyebrow {
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.34em;
+    font-family: var(--eye-sans);
+    font-size: 0.76rem;
+    font-weight: 500;
+    letter-spacing: 0.01em;
     color: var(--eye-cyan);
-    text-transform: uppercase;
   }
 
   .eye-boot-title {
-    font-family: var(--eye-mono);
-    font-size: clamp(1.15rem, 0.92rem + 1.4vw, 1.9rem);
-    font-weight: 400;
-    letter-spacing: 0.42em;
+    font-family: var(--eye-sans);
+    font-size: clamp(1.6rem, 1.3rem + 1.5vw, 2.3rem);
+    font-weight: 600;
+    letter-spacing: -0.035em;
     color: var(--eye-ink-bright);
-    text-indent: 0.42em;
   }
 
   .eye-boot-copy {
@@ -1022,9 +1069,8 @@
   }
 
   .eye-privacy-line {
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.08em;
+    font-family: var(--eye-sans);
+    font-size: 0.78rem;
     line-height: 1.5;
     color: var(--eye-ink-secondary);
     padding-left: var(--space-3);
@@ -1038,11 +1084,9 @@
     justify-content: center;
     gap: var(--space-2);
     padding: 4px;
-    border-radius: var(--radius-pill);
+    border-radius: 12px;
     border: 1px solid var(--eye-lens-rim);
-    background: var(--eye-lens-fill);
-    -webkit-backdrop-filter: var(--eye-lens-blur);
-    backdrop-filter: var(--eye-lens-blur);
+    background: var(--lab-slate-well);
     box-shadow: inset 0 1px 0 var(--eye-lens-specular-top);
   }
 
@@ -1133,7 +1177,7 @@
 
   .is-transmitting .vine-3d-over {
     opacity: 1;
-    filter: brightness(1.38) drop-shadow(0 0 10px rgba(0, 229, 255, 0.28));
+    filter: brightness(1.22) drop-shadow(0 0 8px rgba(229, 169, 76, 0.28));
   }
 
   .is-transmitting .vine-3d-under {
@@ -1180,23 +1224,32 @@
   .eye-chamber-title-group {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 2px;
     min-width: 0;
+    text-align: left;
+  }
+
+  .eye-chamber-kicker-row {
+    order: 2;
+    justify-content: flex-start;
   }
 
   .eye-chamber-kicker {
-    font-family: var(--eye-mono);
-    font-size: 0.58rem;
-    letter-spacing: 0.2em;
+    order: 2;
+    font-family: var(--eye-sans);
+    font-size: 0.74rem;
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: 1.25;
     color: var(--eye-ink-secondary);
-    text-transform: uppercase;
   }
 
   .eye-panel-title {
+    order: 1;
     font-family: var(--eye-sans);
-    font-size: var(--text-heading);
+    font-size: 1.12rem;
     font-weight: 600;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.025em;
     color: var(--eye-ink-bright);
     white-space: nowrap;
     overflow: hidden;
@@ -1243,10 +1296,10 @@
     border-radius: 0;
     background: transparent;
     color: var(--eye-ink-secondary);
-    font-family: var(--eye-mono);
-    font-size: 0.64rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.82rem;
+    font-weight: 500;
+    letter-spacing: -0.005em;
     cursor: pointer;
     touch-action: manipulation;
     isolation: isolate;
@@ -1256,12 +1309,12 @@
   .eye-seg-tab::before {
     content: "";
     position: absolute;
-    inset: auto 12% 0 12%;
+    inset: auto 10% 0 10%;
     height: 2px;
     border: 0;
     border-radius: 1px;
     background: var(--eye-cyan);
-    box-shadow: 0 0 10px rgba(0, 229, 255, 0.52);
+    box-shadow: 0 0 8px rgba(229, 169, 76, 0.45);
     transform: scaleX(0);
     transform-origin: center center;
     opacity: 0;
@@ -1313,16 +1366,16 @@
     padding: var(--space-2) var(--space-5) var(--space-3);
     background: linear-gradient(
       to top,
-      rgba(0, 0, 0, 0.94) 0%,
-      rgba(0, 0, 0, 0.84) 76%,
-      rgba(0, 0, 0, 0) 100%
+      rgba(6, 7, 9, 0.96) 0%,
+      rgba(6, 7, 9, 0.88) 76%,
+      rgba(6, 7, 9, 0) 100%
     );
-    font-family: var(--eye-mono);
-    font-size: 0.58rem;
-    letter-spacing: 0.08em;
+    font-family: var(--eye-sans);
+    font-size: 0.70rem;
+    letter-spacing: 0;
     color: var(--eye-ink-secondary);
     text-align: center;
-    border-top: 1px solid rgba(229, 231, 235, 0.08);
+    border-top: 1px solid var(--lab-divider);
     flex: 0 0 auto;
   }
 
@@ -1335,11 +1388,11 @@
   }
 
   .eye-group-label {
-    padding-left: var(--space-2);
-    font-family: var(--eye-mono);
-    font-size: 0.6rem;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
+    padding-left: var(--space-1);
+    font-family: var(--eye-sans);
+    font-size: 0.74rem;
+    font-weight: 500;
+    letter-spacing: 0.005em;
     color: var(--eye-ink-secondary);
   }
 
@@ -1413,15 +1466,16 @@
     width: 50px;
     height: 30px;
     border-radius: var(--radius-pill);
-    background: var(--eye-lens-fill);
-    border: 1px solid var(--eye-lens-rim);
-    box-shadow: inset 0 1px 0 var(--eye-lens-specular-top);
+    background: var(--lab-slate-well);
+    border: 1px solid rgba(242, 239, 233, 0.16);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
     transition: background-color 220ms var(--ease-spring), border-color 220ms ease;
   }
 
   .eye-switch[aria-checked="true"]::before {
-    background: rgba(0, 229, 255, 0.18);
-    border-color: var(--eye-cyan-rim);
+    background: var(--lab-tungsten);
+    border-color: rgba(229, 169, 76, 0.92);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
   }
 
   .eye-switch-thumb {
@@ -1430,14 +1484,14 @@
     width: 24px;
     height: 24px;
     border-radius: 50%;
-    background: #ffffff;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+    background: #d8d4cc;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.52);
     transform: translateX(-10px);
   }
 
   .eye-switch[aria-checked="true"] .eye-switch-thumb {
     transform: translateX(10px);
-    background: var(--eye-ink-bright);
+    background: #faf8f4;
   }
 
   .eye-switch:focus-visible {
@@ -1469,9 +1523,8 @@
 
   .eye-stat-key {
     font-family: var(--eye-mono);
-    font-size: 0.56rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    font-size: 0.60rem;
+    letter-spacing: 0.08em;
     color: var(--eye-ink-secondary);
     white-space: nowrap;
   }
@@ -1493,13 +1546,13 @@
   .eye-seal-pill {
     display: inline-flex;
     align-items: center;
-    padding: 4px 10px;
-    border-radius: var(--radius-pill);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    font-family: var(--eye-mono);
-    font-size: 0.56rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(242, 239, 233, 0.14);
+    font-family: var(--eye-sans);
+    font-size: 0.68rem;
+    font-weight: 500;
+    letter-spacing: 0.01em;
     color: var(--eye-ink-secondary);
     white-space: nowrap;
   }
@@ -1608,7 +1661,7 @@
 
   .eye-thread-node.is-active {
     border-color: var(--eye-cyan-rim);
-    box-shadow: 0 0 12px rgba(0, 229, 255, 0.25);
+    box-shadow: 0 0 10px rgba(229, 169, 76, 0.28);
   }
 
   /* Hairline Liquid Glass fields */
@@ -1620,10 +1673,9 @@
   }
 
   .eye-field-label {
-    font-family: var(--eye-mono);
-    font-size: 0.58rem;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.74rem;
+    font-weight: 500;
     color: var(--eye-ink-secondary);
   }
 
@@ -1633,11 +1685,11 @@
     width: 100%;
     min-height: var(--eye-touch-min);
     padding: var(--space-3) var(--space-3);
-    background: rgba(255, 255, 255, 0.04);
+    background: rgba(255, 255, 255, 0.035);
     color: var(--eye-ink-bright);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(242, 239, 233, 0.10);
     border-radius: var(--radius-control);
-    font-family: var(--eye-mono);
+    font-family: var(--eye-sans);
     font-size: var(--text-body);
     outline: none;
     transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
@@ -1646,9 +1698,10 @@
   .eye-input:focus-visible,
   .eye-composer:focus-visible,
   .eye-inline-editor:focus-visible {
-    border-color: var(--eye-cyan-rim);
-    background: rgba(255, 255, 255, 0.06);
-    outline: 2px solid var(--eye-cyan);
+    border-color: var(--eye-cyan);
+    background: rgba(255, 255, 255, 0.055);
+    box-shadow: 0 0 0 3px rgba(229, 169, 76, 0.16);
+    outline: 2px solid transparent;
     outline-offset: 1px;
   }
 
@@ -1667,12 +1720,11 @@
   .eye-node-chip {
     display: inline-flex;
     align-items: center;
-    padding: 4px 10px;
-    border-radius: var(--radius-pill);
-    font-family: var(--eye-mono);
-    font-size: 0.6rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    padding: 4px 8px;
+    border-radius: 6px;
+    font-family: var(--eye-sans);
+    font-size: 0.70rem;
+    font-weight: 500;
     border: 1px solid rgba(255, 255, 255, 0.18);
     color: var(--eye-ink-secondary);
     align-self: flex-start;
@@ -1725,10 +1777,9 @@
     border-bottom: 2px solid transparent;
     background: transparent;
     color: var(--eye-ink-secondary);
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.80rem;
+    font-weight: 500;
     cursor: pointer;
   }
 
@@ -1750,7 +1801,7 @@
     gap: var(--space-2);
     padding: 0 var(--space-4);
     min-height: var(--eye-touch-min);
-    border-radius: var(--radius-pill);
+    border-radius: 12px;
   }
 
   .eye-search-icon {
@@ -1800,16 +1851,15 @@
     gap: 6px;
     min-width: var(--eye-touch-min);
     min-height: var(--eye-touch-min);
-    padding: 0 16px;
-    border-radius: var(--radius-pill);
-    font-family: var(--eye-mono);
-    font-size: 0.62rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    padding: 0 14px;
+    border-radius: 8px;
+    font-family: var(--eye-sans);
+    font-size: 0.78rem;
+    font-weight: 500;
     color: var(--eye-ink-secondary);
     cursor: pointer;
     touch-action: manipulation;
-    transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease, scale 180ms var(--ease-spring);
+    transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease, background-color var(--dur-fast) ease, scale 180ms var(--ease-spring);
   }
 
   .eye-filter-pill > * {
@@ -1820,7 +1870,8 @@
   .eye-filter-pill[data-selected="true"] {
     color: var(--eye-ink-bright);
     border-color: var(--eye-cyan-rim);
-    box-shadow: inset 0 1px 0 var(--eye-lens-specular-top), 0 0 16px rgba(0, 229, 255, 0.12);
+    background: var(--eye-cyan-dim);
+    box-shadow: inset 0 1px 0 var(--eye-lens-specular-top), 0 0 14px rgba(229, 169, 76, 0.12);
   }
 
   .eye-filter-pill:active:not(:disabled) {
@@ -1873,27 +1924,27 @@
   }
 
   .eye-world-card.is-left {
-    transform: perspective(900px) rotateY(13deg) rotateX(3deg) scale(0.95);
+    transform: perspective(900px) rotateY(6deg) rotateX(1.5deg) scale(0.97);
   }
 
   .eye-world-card.is-right {
-    margin-top: 26px;
-    transform: perspective(900px) rotateY(-13deg) rotateX(3deg) scale(0.95);
+    margin-top: 22px;
+    transform: perspective(900px) rotateY(-6deg) rotateX(1.5deg) scale(0.97);
   }
 
   .eye-world-card[data-centered="true"],
   .eye-world-card:hover,
   .eye-world-card:focus-within {
     transform: perspective(900px) rotateY(0deg) rotateX(0deg) scale(1);
-    border-color: rgba(229, 231, 235, 0.24);
+    border-color: rgba(242, 239, 233, 0.22);
   }
 
   .eye-world-card[data-status="active"][data-centered="true"] {
     border-color: var(--eye-cyan-rim);
     box-shadow:
       inset 0 1px 0 var(--eye-lens-specular-top),
-      0 18px 40px rgba(0, 0, 0, 0.64),
-      0 0 22px rgba(0, 229, 255, 0.1);
+      0 18px 40px rgba(0, 0, 0, 0.68),
+      0 0 20px rgba(229, 169, 76, 0.10);
   }
 
   .eye-world-card-btn {
@@ -1947,13 +1998,14 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 8px;
-    border-radius: var(--radius-pill);
-    background: rgba(0, 0, 0, 0.56);
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(6, 7, 9, 0.78);
+    border: 1px solid rgba(242, 239, 233, 0.14);
     font-family: var(--eye-mono);
-    font-size: 0.56rem;
-    letter-spacing: 0.12em;
+    font-size: 0.62rem;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
     color: var(--eye-ink-bright);
   }
 
@@ -2016,12 +2068,21 @@
     width: min(100% - 16px, 760px);
     margin: 0 auto;
     padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-pill);
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
     z-index: 8;
+  }
+
+  .eye-play-header.liquid-glass::before {
+    display: none;
   }
 
   .eye-play-header-left {
@@ -2219,10 +2280,11 @@
   }
 
   .eye-chronicle-meta {
-    font-family: var(--eye-mono);
-    font-size: 0.58rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.70rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
     color: var(--eye-ink-secondary);
   }
 
@@ -2236,7 +2298,7 @@
     line-height: 1.65;
     max-inline-size: clamp(58ch, 70ch, 75ch);
     text-wrap: pretty;
-    hyphens: auto;
+    hyphens: manual;
     color: var(--eye-ink-bright);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -2344,8 +2406,9 @@
     width: 100%;
     max-width: 72ch;
     margin: 0 auto;
-    padding: 4px 4px 4px 8px;
-    border-radius: var(--radius-pill);
+    padding: 4px 4px 4px 10px;
+    border-radius: 16px;
+    background: rgba(16, 19, 24, 0.88);
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -2377,16 +2440,26 @@
     flex: 0 0 var(--eye-touch-min);
     width: var(--eye-touch-min);
     height: var(--eye-touch-min);
-    border-radius: 50%;
+    border-radius: 10px;
     padding: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--eye-ink-bright);
-    border-color: var(--eye-cyan-rim);
+    background: var(--lab-primary-bg);
+    color: var(--lab-primary-ink);
+    border: 1px solid rgba(250, 248, 244, 0.9);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
     cursor: pointer;
     touch-action: manipulation;
-    transition: scale 180ms var(--ease-spring), border-color var(--dur-fast) ease;
+    transition: scale 180ms var(--ease-spring), background-color var(--dur-fast) ease;
+  }
+
+  .eye-send-btn.liquid-glass::before {
+    display: none;
+  }
+
+  .eye-send-btn:hover:not(:disabled) {
+    background: #faf8f4;
   }
 
   .eye-send-btn:active:not(:disabled) {
@@ -2398,19 +2471,27 @@
     outline-offset: 2px;
   }
 
-  /* Slim 5-control utility strip */
+  /* Edge-to-edge hairline reading-room dock */
   .eye-play-dock {
     width: 100%;
     max-width: 72ch;
     margin: 0 auto;
-    border-radius: var(--radius-pill);
+    border-radius: 0;
+    border: 0;
+    border-top: 1px solid var(--lab-divider);
+    background: rgba(8, 10, 13, 0.92);
+    box-shadow: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    padding: 0 4px;
+    padding: 2px 4px 0;
     overflow-x: auto;
     scrollbar-width: none;
+  }
+
+  .eye-play-dock.liquid-glass::before {
+    display: none;
   }
 
   .eye-play-dock::-webkit-scrollbar {
@@ -2427,10 +2508,10 @@
     border: 0;
     background: transparent;
     color: var(--eye-ink-secondary);
-    font-family: var(--eye-mono);
-    font-size: 0.54rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.68rem;
+    font-weight: 500;
+    letter-spacing: 0;
     white-space: nowrap;
     cursor: pointer;
     touch-action: manipulation;
@@ -2559,17 +2640,16 @@
     min-width: 108px;
     min-height: var(--eye-touch-min);
     padding: 0 var(--space-5);
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--eye-lens-rim);
+    border-radius: 10px;
+    border: 1px solid var(--eye-lens-rim-strong);
     background: var(--eye-lens-fill-elevated);
     -webkit-backdrop-filter: var(--eye-lens-blur);
     backdrop-filter: var(--eye-lens-blur);
     box-shadow: inset 0 1px 0 var(--eye-lens-specular-top);
     color: var(--eye-ink-bright);
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.80rem;
+    font-weight: 500;
     cursor: pointer;
     touch-action: manipulation;
     transition: scale 180ms var(--ease-spring), border-color var(--dur-fast) ease;
@@ -2658,13 +2738,13 @@
     min-height: var(--eye-touch-min);
     padding: 0 var(--space-3);
     border: 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 8px;
+    border-bottom: 1px solid rgba(242, 239, 233, 0.05);
     background: transparent;
     color: var(--eye-ink-bright);
-    font-family: var(--eye-mono);
-    font-size: var(--text-label);
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.88rem;
+    font-weight: 500;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -2683,14 +2763,23 @@
 
   .eye-palette-item:hover,
   .eye-palette-item:focus-visible {
-    color: var(--eye-cyan);
-    background: rgba(255, 255, 255, 0.05);
+    color: var(--eye-ink-bright);
+    background: rgba(255, 255, 255, 0.065);
     outline: none;
   }
 
   .eye-palette-key {
-    font-size: 0.62rem;
+    font-family: var(--eye-mono);
+    font-size: 0.64rem;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid rgba(242, 239, 233, 0.12);
+    background: rgba(255, 255, 255, 0.04);
     color: var(--eye-ink-secondary);
+  }
+
+  .eye-palette-key:empty {
+    display: none;
   }
 
   /* --- PLAIN TEXT ACCESSIBLE FALLBACK --- */
@@ -2835,20 +2924,21 @@
       grid-template-columns: 1fr;
     }
     .eye-void-capsule {
-      min-width: 108px;
-      padding: 8px 13px;
+      min-width: 138px;
+      padding: 8px 10px 8px 12px;
+      gap: 8px;
     }
     .eye-void-capsule.is-pupil {
-      min-width: 122px;
-      padding: 9px 18px;
+      min-width: 154px;
+      padding: 9px 12px 9px 14px;
     }
     .eye-capsule-label {
-      font-size: 0.68rem;
-      letter-spacing: 0.12em;
+      font-size: 0.80rem;
+      letter-spacing: -0.01em;
     }
     .eye-boot-title {
-      letter-spacing: 0.28em;
-      text-indent: 0.28em;
+      font-size: 1.55rem;
+      letter-spacing: -0.03em;
     }
     .eye-status-text {
       max-width: calc(100vw - 148px);
@@ -3000,15 +3090,15 @@
     width: max-content;
     max-width: min(94vw, 520px);
     padding: 4px 6px 4px var(--space-4);
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--eye-cyan-rim);
+    border-radius: 12px;
+    border: 1px solid rgba(242, 239, 233, 0.14);
+    border-left: 2px solid var(--eye-cyan);
     color: var(--eye-ink-bright);
-    background: var(--eye-lens-fill-elevated);
+    background: rgba(18, 21, 28, 0.94);
     -webkit-backdrop-filter: var(--eye-glass-blur-heavy);
     backdrop-filter: var(--eye-glass-blur-heavy);
     box-shadow:
       inset 0 1px 0 var(--eye-lens-specular-top),
-      0 0 0 1px rgba(0, 0, 0, 0.55),
       0 18px 46px rgba(0, 0, 0, 0.85);
     text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92);
     white-space: normal;
@@ -3029,25 +3119,25 @@
   }
 
   .eye-toast-text {
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.04em;
+    font-family: var(--eye-sans);
+    font-size: 0.80rem;
     flex: 1 1 auto;
     min-width: 0;
   }
 
   .eye-toast-btn {
+    flex: 0 0 auto;
+    height: var(--eye-touch-min);
     min-height: var(--eye-touch-min);
     min-width: var(--eye-touch-min);
     padding: 0 12px;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--eye-lens-rim);
-    background: var(--eye-lens-fill);
+    border-radius: 8px;
+    border: 1px solid rgba(242, 239, 233, 0.12);
+    background: rgba(255, 255, 255, 0.05);
     color: var(--eye-ink-bright);
-    font-family: var(--eye-mono);
-    font-size: var(--text-micro);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-family: var(--eye-sans);
+    font-size: 0.78rem;
+    font-weight: 500;
     cursor: pointer;
     touch-action: manipulation;
     transition: scale 180ms var(--ease-spring), border-color var(--dur-fast) ease;
@@ -3070,11 +3160,11 @@
     margin: 0;
     padding: var(--space-2);
     min-width: 196px;
-    border-radius: var(--radius-panel);
+    border-radius: 12px;
     border: 1px solid var(--eye-lens-rim-strong);
-    background: rgba(6, 8, 11, 0.82);
-    -webkit-backdrop-filter: blur(22px) saturate(1.5);
-    backdrop-filter: blur(22px) saturate(1.5);
+    background: rgba(14, 17, 22, 0.96);
+    -webkit-backdrop-filter: blur(24px) saturate(1.25);
+    backdrop-filter: blur(24px) saturate(1.25);
     box-shadow:
       inset 0 1px 0 var(--eye-lens-specular-top),
       0 16px 42px rgba(0, 0, 0, 0.82);
@@ -3093,14 +3183,14 @@
 
   .eye-context-item {
     min-height: var(--eye-touch-min);
-    padding: 0 var(--space-4);
-    border-radius: var(--radius-control);
-    border: 1px solid var(--eye-lens-rim);
-    background: var(--eye-lens-fill);
+    padding: 0 var(--space-3);
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
     color: var(--eye-ink-bright);
-    font-family: var(--eye-mono);
-    font-size: var(--text-label);
-    letter-spacing: 0.05em;
+    font-family: var(--eye-sans);
+    font-size: 0.86rem;
+    font-weight: 500;
     text-align: left;
     cursor: pointer;
     touch-action: manipulation;
@@ -3450,7 +3540,7 @@
     transition: fill 140ms ease, filter 140ms ease;
   }
 
-  /* Cyan (#00E5FF) appears ONLY as an active-state or mid-verb pinpoint */
+  /* Tungsten (#E5A94C) appears ONLY as an active-state or mid-verb pinpoint */
   .zylo-icon[data-active="true"] .zylo-pin,
   .zylo-icon[data-verb-active="true"] .zylo-pin,
   [data-active="true"] > .zylo-icon .zylo-pin,
@@ -3459,7 +3549,7 @@
   [aria-pressed="true"] > .zylo-icon .zylo-pin,
   .eye-void-capsule.is-pupil .zylo-pin {
     fill: var(--eye-cyan);
-    filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.72));
+    filter: drop-shadow(0 0 4px rgba(229, 169, 76, 0.65));
   }
 
   @media (prefers-reduced-motion: reduce) {

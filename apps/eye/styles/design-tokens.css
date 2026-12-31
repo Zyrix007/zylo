@@ -1,7 +1,6 @@
-/* Zylo Phase 1.5 v5 Design System Tokens
- * Pure #000000 AMOLED void + airy-void-haze + Apple Spatial Liquid Glass + ~2% pinpoint #00E5FF cyan.
- * Authoritative sources: mem_phase15_vision_addendum (v5), mem_phase15_dispatch_note (v5),
- * Stitch Bunch 1 + Bunch 2 + Worlds Discovery Gallery.
+/* Zylo Phase 1.8 Design Lab — "Darkroom Instrument"
+ * Calibrated obsidian ground + graphite elevations + warm bone paper ink + ~1.5% tungsten brass accent.
+ * Restraint first: elevation, top-lit specular hairlines, and typographic contrast carry hierarchy.
  */
 
 @layer reset, tokens, base, components, states;
@@ -66,70 +65,81 @@
   :root {
     color-scheme: dark;
 
-    /* Void & Atmospheric Haze */
-    --eye-void: #000000;
-    --eye-void-haze: rgba(20, 24, 34, 0.36);
-    --eye-surface-obsidian: rgba(0, 0, 0, 0.84);
+    /* Darkroom Instrument Named Base Palette */
+    --lab-obsidian: #060709;
+    --lab-graphite: #101318;
+    --lab-slate-well: #171b22;
+    --lab-paper: #f2efe9;
+    --lab-ash: #a4abb6;
+    --lab-pewter: #848c98;
+    --lab-tungsten: #e5a94c;
+    --lab-primary-bg: #f2efe9;
+    --lab-primary-ink: #0b0d10;
+    --lab-divider: rgba(242, 239, 233, 0.07);
 
-    /* Phase 1.7 Clear Liquid Lens Controls (cables stay visible through controls) */
-    --eye-lens-fill: rgba(6, 8, 11, 0.32);
-    --eye-lens-fill-elevated: rgba(6, 8, 11, 0.35);
-    --eye-lens-rim: rgba(229, 231, 235, 0.14);
-    --eye-lens-rim-strong: rgba(229, 231, 235, 0.16);
-    --eye-lens-specular-top: rgba(229, 231, 235, 0.28);
-    --eye-lens-blur: blur(18px) saturate(1.5);
+    /* Void & Studio Atmosphere */
+    --eye-void: var(--lab-obsidian);
+    --eye-void-haze: rgba(36, 32, 26, 0.24);
+    --eye-surface-obsidian: rgba(6, 7, 9, 0.90);
 
-    /* Sheet backing keeps prose contrast >= 4.5:1 while interactive controls stay clear lenses */
-    --eye-sheet-fill: rgba(6, 8, 11, 0.62);
+    /* Smoked Optical Neutral-Density Glass (keeps frozen fiber field atmospheric behind type) */
+    --eye-lens-fill: rgba(16, 19, 24, 0.72);
+    --eye-lens-fill-elevated: rgba(23, 27, 34, 0.86);
+    --eye-lens-rim: rgba(242, 239, 233, 0.10);
+    --eye-lens-rim-strong: rgba(242, 239, 233, 0.16);
+    --eye-lens-specular-top: rgba(255, 255, 255, 0.13);
+    --eye-lens-blur: blur(22px) saturate(1.25);
 
-    /* Aliased Liquid Glass Tokens */
+    /* Machined Graphite Sheet Backing */
+    --eye-sheet-fill: rgba(13, 15, 20, 0.90);
+
+    /* Aliased Surface Tokens */
     --eye-glass-surface: var(--eye-lens-fill);
     --eye-glass-elevated: var(--eye-lens-fill-elevated);
     --eye-surface-glass: var(--eye-lens-fill);
-    --eye-surface-glass-hover: rgba(6, 8, 11, 0.42);
+    --eye-surface-glass-hover: rgba(28, 33, 42, 0.84);
     --eye-surface-sheet: var(--eye-sheet-fill);
     --eye-glass-rim-top: var(--eye-lens-specular-top);
-    --eye-glass-rim-bottom: rgba(229, 231, 235, 0.06);
+    --eye-glass-rim-bottom: rgba(242, 239, 233, 0.04);
     --eye-glass-rim-edge: var(--eye-lens-rim);
     --eye-border-hairline: var(--eye-lens-rim);
     --eye-border-strong: var(--eye-lens-rim-strong);
-    --eye-border-active: rgba(0, 229, 255, 0.26);
+    --eye-border-active: rgba(229, 169, 76, 0.42);
 
-    /* Monochrome Knotted Wiring & Inks (configurable luminance clamped 72%..100% for WCAG >=4.5:1 on #000000) */
-    --eye-wire: #6b7280;
-    --eye-wire-bright: #e5e7eb;
-    --eye-wire-silk: rgba(255, 255, 255, 0.88);
-    --eye-wire-mid: rgba(156, 163, 175, 0.44);
-    --eye-wire-shadow: rgba(48, 56, 68, 0.24);
-    --eye-hairline: rgba(255, 255, 255, 0.09);
-    --eye-ink-lum: 90%;
-    --eye-ink: #e5e7eb;
-    --eye-ink: hsl(220 14% var(--eye-ink-lum));
-    --eye-ink-bright: #f3f4f6;
-    --eye-ink-bright: hsl(220 14% min(100%, calc(var(--eye-ink-lum) + 6%)));
-    --eye-ink-muted: #6b7280;
-    /* High-contrast secondary ink (>= 5.6:1 on #000000) */
-    --eye-ink-secondary: #9ca3af;
-    --eye-error-wire: #4a4e57;
+    /* Inks & Optical Wire Tokens (luminance clamped 72%..100% for WCAG >=4.5:1 on obsidian) */
+    --eye-wire: #848c98;
+    --eye-wire-bright: #f2efe9;
+    --eye-wire-silk: rgba(242, 239, 233, 0.72);
+    --eye-wire-mid: rgba(164, 171, 182, 0.34);
+    --eye-wire-shadow: rgba(28, 32, 40, 0.28);
+    --eye-hairline: rgba(242, 239, 233, 0.07);
+    --eye-ink-lum: 93%;
+    --eye-ink: #f2efe9;
+    --eye-ink: hsl(38 22% var(--eye-ink-lum));
+    --eye-ink-bright: #faf8f4;
+    --eye-ink-bright: hsl(40 28% min(100%, calc(var(--eye-ink-lum) + 5%)));
+    --eye-ink-muted: #848c98;
+    --eye-ink-secondary: #a4abb6;
+    --eye-error-wire: #585e6a;
 
-    /* Pinpoint Cyan (~2% ONLY — iris, 6px active dots, hair-thin active rims) */
-    --eye-cyan: #00e5ff;
-    --eye-cyan-dim: rgba(0, 229, 255, 0.14);
-    --eye-cyan-rim: rgba(0, 229, 255, 0.25);
-    --eye-cyan-glow: rgba(0, 229, 255, 0.42);
+    /* Single Instrument Accent — Leica Tungsten Amber (~1.5% visual area, 9.3:1 on obsidian) */
+    --eye-cyan: var(--lab-tungsten);
+    --eye-cyan-dim: rgba(229, 169, 76, 0.14);
+    --eye-cyan-rim: rgba(229, 169, 76, 0.40);
+    --eye-cyan-glow: rgba(229, 169, 76, 0.34);
 
-    /* Typography — OFL JetBrains Mono + Inter + opt-in unmodified Source Serif 4 (default OFF in PLAY) */
+    /* Typography — Inter UI sans + Source Serif 4 reading room + JetBrains Mono data */
     --eye-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
     --eye-sans: "Inter", -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
     --eye-serif: "Source Serif 4", Georgia, "Times New Roman", serif;
     --eye-font-scale: 1;
 
-    --text-micro: calc(clamp(0.62rem, 0.58rem + 0.18vw, 0.7rem) * var(--eye-font-scale));
-    --text-label: calc(clamp(0.72rem, 0.68rem + 0.18vw, 0.8rem) * var(--eye-font-scale));
-    --text-body: calc(clamp(0.92rem, 0.88rem + 0.2vw, 1.02rem) * var(--eye-font-scale));
-    --text-prose: calc(clamp(1rem, 0.96rem + 0.22vw, 1.1rem) * var(--eye-font-scale));
-    --text-heading: calc(clamp(1.06rem, 0.98rem + 0.36vw, 1.32rem) * var(--eye-font-scale));
-    --text-wordmark: calc(clamp(0.84rem, 0.78rem + 0.22vw, 0.98rem) * var(--eye-font-scale));
+    --text-micro: calc(clamp(0.68rem, 0.65rem + 0.12vw, 0.74rem) * var(--eye-font-scale));
+    --text-label: calc(clamp(0.76rem, 0.73rem + 0.14vw, 0.82rem) * var(--eye-font-scale));
+    --text-body: calc(clamp(0.92rem, 0.89rem + 0.16vw, 0.98rem) * var(--eye-font-scale));
+    --text-prose: calc(clamp(1.0rem, 0.97rem + 0.18vw, 1.08rem) * var(--eye-font-scale));
+    --text-heading: calc(clamp(1.18rem, 1.08rem + 0.4vw, 1.44rem) * var(--eye-font-scale));
+    --text-wordmark: calc(clamp(0.88rem, 0.84rem + 0.16vw, 0.96rem) * var(--eye-font-scale));
 
     /* 4px tactical spacing scale */
     --space-1: 4px;
@@ -142,43 +152,37 @@
     --space-10: 40px;
     --space-12: 48px;
 
-    /* Continuous Apple Geometry & Touch Minimums */
+    /* Precision Architectural Radii & Touch Floor */
     --eye-touch-min: 56px;
-    --radius-sheet: 28px;
-    --radius-panel: 20px;
-    --radius-control: 14px;
-    --radius-portrait: 14px;
+    --radius-sheet: 24px;
+    --radius-panel: 16px;
+    --radius-control: 10px;
+    --radius-portrait: 11px;
     --radius-pill: 9999px;
-    --eye-radius: 14px;
+    --eye-radius: 10px;
     --eye-glass-blur: var(--eye-lens-blur);
-    --eye-glass-blur-heavy: blur(20px) saturate(1.5);
+    --eye-glass-blur-heavy: blur(26px) saturate(1.25);
 
-    /* Critically Damped Spring & Motion-Blur Timing Tokens
-     * M3 Motion Tier Reference (docs only — zero Material runtime):
-     *   - standard decelerate: 200-300ms (small chrome / chips / fades)
-     *   - emphasized: 350-500ms (sheets / drawers / major state transitions)
-     *   - expressive spatial spring: damping ~0.8, stiffness 280-380 (cards / pills / portal)
-     *   - effects spring: damping 1.0, stiffness 380-460 (opacity / color / ink settle)
-     */
+    /* Critically Damped Spring & Motion Timing Tokens */
     --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
-    --dur-fast: 150ms;
-    --dur-sheet: 320ms;
-    --dur-portal: 310ms;
-    --dur-aperture: 860ms;
+    --dur-fast: 140ms;
+    --dur-sheet: 300ms;
+    --dur-portal: 290ms;
+    --dur-aperture: 820ms;
     --dur-ink: 120ms;
 
     /* Dynamic runtime offsets, lens parallax, grain & procedural blue-noise dither */
     --eye-vv-offset-bottom: 0px;
     --eye-parallax-x: 0;
     --eye-parallax-y: 0;
-    --eye-grain-opacity: 0.024;
+    --eye-grain-opacity: 0.018;
     --eye-dither-bg: none;
     --mx: 50%;
     --my: 25%;
     --eye-scroll-blur: 0px;
     --in-oklab: ;
-    --scrollbar-thumb: rgba(255, 255, 255, 0.2);
+    --scrollbar-thumb: rgba(242, 239, 233, 0.18);
     --scrollbar-track: transparent;
   }
 
@@ -206,6 +210,9 @@
       --eye-ink-secondary: CanvasText;
       --eye-ink-muted: GrayText;
       --eye-cyan: Highlight;
+      --lab-tungsten: Highlight;
+      --lab-primary-bg: ButtonText;
+      --lab-primary-ink: ButtonFace;
       --eye-border-hairline: CanvasText;
       --eye-border-strong: CanvasText;
       --eye-border-active: Highlight;

@@ -69,7 +69,7 @@ describe('Phase 1.6 — Full Liquid Glass, reading layer, motion, feedback, and 
 
     const tokensCss = fs.readFileSync(path.join(EYE_ROOT, 'styles', 'design-tokens.css'), 'utf8');
     assert.ok(tokensCss.includes('Source Serif 4'));
-    assert.ok(tokensCss.includes('--eye-ink-lum: 90%'));
+    assert.ok(tokensCss.includes('--eye-ink-lum: 93%'));
     assert.ok(tokensCss.includes('source-serif-4-latin-400.woff2'));
 
     const eyeCss = fs.readFileSync(path.join(EYE_ROOT, 'styles', 'eye.css'), 'utf8');

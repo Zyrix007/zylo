@@ -122,11 +122,11 @@ export function mountOnboardingView(
 
       const eyebrow = document.createElement('span');
       eyebrow.className = 'eye-boot-eyebrow';
-      eyebrow.textContent = 'SYSTEM // STANDBY';
+      eyebrow.textContent = 'Local workspace';
 
       const title = document.createElement('h1');
       title.className = 'eye-boot-title';
-      title.textContent = 'THE EYE';
+      title.textContent = 'Zylo';
 
       const prompt = document.createElement('p');
       prompt.className = 'eye-boot-copy';
@@ -165,7 +165,7 @@ export function mountOnboardingView(
     if (state.track === 'clinical') {
       const eyebrow = document.createElement('span');
       eyebrow.className = 'eye-boot-eyebrow';
-      eyebrow.textContent = 'BRIEFING // CLINICAL';
+      eyebrow.textContent = 'Clinical overview';
 
       const title = document.createElement('h1');
       title.className = 'eye-boot-title';

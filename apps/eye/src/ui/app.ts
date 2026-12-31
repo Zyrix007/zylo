@@ -43,7 +43,7 @@ import { buildBlackoutKnotsMarkup } from './vines.js';
 
 const WORKBENCH_CHRONICLE_ENTRIES: readonly ChronicleEntryInput[] = Object.freeze([
   {
-    meta: 'WORKBENCH // 00 // ZERO TOKENS',
+    meta: 'Workbench preview · 0 tokens',
     body: 'Preview ledger loaded locally. No model request was dispatched and zero tokens were spent.',
     kind: 'system',
   },
@@ -210,16 +210,16 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
   const loadPrefs = (): { playSerif: boolean; inkLuminance: number; audioCues: boolean } => {
     try {
       const raw = globalThis.localStorage?.getItem(PREF_KEY);
-      if (!raw) return { playSerif: false, inkLuminance: 90, audioCues: false };
+      if (!raw) return { playSerif: false, inkLuminance: 93, audioCues: false };
       const parsed = JSON.parse(raw) as Partial<{ playSerif: boolean; inkLuminance: number; audioCues: boolean }>;
       const lum = Number(parsed.inkLuminance);
       return {
         playSerif: Boolean(parsed.playSerif),
-        inkLuminance: Number.isFinite(lum) ? Math.max(72, Math.min(100, Math.round(lum))) : 90,
+        inkLuminance: Number.isFinite(lum) ? Math.max(72, Math.min(100, Math.round(lum))) : 93,
         audioCues: Boolean(parsed.audioCues),
       };
     } catch {
-      return { playSerif: false, inkLuminance: 90, audioCues: false };
+      return { playSerif: false, inkLuminance: 93, audioCues: false };
     }
   };
   const prefs = loadPrefs();
@@ -342,14 +342,14 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
 
   const updateGpuThrottle = (): void => {
     if (!controller) return;
-    // Presence contract: ~90% Hub, ~50% behind translucent sheets, ~10% in PLAY.
+    // Darkroom restraint: fibers read as calm optical depth behind smoked glass.
     const shouldThrottle = activeSurface === 'play' || streamingActive;
     const presence =
       activeSurface === 'play'
-        ? 0.1
+        ? 0.06
         : activeSurface === 'lifecycle'
-          ? 0.5
-          : 0.9;
+          ? 0.16
+          : 0.52;
     controller.setPresenceOpacity(presence);
     controller.setLowPower(shouldThrottle);
     syncRootAttrs();
@@ -370,7 +370,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     msg.textContent = `${LIFECYCLE_COPY.save_exit_line_1} ${LIFECYCLE_COPY.save_exit_line_2}`;
     const resumeBtn = document.createElement('button');
     resumeBtn.type = 'button';
-    resumeBtn.className = 'eye-btn liquid-glass';
+    resumeBtn.className = 'eye-btn eye-btn-primary';
     resumeBtn.textContent = 'Resume';
     resumeBtn.addEventListener('click', () => {
       triggerHaptic('blink');
@@ -378,14 +378,14 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     });
     wrap.append(seam, msg, resumeBtn);
     overlaySlot.appendChild(wrap);
-    const anim = animateSpringEntrance(wrap, { fromY: 8, fromScale: 0.99, durationMs: 320 });
+    const anim = animateSpringEntrance(wrap, { fromY: 8, fromScale: 0.99, durationMs: 300 });
     unmountSurface = () => {
       anim.cancel();
       wrap.remove();
     };
     activeSurface = 'lifecycle';
     updateGpuThrottle();
-    controller?.setPresenceOpacity(0.18);
+    controller?.setPresenceOpacity(0.10);
   };
 
   const openPlaySurface = (
@@ -429,7 +429,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
       onDispatch: (promptText) => {
         if (!session?.lastProbe || session.lastProbe.status !== 'hired') {
           playCtrl?.appendEntry({
-            meta: 'OBSERVER // UNPROBED',
+            meta: 'Unprobed endpoint',
             body: 'Endpoint unprobed. Open MODELS and probe before dispatch.',
             kind: 'system',
           });
@@ -506,7 +506,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
       onReplayReset: () => {
         session?.resetReplay();
         playCtrl?.appendEntry({
-          meta: 'REPLAY // RESET',
+          meta: 'Replay reset',
           body: 'Replay cursor reset to 0. Zero tokens spent.',
           kind: 'system',
         });
@@ -798,7 +798,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
 
     if (activeSurface === 'hub' && controller && controller.mode !== 'plain_text' && !reducedMotion) {
       firePortalStreak();
-      setStatus(`Entering ${chamber.toUpperCase()}.`);
+      setStatus(`Opening ${chamber}.`);
       controller.flyThroughToNode(nodeId, mountTarget);
     } else {
       mountTarget();
@@ -809,7 +809,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     if (!overlaySlot || !session) return;
     activeSurface = 'onboarding';
     clearOverlay();
-    controller?.setPresenceOpacity(0.9);
+    controller?.setPresenceOpacity(0.56);
     controller?.setLowPower(false);
     controller?.setApertureTarget(0);
     apertureCtrl?.setOpen(0);
@@ -842,13 +842,13 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
       return;
     }
     const actions: CommandPaletteAction[] = [
-      { id: 'hub', label: 'Blink Home // Neural Hub', shortcut: 'ESC', run: () => blinkHome() },
-      { id: 'play', label: 'Enter PLAY Chronicle', shortcut: '1', run: () => enterNodePortal('hub') },
-      { id: 'worlds', label: 'Open WORLDS Gallery', shortcut: '2', run: () => enterNodePortal('worlds') },
-      { id: 'characters', label: 'Open CHARACTERS Cast', shortcut: '3', run: () => enterNodePortal('characters') },
-      { id: 'models', label: 'Open MODELS Endpoint', shortcut: '4', run: () => enterNodePortal('bridge') },
-      { id: 'memory', label: 'Open MEMORY Snapshots', shortcut: '5', run: () => enterNodePortal('replay') },
-      { id: 'settings', label: 'Open SETTINGS Controls', shortcut: '6', run: () => enterNodePortal('settings') },
+      { id: 'hub', label: 'Return to Hub', shortcut: 'Esc', run: () => blinkHome() },
+      { id: 'play', label: 'Open Reading Room', shortcut: '1', run: () => enterNodePortal('hub') },
+      { id: 'worlds', label: 'Open Worlds', shortcut: '2', run: () => enterNodePortal('worlds') },
+      { id: 'characters', label: 'Open Characters', shortcut: '3', run: () => enterNodePortal('characters') },
+      { id: 'models', label: 'Open Models', shortcut: '4', run: () => enterNodePortal('bridge') },
+      { id: 'memory', label: 'Open Memory', shortcut: '5', run: () => enterNodePortal('replay') },
+      { id: 'settings', label: 'Open Settings', shortcut: '6', run: () => enterNodePortal('settings') },
       {
         id: 'blackout',
         label: 'Preview Blackout Loading Pulse',

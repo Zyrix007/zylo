@@ -109,36 +109,20 @@ function buildGalleryVinesSvg(uid: string): SVGSVGElement {
   defs.appendChild(filter);
   svg.appendChild(defs);
 
-  const gFilter = `url(#gv-${uid})`;
   const paths: ReadonlyArray<Record<string, string>> = [
-    { d: 'M 4 22 C 36 16, 52 38, 72 48', stroke: 'rgba(156,163,175,0.45)', 'stroke-width': '2.4', 'stroke-linecap': 'round' },
-    { d: 'M 386 64 C 354 58, 338 78, 318 86', stroke: 'rgba(156,163,175,0.42)', 'stroke-width': '2.2', 'stroke-linecap': 'round' },
-    // Card 1 bottom-right -> Card 2 top-left
-    { d: 'M 164 218 C 194 188, 198 112, 224 72', stroke: 'rgba(255,255,255,0.80)', 'stroke-width': '2.8', 'stroke-linecap': 'round', filter: gFilter },
-    { d: 'M 160 226 C 196 196, 204 118, 228 78', stroke: 'rgba(156,163,175,0.46)', 'stroke-width': '1.6', 'stroke-linecap': 'round' },
-    { d: 'M 164 218 C 194 188, 198 112, 224 72', stroke: 'rgba(255,255,255,0.96)', 'stroke-width': '2.1', 'stroke-linecap': 'round', class: 'vine-pulse' },
-    // Card 1 -> Card 3
-    { d: 'M 34 232 C 18 258, 20 278, 34 302', stroke: 'rgba(255,255,255,0.74)', 'stroke-width': '2.5', 'stroke-linecap': 'round', filter: gFilter },
-    // Diagonal Card 2 -> Card 3
-    { d: 'M 224 268 C 198 286, 188 294, 164 310', stroke: 'rgba(255,255,255,0.82)', 'stroke-width': '3.0', 'stroke-linecap': 'round', filter: gFilter },
-    { d: 'M 228 276 C 202 296, 192 302, 168 316', stroke: 'rgba(156,163,175,0.46)', 'stroke-width': '1.6', 'stroke-linecap': 'round' },
-    { d: 'M 224 268 C 198 286, 188 294, 164 310', stroke: 'rgba(0,229,255,0.72)', 'stroke-width': '1.8', 'stroke-linecap': 'round', class: 'vine-pulse-slow' },
-    // Card 2 -> Card 4
-    { d: 'M 352 268 C 368 296, 366 322, 352 346', stroke: 'rgba(255,255,255,0.72)', 'stroke-width': '2.4', 'stroke-linecap': 'round', filter: gFilter },
-    // Card 3 -> Card 4
-    { d: 'M 164 476 C 196 456, 198 386, 224 352', stroke: 'rgba(255,255,255,0.76)', 'stroke-width': '2.8', 'stroke-linecap': 'round', filter: gFilter },
-    { d: 'M 168 484 C 204 462, 206 392, 230 358', stroke: 'rgba(156,163,175,0.42)', 'stroke-width': '1.5', 'stroke-linecap': 'round' },
-    // Trailing anchors
-    { d: 'M 38 492 C 26 514, 12 526, 0 536', stroke: 'rgba(156,163,175,0.36)', 'stroke-width': '2.0', 'stroke-linecap': 'round' },
-    { d: 'M 348 518 C 360 528, 374 534, 390 538', stroke: 'rgba(156,163,175,0.36)', 'stroke-width': '2.0', 'stroke-linecap': 'round' },
+    { d: 'M 164 218 C 194 188, 198 112, 224 72', stroke: 'rgba(242,239,233,0.14)', 'stroke-width': '1', 'stroke-linecap': 'round' },
+    { d: 'M 164 218 C 194 188, 198 112, 224 72', stroke: 'rgba(242,239,233,0.28)', 'stroke-width': '1', 'stroke-linecap': 'round', class: 'vine-pulse' },
+    { d: 'M 224 268 C 198 286, 188 294, 164 310', stroke: 'rgba(242,239,233,0.14)', 'stroke-width': '1', 'stroke-linecap': 'round' },
+    { d: 'M 224 268 C 198 286, 188 294, 164 310', stroke: 'rgba(229,169,76,0.34)', 'stroke-width': '1', 'stroke-linecap': 'round', class: 'vine-pulse-slow' },
+    { d: 'M 164 476 C 196 456, 198 386, 224 352', stroke: 'rgba(242,239,233,0.12)', 'stroke-width': '1', 'stroke-linecap': 'round' },
   ];
   for (const a of paths) svg.appendChild(el('path', a));
 
   svg.append(
-    el('circle', { cx: '195', cy: '146', r: '3.4', fill: '#000000', stroke: 'rgba(255,255,255,0.88)', 'stroke-width': '1.2' }),
-    el('circle', { cx: '194', cy: '290', r: '3.6', fill: '#000000', stroke: 'rgba(255,255,255,0.92)', 'stroke-width': '1.2' }),
-    el('circle', { cx: '194', cy: '290', r: '1.4', fill: '#00E5FF' }),
-    el('circle', { cx: '196', cy: '416', r: '3.2', fill: '#000000', stroke: 'rgba(255,255,255,0.86)', 'stroke-width': '1.15' }),
+    el('circle', { cx: '195', cy: '146', r: '2.4', fill: '#0c0f14', stroke: 'rgba(242,239,233,0.38)', 'stroke-width': '1' }),
+    el('circle', { cx: '194', cy: '290', r: '2.6', fill: '#0c0f14', stroke: 'rgba(229,169,76,0.72)', 'stroke-width': '1' }),
+    el('circle', { cx: '194', cy: '290', r: '1.1', fill: '#e5a94c' }),
+    el('circle', { cx: '196', cy: '416', r: '2.2', fill: '#0c0f14', stroke: 'rgba(242,239,233,0.32)', 'stroke-width': '1' }),
   );
   return svg;
 }
@@ -152,9 +136,9 @@ export function collectWorldGalleryCards(session: EyeSession, workbenchActive: b
     {
       id: ws.base_map_id,
       title: session.baseMap.title || 'Empty Ledger',
-      subtitle: `Base v${ws.base_map_version} // ${ws.total_entries} entries`,
+      subtitle: `Base v${ws.base_map_version} · ${ws.total_entries} entries`,
       status: 'active',
-      episodesLabel: `${Math.max(0, session.closedEpisodes.length).toString().padStart(2, '0')} EP`,
+      episodesLabel: `${Math.max(0, session.closedEpisodes.length).toString().padStart(2, '0')} ep`,
       tags: ['baseline', 'active'],
       coverVariant: 'orbital',
       seed: 1,
@@ -426,8 +410,8 @@ export function renderWorldsGallery(
     const targetId = focusedCardId ?? session.baseMap.base_map_id;
     const hasBg = Boolean(getSceneBackground(targetId));
     bgSub.textContent = hasBg
-      ? `ACTIVE ON ${targetId.toUpperCase()} // BLURRED 18%`
-      : 'UNSET // FALLBACK 10% KNOTTED VOID';
+      ? `Active on ${targetId} · blurred 18%`
+      : 'Unset · falls back to ambient void';
     btnClearBg.hidden = !hasBg;
   };
 

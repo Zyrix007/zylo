@@ -26,6 +26,12 @@
       "press": "scale: 0.97 + triggerHaptic('tap') on click handlers",
       "reducedMotion": "instant state transition; no spring drift"
     },
+    ".eye-btn-primary": {
+      "spring": "scale 180ms var(--ease-spring) + background-color fast ease",
+      "morph": "n/a: inverted bone-paper primary action modifier on .eye-btn",
+      "press": "scale: 0.97 + triggerHaptic('tap') on click handlers",
+      "reducedMotion": "instant background swap; no spring drift"
+    },
     ".eye-chamber-header": {
       "spring": "scroll-driven header dim via animation-timeline: scroll()",
       "morph": "viewTransitionName='eye-portal-hero' destination header",

@@ -171,11 +171,9 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
 
   const backBtn = document.createElement('button');
   backBtn.type = 'button';
-  backBtn.className = 'eye-back-btn liquid-glass';
-  backBtn.setAttribute('aria-label', 'Back to neural hub');
-  const backLabel = document.createElement('span');
-  backLabel.textContent = 'Back';
-  backBtn.append(createZyloIcon('back', { size: 16 }), backLabel);
+  backBtn.className = 'eye-back-btn';
+  backBtn.setAttribute('aria-label', 'Back to hub');
+  backBtn.append(createZyloIcon('back', { size: 18 }));
   backBtn.addEventListener('click', () => {
     triggerHaptic('blink');
     animateZyloIconVerb(backBtn, 'back', {
@@ -188,24 +186,19 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
 
   const titleWrap = document.createElement('div');
   titleWrap.className = 'eye-play-title-wrap';
-  const epRow = document.createElement('div');
-  epRow.className = 'eye-ep-row';
-  const epIcon = createZyloIcon('play', { size: 14, active: true });
-  const epText = document.createElement('span');
-  epText.className = 'eye-chamber-kicker';
-  epText.textContent = episodeLabel;
-  epRow.append(epIcon, epText);
-
   const titleEl = document.createElement('h1');
   titleEl.className = 'eye-play-title';
   titleEl.textContent = characterTitle;
-  titleWrap.append(epRow, titleEl);
+  const epText = document.createElement('span');
+  epText.className = 'eye-chamber-kicker';
+  epText.textContent = episodeLabel.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+  titleWrap.append(titleEl, epText);
 
   leftGroup.append(backBtn, titleWrap);
 
   const moreBtn = document.createElement('button');
   moreBtn.type = 'button';
-  moreBtn.className = 'eye-icon-btn liquid-glass';
+  moreBtn.className = 'eye-icon-btn';
   moreBtn.setAttribute('aria-label', 'Inspect episode controls');
   moreBtn.setAttribute('aria-expanded', 'false');
   moreBtn.appendChild(createZyloIcon('menu', { size: 18 }));
@@ -476,8 +469,8 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   };
 
   storedEntries.push({
-    meta: 'OBSERVER // STANDBY',
-    body: 'Ledger ready. Zero tokens spent. Bind an endpoint under MODELS or run zero-token replay.',
+    meta: 'Standby',
+    body: 'Ledger ready. Zero tokens used. Probe an endpoint under Models or run zero-token replay.',
     kind: 'system',
   });
   renderEntries();
@@ -490,7 +483,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   const liveMeta = document.createElement('div');
   liveMeta.className = 'eye-chronicle-meta';
   liveMeta.dataset['accent'] = 'true';
-  liveMeta.textContent = 'LIVE // STREAM';
+  liveMeta.textContent = 'Streaming';
   const liveBody = document.createElement('p');
   liveBody.className = 'eye-chronicle-prose';
   liveContent.append(liveMeta, liveBody);
@@ -682,13 +675,13 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
       clearLiveBodyShimmer();
       liveBody.textContent = '';
       syncShimmer('idle');
-      storedEntries.push({ meta: 'TURN // ACCEPTED', body: text, kind: 'narration', accent: true });
+      storedEntries.push({ meta: 'Turn accepted', body: text, kind: 'narration', accent: true });
       renderEntries();
       smoothScrollTo(scrollArea, scrollArea.scrollHeight);
     },
     appendLogLine(line: string): void {
       if (line.startsWith('[')) {
-        storedEntries.push({ meta: 'REPLAY // ZERO-TOKEN', body: line, kind: 'system' });
+        storedEntries.push({ meta: 'Replay · 0 tokens', body: line, kind: 'system' });
         renderEntries();
       } else {
         liveStreamWrap.hidden = false;

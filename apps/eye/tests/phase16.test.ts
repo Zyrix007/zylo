@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url';
 import {
   COMPOSITE_FRAG_SHADER,
   EYE_SPRINGS,
+  ZYLO_ICON_NAMES,
+  ZYLO_ICON_SPECS,
+  animateZyloIconVerb,
   auditObserverText,
+  buildZyloIconSvg,
   computeSpatialStaggerMs,
   createRetargetableSpring,
   formatCount,
@@ -91,7 +95,7 @@ describe('Phase 1.6 — Full Liquid Glass, reading layer, motion, feedback, and 
   });
 
   it('keeps zero native confirm()/alert(), harmonized 1.5px UI icon strokes, unmodified font, and SPDX notices', () => {
-    const srcFiles = ['src/ui/play.ts', 'src/ui/lifecycle.ts', 'src/ui/worlds-gallery.ts', 'src/ui/hub.ts', 'src/ui/app.ts', 'src/ui/feedback.ts', 'src/ui/text-format.ts', 'src/ui/liquid-glass.ts'];
+    const srcFiles = ['src/ui/play.ts', 'src/ui/lifecycle.ts', 'src/ui/worlds-gallery.ts', 'src/ui/hub.ts', 'src/ui/app.ts', 'src/ui/feedback.ts', 'src/ui/text-format.ts', 'src/ui/liquid-glass.ts', 'src/ui/zylo-icons.ts'];
     for (const rel of srcFiles) {
       const src = fs.readFileSync(path.join(EYE_ROOT, rel), 'utf8');
       assert.ok(!/\b(?:window\.|globalThis\.)?(?:confirm|alert)\s*\(/.test(src), `Native modal found in ${rel}`);
@@ -127,5 +131,79 @@ describe('Phase 1.6 — Full Liquid Glass, reading layer, motion, feedback, and 
     for (const line of ['Turn updated.', 'Serif prose: on.', 'Audio cues: off.', 'Dismiss notification', 'No matching worlds indexed.']) {
       assert.deepEqual(auditObserverText(line), [], `Observer voice violation: ${line}`);
     }
+  });
+
+  it('ships complete original Zylo filament icon set with 1.5px round strokes, <=240ms verbs, and zero stock glyphs', () => {
+    const required = ['save', 'rollback', 'model', 'close', 'harness', 'send', 'menu', 'settings', 'worlds', 'characters', 'memory', 'play', 'back', 'search'];
+    assert.deepEqual([...ZYLO_ICON_NAMES].sort(), [...required].sort());
+
+    const bodies = new Set<string>();
+    for (const name of ZYLO_ICON_NAMES) {
+      const spec = ZYLO_ICON_SPECS[name];
+      assert.ok(spec.durationMs > 0 && spec.durationMs <= 240, `${name} verb exceeds 240ms: ${spec.durationMs}`);
+      assert.ok(!bodies.has(spec.body), `Duplicate icon geometry for ${name}`);
+      bodies.add(spec.body);
+
+      const svg = buildZyloIconSvg(name, { size: 16 });
+      assert.ok(svg.includes('viewBox="0 0 24 24"'), `${name} missing 24x24 viewBox`);
+      assert.ok(svg.includes('stroke-width="1.5"'), `${name} missing 1.5px stroke`);
+      assert.ok(svg.includes('stroke-linecap="round"'), `${name} missing round linecap`);
+      assert.ok(svg.includes('stroke-linejoin="round"'), `${name} missing round linejoin`);
+      assert.ok(svg.includes('aria-hidden="true"'), `${name} missing aria-hidden`);
+      assert.ok(svg.includes('focusable="false"'), `${name} missing focusable="false"`);
+      assert.ok(svg.includes('class="zylo-pin'), `${name} missing pinpoint anchor`);
+      assert.ok(!/#00e5ff/i.test(svg), `${name} must not hardcode cyan in idle SVG markup`);
+    }
+
+    // Reduced motion verb must fire wire callback without throwing or leaving dangling animation state.
+    let burstOrigin: string | undefined;
+    const handle = animateZyloIconVerb(null, 'save', {
+      reducedMotion: true,
+      onWireBurst: (id) => {
+        burstOrigin = id;
+      },
+      originId: 'replay',
+    });
+    assert.equal(burstOrigin, 'replay');
+    handle.cancel();
+
+    // Ensure zero stock/material glyph remnants across apps/eye UI and index.html.
+    const uiFiles = [
+      'index.html',
+      'src/ui/play.ts',
+      'src/ui/lifecycle.ts',
+      'src/ui/worlds-gallery.ts',
+      'src/ui/hub.ts',
+      'src/ui/app.ts',
+      'src/ui/feedback.ts',
+      'src/ui/onboarding.ts',
+      'src/ui/zylo-icons.ts',
+    ];
+    const forbiddenStockPatterns: ReadonlyArray<{ label: string; re: RegExp }> = [
+      { label: 'arrow_back remnant', re: /\barrow_back\b/ },
+      { label: 'material-icons/symbols class', re: /\bmaterial-(?:icons|symbols)\b/ },
+      { label: 'stock chevron path', re: /M15 18l-6-6 6-6/ },
+      { label: 'stock send arrow path', re: /M12 19V5M5 12l7-7 7 7/ },
+      { label: 'stock bookmark path', re: /M19 21l-7-5-7 5V5/ },
+      { label: 'stock undo path', re: /M21 17a9 9 0 00-15-6\.7L3 13/ },
+      { label: 'stock eye-off path', re: /M17\.94 17\.94/ },
+      { label: 'stock sliders path', re: /M4 21v-7M4 10V3/ },
+      { label: 'stock search circle', re: /cx="11" cy="11" r="7"/ },
+      { label: 'stock 3-dot filled menu', re: /cx="6" cy="12" r="1\.7"/ },
+      { label: 'non-1.5px favicon stroke', re: /stroke-width=['"]2['"]/ },
+      { label: 'unicode ellipsis menu glyph', re: /⋯|⋮/ },
+    ];
+    for (const rel of uiFiles) {
+      const content = fs.readFileSync(path.join(EYE_ROOT, rel), 'utf8');
+      for (const p of forbiddenStockPatterns) {
+        assert.ok(!p.re.test(content), `Found ${p.label} in ${rel}`);
+      }
+    }
+
+    // Confirm CSS gates Zylo icon motion on both prefers-reduced-motion and data-reduced-motion.
+    const eyeCss = fs.readFileSync(path.join(EYE_ROOT, 'styles', 'eye.css'), 'utf8');
+    assert.ok(eyeCss.includes('.zylo-icon[data-verb-active="true"] .zylo-pin'));
+    assert.ok(eyeCss.includes('.eye-shell[data-reduced-motion="true"] .zylo-icon'));
+    assert.ok(eyeCss.includes('.eye-play-dock') && /eye-play-dock\s*\{[^}]*gap:\s*var\(--space-2\)/.test(eyeCss));
   });
 });

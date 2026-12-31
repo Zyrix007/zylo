@@ -846,6 +846,8 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     voidNodesCtrl = mountVoidNodeLayer(nodesLayer, DEFAULT_EYE_TOPOLOGY, {
       onSelect: (nodeId) => enterNodePortal(nodeId),
       onHover: (nodeId) => controller?.setHoveredNode(nodeId),
+      onWireBurst: (originId) => controller?.fireSignalBurst(originId ?? 'hub'),
+      isReducedMotion: () => reducedMotion,
     });
   }
 

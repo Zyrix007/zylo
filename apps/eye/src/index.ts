@@ -13,6 +13,7 @@ export * from './ui/worlds-gallery.js';
 export * from './ui/liquid-glass.js';
 export * from './ui/text-format.js';
 export * from './ui/feedback.js';
+export * from './ui/zylo-icons.js';
 export * from './ui/app.js';
 export * from './adapters/store.js';
 export * from './adapters/sse-client.js';

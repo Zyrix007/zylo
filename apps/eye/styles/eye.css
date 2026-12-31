@@ -879,7 +879,7 @@
 
   .eye-icon-btn[data-active="true"] {
     border-color: var(--eye-cyan-rim);
-    color: var(--eye-cyan);
+    color: var(--eye-ink-bright);
   }
 
   .eye-icon-btn:active {
@@ -2359,6 +2359,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--space-2);
     padding: 0 4px;
     overflow-x: auto;
     scrollbar-width: none;
@@ -2394,7 +2395,7 @@
   }
 
   .eye-dock-btn[data-active="true"] {
-    color: var(--eye-cyan);
+    color: var(--eye-ink-bright);
   }
 
   .eye-dock-btn:active:not(:disabled) {
@@ -3184,5 +3185,59 @@
   /* Ensure touch controls preserve >=8px inter-target separation in horizontal strips */
   .eye-row {
     gap: var(--space-2);
+  }
+
+  /* Hand-drawn Zylo organic filament icons (1.5px stroke, round caps/joins, idle static) */
+  .eye-chamber-kicker-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .zylo-icon {
+    display: inline-block;
+    flex: 0 0 auto;
+    overflow: visible;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transform-origin: center center;
+  }
+
+  .zylo-icon .zylo-pin {
+    fill: currentColor;
+    stroke: none;
+    transition: fill 140ms ease, filter 140ms ease;
+  }
+
+  /* Cyan (#00E5FF) appears ONLY as an active-state or mid-verb pinpoint */
+  .zylo-icon[data-active="true"] .zylo-pin,
+  .zylo-icon[data-verb-active="true"] .zylo-pin,
+  [data-active="true"] > .zylo-icon .zylo-pin,
+  [data-active="true"] > * > .zylo-icon .zylo-pin,
+  [aria-selected="true"] > .zylo-icon .zylo-pin,
+  [aria-pressed="true"] > .zylo-icon .zylo-pin,
+  .eye-void-capsule.is-pupil .zylo-pin {
+    fill: var(--eye-cyan);
+    filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.72));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .zylo-icon,
+    .zylo-icon .zylo-pin,
+    .zylo-icon .zylo-stroke {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+
+  .eye-shell[data-reduced-motion="true"] .zylo-icon,
+  .eye-shell[data-reduced-motion="true"] .zylo-icon .zylo-pin,
+  .eye-shell[data-reduced-motion="true"] .zylo-icon .zylo-stroke {
+    animation: none !important;
+    transition: none !important;
   }
 }

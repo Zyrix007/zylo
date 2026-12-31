@@ -13,6 +13,7 @@ import { attachLongPress } from '../gestures/gestures.js';
 import { getSceneBackground, pickLocalImageDataUrl, setSceneBackground } from './media-slots.js';
 import { highlightFuzzyDom, scoreFuzzy } from './text-format.js';
 import { buildProceduralWorldCover, triggerVineTransmit } from './vines.js';
+import { animateZyloIconVerb, createZyloIcon } from './zylo-icons.js';
 
 export type WorldGalleryFilter = 'all' | 'active' | 'forked' | 'cold' | string;
 
@@ -202,6 +203,8 @@ export function renderWorldsGallery(
     readonly onSelectWorld: (card: WorldCardEntry) => void;
     readonly onSceneBgChanged: (worldId: string, dataUrl: string | null) => void;
     readonly onOpenTimeline: () => void;
+    readonly onWireBurst?: ((originId?: string) => void) | undefined;
+    readonly isReducedMotion?: (() => boolean) | undefined;
   },
 ): () => void {
   const cards = collectWorldGalleryCards(session, opts.workbenchActive);
@@ -219,7 +222,7 @@ export function renderWorldsGallery(
   const searchIcon = document.createElement('span');
   searchIcon.className = 'eye-search-icon';
   searchIcon.setAttribute('aria-hidden', 'true');
-  searchIcon.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>`;
+  searchIcon.appendChild(createZyloIcon('search', { size: 16 }));
   const searchInput = document.createElement('input');
   searchInput.type = 'search';
   searchInput.className = 'eye-search-input';
@@ -536,6 +539,11 @@ export function renderWorldsGallery(
     if (searchTimer !== null) globalThis.clearTimeout(searchTimer);
     searchTimer = globalThis.setTimeout(() => {
       searchTimer = null;
+      animateZyloIconVerb(searchIcon, 'search', {
+        reducedMotion: opts.isReducedMotion?.(),
+        onWireBurst: opts.onWireBurst,
+        originId: 'worlds',
+      });
       animateFlip(() => cardEls, () => renderGrid(), { durationMs: 220 });
     }, 150);
   });

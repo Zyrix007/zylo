@@ -29,6 +29,7 @@ import { A11Y_COPY, BYOM_PROBE_COPY, LADDER_BLIND_COPY, LIFECYCLE_COPY } from '.
 import { formatCount, formatRelativeTime } from './text-format.js';
 import { buildSectionGutterVines, buildVineOverLayer, buildVineUnderLayer, triggerVineTransmit } from './vines.js';
 import { renderWorldsGallery, type WorldCardEntry } from './worlds-gallery.js';
+import { animateZyloIconVerb, createZyloIcon, nodeIdToZyloIcon } from './zylo-icons.js';
 
 export type LifecycleTabId =
   | 'gallery'
@@ -224,22 +225,34 @@ export function mountLifecycleView(
   backBtn.type = 'button';
   backBtn.className = 'eye-back-btn liquid-glass';
   backBtn.setAttribute('aria-label', 'Back to neural hub');
-  backBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Back</span>`;
+  const backLabel = document.createElement('span');
+  backLabel.textContent = 'Back';
+  backBtn.append(createZyloIcon('back', { size: 16 }), backLabel);
   backBtn.addEventListener('click', () => {
     triggerHaptic('blink');
-    triggerVineTransmit(sheet, 360);
+    animateZyloIconVerb(backBtn, 'back', {
+      reducedMotion: callbacks.isReducedMotion?.(),
+      onWireBurst: callbacks.onWireBurst,
+      originId: chamber,
+    });
+    pulseTransmit();
     callbacks.onBlinkHome?.();
   });
 
+  const chamberIconName = nodeIdToZyloIcon(chamber);
   const titleGroup = document.createElement('div');
   titleGroup.className = 'eye-chamber-title-group';
+  const kickerRow = document.createElement('div');
+  kickerRow.className = 'eye-chamber-kicker-row';
+  const chamberIcon = createZyloIcon(chamberIconName, { size: 14, active: true });
   const kicker = document.createElement('span');
   kicker.className = 'eye-chamber-kicker';
   kicker.textContent = meta.code;
+  kickerRow.append(chamberIcon, kicker);
   const h1 = document.createElement('h1');
   h1.className = 'eye-panel-title';
   h1.textContent = meta.title;
-  titleGroup.append(kicker, h1);
+  titleGroup.append(kickerRow, h1);
   leftHead.append(backBtn, titleGroup);
 
   const cmdKeyBtn = document.createElement('button');
@@ -470,6 +483,11 @@ export function mountLifecycleView(
       btn.addEventListener('click', () => {
         triggerHaptic('tap');
         pulseTransmit();
+        animateZyloIconVerb(chamberIcon, chamberIconName, {
+          reducedMotion: callbacks.isReducedMotion?.(),
+          onWireBurst: callbacks.onWireBurst,
+          originId: chamber,
+        });
         activeTab = spec.id;
         lastError = null;
         render();
@@ -1320,6 +1338,8 @@ export function mountLifecycleView(
             activeTab = 'timeline';
             render();
           },
+          onWireBurst: callbacks.onWireBurst,
+          isReducedMotion: callbacks.isReducedMotion,
         });
       } else if (activeTab === 'probe') renderProbeTab();
       else if (activeTab === 'ladder_blind') renderLadderBlindTab();

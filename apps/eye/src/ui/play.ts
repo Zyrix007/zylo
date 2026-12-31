@@ -2,7 +2,7 @@
  * Phase 1.5 v5 Active Roleplay Turn Surface (`active_roleplay_turn.html` + v5 additions):
  * - NO chat bubbles. Vertical left connected turn spine with dual left-aligned editable squircle portraits
  *   (Player + Character, `+`/swap persisted locally).
- * - Standard `<- Back` top bar, `EPISODE XX` + active speaker/world title, and `⋯` (`INSPECT`) drawer
+ * - Standard `<- Back` top bar, `EPISODE XX` + active speaker/world title, and `menu` (`INSPECT`) drawer
  *   housing Dry Run (0 Tokens), Step Replay, Reset Replay, Dual-Projection badge, and optional Scene Background picker.
  * - Inline turn actions on latest character turn: `Continue`, `Reroll`, `Edit`, `Branch`.
  * - Honest `2px` white-impulse SSE rail (zero fake %) + `Stop` (AbortController).
@@ -28,6 +28,7 @@ import {
 } from './media-slots.js';
 import { A11Y_COPY, LIFECYCLE_COPY } from './observer-copy-b.js';
 import { smartPunctuation } from './text-format.js';
+import { animateZyloIconVerb, createZyloIcon, type ZyloIconName } from './zylo-icons.js';
 
 export function formatHonestStreamStatus(ev: StreamStateEvent | null): string {
   if (!ev || ev.phase === 'idle') return 'state=idle';
@@ -160,7 +161,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   panel.dataset['streaming'] = 'false';
   panel.setAttribute('aria-label', LIFECYCLE_COPY.play_heading);
 
-  // Standard familiar Liquid Glass top bar with <- Back + Episode + Inspect (…)
+  // Standard familiar Liquid Glass top bar with Zylo Back + Episode + Inspect (3 pinpoints)
   const header = document.createElement('header');
   header.className = 'eye-play-header liquid-glass';
 
@@ -171,9 +172,16 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   backBtn.type = 'button';
   backBtn.className = 'eye-back-btn liquid-glass';
   backBtn.setAttribute('aria-label', 'Back to neural hub');
-  backBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Back</span>`;
+  const backLabel = document.createElement('span');
+  backLabel.textContent = 'Back';
+  backBtn.append(createZyloIcon('back', { size: 16 }), backLabel);
   backBtn.addEventListener('click', () => {
     triggerHaptic('blink');
+    animateZyloIconVerb(backBtn, 'back', {
+      reducedMotion: callbacks.isReducedMotion?.(),
+      onWireBurst: callbacks.onWireBurst,
+      originId: 'hub',
+    });
     callbacks.onBlinkHome?.();
   });
 
@@ -181,13 +189,11 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   titleWrap.className = 'eye-play-title-wrap';
   const epRow = document.createElement('div');
   epRow.className = 'eye-ep-row';
-  const epDot = document.createElement('span');
-  epDot.className = 'eye-pinpoint-dot';
-  epDot.setAttribute('aria-hidden', 'true');
+  const epIcon = createZyloIcon('play', { size: 14, active: true });
   const epText = document.createElement('span');
   epText.className = 'eye-chamber-kicker';
   epText.textContent = episodeLabel;
-  epRow.append(epDot, epText);
+  epRow.append(epIcon, epText);
 
   const titleEl = document.createElement('h1');
   titleEl.className = 'eye-play-title';
@@ -201,7 +207,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   moreBtn.className = 'eye-icon-btn liquid-glass';
   moreBtn.setAttribute('aria-label', 'Inspect episode controls');
   moreBtn.setAttribute('aria-expanded', 'false');
-  moreBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>`;
+  moreBtn.appendChild(createZyloIcon('menu', { size: 18 }));
 
   header.append(leftGroup, moreBtn);
 
@@ -259,6 +265,11 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
     inspectDrawer.hidden = !next;
     moreBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
     moreBtn.dataset['active'] = next ? 'true' : 'false';
+    animateZyloIconVerb(moreBtn, 'menu', {
+      reducedMotion: callbacks.isReducedMotion?.(),
+      onWireBurst: callbacks.onWireBurst,
+      originId: 'hub',
+    });
   });
 
   // Scrollable reading stream with vertical left connected spine & Zylo Eye-lens edge roll-off
@@ -522,6 +533,11 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
     if (!val) return;
     composer.value = '';
     lastPromptText = val;
+    animateZyloIconVerb(btnSend, 'send', {
+      reducedMotion: callbacks.isReducedMotion?.(),
+      onWireBurst: callbacks.onWireBurst,
+      originId: 'hub',
+    });
     storedEntries.push({ meta: 'PLAYER', body: val, kind: 'input' });
     renderEntries();
     smoothScrollTo(scrollArea, scrollArea.scrollHeight);
@@ -546,7 +562,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   btnSend.type = 'button';
   btnSend.className = 'eye-send-btn liquid-glass';
   btnSend.setAttribute('aria-label', LIFECYCLE_COPY.play_send);
-  btnSend.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
+  btnSend.appendChild(createZyloIcon('send', { size: 18 }));
   btnSend.addEventListener('click', () => {
     triggerHaptic('tap');
     submitCurrent();
@@ -558,14 +574,26 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   dock.className = 'eye-play-dock liquid-glass';
   dock.setAttribute('aria-label', 'Session utilities');
 
-  const mkDockBtn = (label: string, iconPath: string, fn?: () => void): HTMLButtonElement => {
+  const mkDockBtn = (
+    label: string,
+    iconName: ZyloIconName,
+    originId: string,
+    fn?: () => void,
+  ): HTMLButtonElement => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'eye-dock-btn';
-    b.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${iconPath}</svg><span>${label}</span>`;
+    const text = document.createElement('span');
+    text.textContent = label;
+    b.append(createZyloIcon(iconName, { size: 16 }), text);
     if (fn) {
       b.addEventListener('click', () => {
         triggerHaptic('tap');
+        animateZyloIconVerb(b, iconName, {
+          reducedMotion: callbacks.isReducedMotion?.(),
+          onWireBurst: callbacks.onWireBurst,
+          originId,
+        });
         fn();
       });
     } else {
@@ -574,14 +602,11 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
     return b;
   };
 
-  const dockSave = mkDockBtn('Save', '<path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/>', () => {
-    callbacks.onWireBurst?.('replay');
-    callbacks.onSave?.();
-  });
-  const dockRollback = mkDockBtn('Rollback', '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 00-15-6.7L3 13"/>', callbacks.onRollback);
-  const dockModel = mkDockBtn('Model', '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/>', callbacks.onOpenModel);
-  const dockClose = mkDockBtn('Close', '<path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M1 1l22 22"/>', callbacks.onCloseEpisode);
-  const dockHarness = mkDockBtn('Harness', '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>', callbacks.onTogglePureHarness);
+  const dockSave = mkDockBtn('Save', 'save', 'replay', callbacks.onSave);
+  const dockRollback = mkDockBtn('Rollback', 'rollback', 'replay', callbacks.onRollback);
+  const dockModel = mkDockBtn('Model', 'model', 'bridge', callbacks.onOpenModel);
+  const dockClose = mkDockBtn('Close', 'close', 'hub', callbacks.onCloseEpisode);
+  const dockHarness = mkDockBtn('Harness', 'harness', 'settings', callbacks.onTogglePureHarness);
   dock.append(dockSave, dockRollback, dockModel, dockClose, dockHarness);
 
   footer.append(impulseRow, statusLine, composerBar, dock);
@@ -652,6 +677,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
         ev?.phase === 'thinking' ||
         ev?.phase === 'streaming';
       panel.dataset['streaming'] = active ? 'true' : 'false';
+      btnSend.dataset['active'] = active ? 'true' : 'false';
       btnAbort.disabled = !active;
       btnAbort.hidden = !active;
       btnAbort.dataset['active'] = active ? 'true' : 'false';

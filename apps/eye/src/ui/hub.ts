@@ -18,6 +18,7 @@ import { showUndoToast } from './feedback.js';
 import { A11Y_COPY, LIFECYCLE_COPY } from './observer-copy-b.js';
 import { highlightFuzzyDom, scoreFuzzy } from './text-format.js';
 import { buildHubCornerVines } from './vines.js';
+import { animateZyloIconVerb, createZyloIcon, nodeIdToZyloIcon } from './zylo-icons.js';
 
 export interface HubActionDescriptor {
   readonly id: string;
@@ -49,6 +50,8 @@ export function nextFontScale(current: EyeFontScale): EyeFontScale {
 export interface VoidNodeLayerCallbacks {
   readonly onSelect: (nodeId: string) => void;
   readonly onHover?: (nodeId: string | null) => void;
+  readonly onWireBurst?: (originId?: string) => void;
+  readonly isReducedMotion?: () => boolean;
 }
 
 export interface VoidNodeLayerController {
@@ -73,12 +76,13 @@ export function mountVoidNodeLayer(
   const handlers: Array<{ el: HTMLButtonElement; type: string; fn: EventListener }> = [];
 
   graph.nodes.forEach((node, idx) => {
+    const iconName = nodeIdToZyloIcon(node.id);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `eye-void-capsule liquid-glass${node.isPupil ? ' is-pupil liquid-glass-elevated' : ''}`;
     btn.dataset['nodeId'] = node.id;
     btn.dataset['pupil'] = node.isPupil ? 'true' : 'false';
-    const defaultPinpoint = Boolean(node.isPupil || node.id === 'characters');
+    const defaultActive = Boolean(node.isPupil || node.id === 'characters');
     btn.dataset['active'] = node.id === 'characters' ? 'true' : 'false';
     btn.setAttribute('aria-label', `${node.label} node (shortcut ${idx + 1})`);
     btn.setAttribute('aria-keyshortcuts', String(idx + 1));
@@ -86,12 +90,8 @@ export function mountVoidNodeLayer(
     const labelRow = document.createElement('span');
     labelRow.className = 'eye-capsule-label-row';
 
-    if (defaultPinpoint) {
-      const dot = document.createElement('span');
-      dot.className = 'eye-pinpoint-dot';
-      dot.setAttribute('aria-hidden', 'true');
-      labelRow.appendChild(dot);
-    }
+    const icon = createZyloIcon(iconName, { size: node.isPupil ? 16 : 14, active: defaultActive });
+    labelRow.appendChild(icon);
 
     const label = document.createElement('span');
     label.className = node.isPupil ? 'eye-capsule-label is-pupil' : 'eye-capsule-label';
@@ -106,6 +106,11 @@ export function mountVoidNodeLayer(
 
     const onClick = (): void => {
       triggerHaptic('portal');
+      animateZyloIconVerb(btn, iconName, {
+        reducedMotion: callbacks.isReducedMotion?.(),
+        onWireBurst: callbacks.onWireBurst,
+        originId: node.id,
+      });
       callbacks.onSelect(node.id);
     };
     const onEnter = (): void => callbacks.onHover?.(node.id);

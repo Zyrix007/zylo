@@ -26,7 +26,9 @@ export const EYE_SPRINGS = Object.freeze({
 });
 
 /**
- * Semi-implicit Euler spring step clamped for frame stability (`dt <= 0.05s`).
+ * Semi-implicit Euler spring step clamped for frame stability (`dt <= 0.05s`)
+ * with internal `<= 8ms` sub-stepping so stiff springs stay unconditionally stable
+ * even during frame drops or software rendering.
  */
 export function stepSpring(
   state: SpringState,
@@ -34,12 +36,18 @@ export function stepSpring(
   config: SpringConfig,
   dtSec: number,
 ): SpringState {
-  const dt = Math.max(0.001, Math.min(0.05, dtSec));
+  const clampedDt = Math.max(0.001, Math.min(0.05, dtSec));
+  const subSteps = Math.max(1, Math.ceil(clampedDt / 0.008));
+  const h = clampedDt / subSteps;
   const mass = config.mass ?? 1;
-  const force = -config.stiffness * (state.value - target) - config.damping * state.velocity;
-  const accel = force / mass;
-  const velocity = state.velocity + accel * dt;
-  const value = state.value + velocity * dt;
+  let value = state.value;
+  let velocity = state.velocity;
+  for (let i = 0; i < subSteps; i++) {
+    const force = -config.stiffness * (value - target) - config.damping * velocity;
+    const accel = force / mass;
+    velocity += accel * h;
+    value += velocity * h;
+  }
   return { value, velocity };
 }
 
@@ -86,61 +94,159 @@ export interface SpringAnimationHandle {
   readonly finished: Promise<void>;
 }
 
+interface ActiveRetarget {
+  readonly y: RetargetableSpring;
+  readonly scale: RetargetableSpring;
+  readonly opacity: RetargetableSpring;
+  rafId: number | null;
+  onDone: Array<() => void>;
+}
+
+const activeEntrances = new WeakMap<HTMLElement, ActiveRetarget>();
+
 /**
- * Animates a DOM element with WAAPI spring-sampled transforms/opacity.
- * Under reduced motion, snaps or performs a brief opacity cross-fade.
+ * Interruptible, velocity-preserving spring entrance/retarget (B1).
+ * Calling mid-flight updates spring targets while retaining current velocity
+ * so repeated interrupts never snap or restart.
  */
-export function animateSpringEntrance(
+export function animateSpringRetarget(
   el: HTMLElement,
   opts?: {
     readonly fromY?: number;
     readonly fromScale?: number;
+    readonly fromOpacity?: number;
+    readonly toY?: number;
+    readonly toScale?: number;
+    readonly toOpacity?: number;
     readonly durationMs?: number;
     readonly reducedMotion?: boolean;
     readonly config?: SpringConfig;
   },
 ): SpringAnimationHandle {
   const reduced = opts?.reducedMotion ?? prefersReducedMotion();
-  if (typeof el.animate !== 'function') {
+  const toY = opts?.toY ?? 0;
+  const toScale = opts?.toScale ?? 1;
+  const toOpacity = opts?.toOpacity ?? 1;
+  const cfg = opts?.config ?? EYE_SPRINGS.sheet;
+
+  if (reduced || typeof globalThis.requestAnimationFrame !== 'function') {
+    const existing = activeEntrances.get(el);
+    if (existing) {
+      if (existing.rafId !== null && typeof globalThis.cancelAnimationFrame === 'function') {
+        globalThis.cancelAnimationFrame(existing.rafId);
+      }
+      activeEntrances.delete(el);
+      existing.onDone.forEach((fn) => fn());
+    }
+    if (toOpacity === 1) el.style.removeProperty('opacity');
+    else el.style.opacity = String(toOpacity);
+    if (toY === 0) el.style.removeProperty('translate');
+    else el.style.translate = `0 ${toY.toFixed(2)}px`;
+    if (toScale === 1) el.style.removeProperty('scale');
+    else el.style.scale = toScale.toFixed(4);
     return { cancel: () => {}, finished: Promise.resolve() };
   }
 
-  if (reduced) {
-    const anim = el.animate(
-      [{ opacity: 0.01 }, { opacity: 1 }],
-      { duration: 130, easing: 'ease-out', fill: 'none' },
-    );
-    return {
-      cancel: () => anim.cancel(),
-      finished: anim.finished.then(() => undefined).catch(() => undefined),
-    };
-  }
+  let ctrl = activeEntrances.get(el);
+  const finished = new Promise<void>((resolve) => {
+    if (ctrl) {
+      ctrl.y.setTarget(toY);
+      ctrl.scale.setTarget(toScale);
+      ctrl.opacity.setTarget(toOpacity);
+      ctrl.onDone.push(resolve);
+      return;
+    }
 
-  const fromY = opts?.fromY ?? 18;
-  const fromScale = opts?.fromScale ?? 0.975;
-  const durationMs = opts?.durationMs ?? 320;
-  const stops = sampleSpringProgress(opts?.config ?? EYE_SPRINGS.sheet, 16);
-  const keyframes: Keyframe[] = stops.map((p, idx) => {
-    const offset = idx / (stops.length - 1);
-    const ty = fromY * (1 - p);
-    const sc = fromScale + (1 - fromScale) * p;
-    const op = Math.min(1, p * 1.45);
-    return {
-      offset,
-      opacity: op,
-      transform: `translate3d(0, ${ty.toFixed(2)}px, 0) scale(${sc.toFixed(4)})`,
+    const fromY = opts?.fromY ?? 18;
+    const fromScale = opts?.fromScale ?? 0.975;
+    const fromOpacity = opts?.fromOpacity ?? 0.25;
+    const y = createRetargetableSpring(cfg, fromY);
+    const scale = createRetargetableSpring(cfg, fromScale);
+    const opacity = createRetargetableSpring({ stiffness: 520, damping: 42, mass: 1 }, fromOpacity);
+    y.setTarget(toY);
+    scale.setTarget(toScale);
+    opacity.setTarget(toOpacity);
+
+    ctrl = { y, scale, opacity, rafId: null, onDone: [resolve] };
+    activeEntrances.set(el, ctrl);
+    if (fromOpacity !== 1 || toOpacity !== 1) {
+      el.style.opacity = String(fromOpacity);
+    } else {
+      el.style.removeProperty('opacity');
+    }
+    el.style.translate = `0 ${fromY.toFixed(2)}px`;
+    el.style.scale = fromScale.toFixed(4);
+
+    let lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const tick = (now: number): void => {
+      const current = activeEntrances.get(el);
+      if (!current) return;
+      const dt = Math.max(0.004, Math.min(0.04, (now - lastTs) / 1000));
+      lastTs = now;
+      const sy = current.y.step(dt);
+      const ss = current.scale.step(dt);
+      const so = current.opacity.step(dt);
+      const clampedOp = Math.max(0, Math.min(1, so.value));
+      if (clampedOp < 0.999 || current.opacity.target !== 1) {
+        el.style.opacity = clampedOp.toFixed(3);
+      } else {
+        el.style.removeProperty('opacity');
+      }
+      el.style.translate = `0 ${sy.value.toFixed(2)}px`;
+      el.style.scale = Math.max(0.8, Math.min(1.12, ss.value)).toFixed(4);
+
+      if (current.y.isSettled(0.08) && current.scale.isSettled(0.001) && current.opacity.isSettled(0.004)) {
+        if (current.y.target === 0) el.style.removeProperty('translate');
+        else el.style.translate = `0 ${current.y.target.toFixed(2)}px`;
+        if (current.scale.target === 1) el.style.removeProperty('scale');
+        else el.style.scale = current.scale.target.toFixed(4);
+        if (current.opacity.target === 1) el.style.removeProperty('opacity');
+        else el.style.opacity = String(current.opacity.target);
+        current.rafId = null;
+        activeEntrances.delete(el);
+        const listeners = current.onDone.splice(0, current.onDone.length);
+        listeners.forEach((fn) => fn());
+        return;
+      }
+      current.rafId = globalThis.requestAnimationFrame(tick);
     };
+    ctrl.rafId = globalThis.requestAnimationFrame(tick);
   });
 
-  const anim = el.animate(keyframes, {
-    duration: durationMs,
-    easing: 'linear',
-    fill: 'none',
-  });
   return {
-    cancel: () => anim.cancel(),
-    finished: anim.finished.then(() => undefined).catch(() => undefined),
+    cancel: () => {
+      const current = activeEntrances.get(el);
+      if (!current) return;
+      if (current.rafId !== null && typeof globalThis.cancelAnimationFrame === 'function') {
+        globalThis.cancelAnimationFrame(current.rafId);
+      }
+      activeEntrances.delete(el);
+      el.style.removeProperty('translate');
+      el.style.removeProperty('scale');
+      el.style.removeProperty('opacity');
+      const listeners = current.onDone.splice(0, current.onDone.length);
+      listeners.forEach((fn) => fn());
+    },
+    finished,
   };
+}
+
+/**
+ * Animates a DOM element entrance using velocity-preserving spring physics.
+ * Under reduced motion, snaps cleanly to its final resting state.
+ */
+export function animateSpringEntrance(
+  el: HTMLElement,
+  opts?: {
+    readonly fromY?: number;
+    readonly fromScale?: number;
+    readonly fromOpacity?: number;
+    readonly durationMs?: number;
+    readonly reducedMotion?: boolean;
+    readonly config?: SpringConfig;
+  },
+): SpringAnimationHandle {
+  return animateSpringRetarget(el, opts);
 }
 
 /**
@@ -420,5 +526,290 @@ export function attachScrollCurvature(
       globalThis.cancelAnimationFrame(decayRaf);
     }
     scroller.style.setProperty('--eye-scroll-blur', '0px');
+  };
+}
+
+/**
+ * Checks whether the current input device is a fine pointer (mouse/trackpad).
+ */
+export function isFinePointer(): boolean {
+  if (typeof globalThis.matchMedia !== 'function') return false;
+  try {
+    return Boolean(globalThis.matchMedia('(pointer: fine)').matches);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Magnetic hover lean (`<= 10px`) + local Fresnel spotlight (`--mx`/`--my`) for `(pointer: fine)` ONLY (B3).
+ * Touch devices keep press physics only. Driven by dual velocity-preserving springs via CSS `translate`.
+ */
+export function attachMagneticHover(
+  el: HTMLElement,
+  opts?: {
+    readonly maxOffsetPx?: number;
+    readonly isReducedMotion?: () => boolean;
+    readonly config?: SpringConfig;
+  },
+): () => void {
+  const maxPx = Math.max(0, Math.min(10, opts?.maxOffsetPx ?? 8));
+  const cfg = opts?.config ?? EYE_SPRINGS.reticle;
+  const sx = createRetargetableSpring(cfg, 0);
+  const sy = createRetargetableSpring(cfg, 0);
+  let rafId: number | null = null;
+  let disposed = false;
+
+  const isReduced = (): boolean => (opts?.isReducedMotion ? opts.isReducedMotion() : prefersReducedMotion());
+
+  const tick = (lastTs: number): void => {
+    rafId = null;
+    if (disposed) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dt = Math.max(0.004, Math.min(0.04, (now - lastTs) / 1000));
+    const px = sx.step(dt);
+    const py = sy.step(dt);
+    if (sx.isSettled(0.06) && sy.isSettled(0.06)) {
+      if (sx.target === 0 && sy.target === 0) el.style.removeProperty('translate');
+      else el.style.translate = `${sx.target.toFixed(2)}px ${sy.target.toFixed(2)}px`;
+      return;
+    }
+    el.style.translate = `${px.value.toFixed(2)}px ${py.value.toFixed(2)}px`;
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      rafId = globalThis.requestAnimationFrame(() => tick(now));
+    }
+  };
+
+  const kick = (): void => {
+    if (rafId !== null || typeof globalThis.requestAnimationFrame !== 'function') return;
+    const startTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    rafId = globalThis.requestAnimationFrame(() => tick(startTs));
+  };
+
+  const onMove = (ev: PointerEvent): void => {
+    if (ev.pointerType === 'touch' || !isFinePointer()) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const rx = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
+    const ry = Math.max(-1, Math.min(1, ((ev.clientY - rect.top) / rect.height) * 2 - 1));
+    el.style.setProperty('--mx', `${Math.max(0, Math.min(100, (rx + 1) * 50)).toFixed(1)}%`);
+    el.style.setProperty('--my', `${Math.max(0, Math.min(100, (ry + 1) * 50)).toFixed(1)}%`);
+    if (isReduced()) {
+      el.style.removeProperty('translate');
+      return;
+    }
+    sx.setTarget(rx * maxPx);
+    sy.setTarget(ry * maxPx);
+    kick();
+  };
+
+  const onLeave = (): void => {
+    if (isReduced()) {
+      sx.snap(0);
+      sy.snap(0);
+      el.style.removeProperty('translate');
+      return;
+    }
+    sx.setTarget(0);
+    sy.setTarget(0);
+    kick();
+  };
+
+  el.addEventListener('pointermove', onMove, { passive: true });
+  el.addEventListener('pointerleave', onLeave, { passive: true });
+
+  return () => {
+    disposed = true;
+    el.removeEventListener('pointermove', onMove);
+    el.removeEventListener('pointerleave', onLeave);
+    if (rafId !== null && typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(rafId);
+    }
+    el.style.removeProperty('translate');
+  };
+}
+
+/**
+ * Attaches magnetic hover + spotlight to matching interactive lens controls inside a container.
+ */
+export function attachMagneticHoverGroup(
+  root: HTMLElement,
+  selector: string,
+  opts?: { readonly maxOffsetPx?: number; readonly isReducedMotion?: () => boolean },
+): () => void {
+  const cleanups: Array<() => void> = [];
+  root.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+    cleanups.push(attachMagneticHover(el, opts));
+  });
+  return () => {
+    for (const fn of cleanups) fn();
+    cleanups.length = 0;
+  };
+}
+
+const switchStateMap = new Map<string, SpringState>();
+
+/**
+ * Velocity-preserving switch thumb spring persisting momentum across sheet re-renders (B1).
+ */
+export function animateSwitchThumb(
+  thumbEl: HTMLElement,
+  switchKey: string,
+  checked: boolean,
+  reducedMotion?: boolean,
+): () => void {
+  const targetX = checked ? 10 : -10;
+  const reduced = reducedMotion ?? prefersReducedMotion();
+  const prev = switchStateMap.get(switchKey);
+  if (reduced || !prev || prev.value === targetX || typeof globalThis.requestAnimationFrame !== 'function') {
+    switchStateMap.set(switchKey, { value: targetX, velocity: 0 });
+    thumbEl.style.transform = `translateX(${targetX}px)`;
+    return () => {};
+  }
+
+  let st: SpringState = { value: prev.value, velocity: prev.velocity };
+  let rafId: number | null = null;
+  let cancelled = false;
+  let lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  thumbEl.style.transform = `translateX(${st.value.toFixed(2)}px)`;
+
+  const tick = (now: number): void => {
+    if (cancelled) return;
+    const dt = Math.max(0.004, Math.min(0.04, (now - lastTs) / 1000));
+    lastTs = now;
+    st = stepSpring(st, targetX, EYE_SPRINGS.reticle, dt);
+    switchStateMap.set(switchKey, st);
+    if (isSpringSettled(st, targetX, 0.08)) {
+      switchStateMap.set(switchKey, { value: targetX, velocity: 0 });
+      thumbEl.style.transform = `translateX(${targetX}px)`;
+      rafId = null;
+      return;
+    }
+    thumbEl.style.transform = `translateX(${st.value.toFixed(2)}px)`;
+    rafId = globalThis.requestAnimationFrame(tick);
+  };
+  rafId = globalThis.requestAnimationFrame(tick);
+
+  return () => {
+    cancelled = true;
+    if (rafId !== null && typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(rafId);
+    }
+  };
+}
+
+interface CardCantCtrl {
+  readonly ry: RetargetableSpring;
+  readonly rx: RetargetableSpring;
+  readonly sc: RetargetableSpring;
+  rafId: number | null;
+}
+const cardCantMap = new WeakMap<HTMLElement, CardCantCtrl>();
+
+/**
+ * Retargetable 2.5D cant spring for Worlds discovery cards so scroll/focus/hover never snap (B1).
+ */
+export function setWorldCardCantTarget(
+  el: HTMLElement,
+  targetRyDeg: number,
+  targetRxDeg: number,
+  targetScale: number,
+  reducedMotion?: boolean,
+): void {
+  const reduced = reducedMotion ?? prefersReducedMotion();
+  if (reduced || typeof globalThis.requestAnimationFrame !== 'function') {
+    const existing = cardCantMap.get(el);
+    if (existing?.rafId !== null && existing?.rafId !== undefined) {
+      globalThis.cancelAnimationFrame?.(existing.rafId);
+    }
+    cardCantMap.delete(el);
+    el.style.removeProperty('transform');
+    return;
+  }
+
+  let ctrl = cardCantMap.get(el);
+  if (!ctrl) {
+    ctrl = {
+      ry: createRetargetableSpring(EYE_SPRINGS.sheet, targetRyDeg),
+      rx: createRetargetableSpring(EYE_SPRINGS.sheet, targetRxDeg),
+      sc: createRetargetableSpring(EYE_SPRINGS.sheet, targetScale),
+      rafId: null,
+    };
+    cardCantMap.set(el, ctrl);
+    el.style.transform = `perspective(900px) rotateY(${targetRyDeg.toFixed(2)}deg) rotateX(${targetRxDeg.toFixed(2)}deg) scale(${targetScale.toFixed(4)})`;
+    return;
+  }
+
+  ctrl.ry.setTarget(targetRyDeg);
+  ctrl.rx.setTarget(targetRxDeg);
+  ctrl.sc.setTarget(targetScale);
+  if (ctrl.rafId !== null) return;
+
+  let lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const tick = (now: number): void => {
+    const cur = cardCantMap.get(el);
+    if (!cur) return;
+    const dt = Math.max(0.004, Math.min(0.04, (now - lastTs) / 1000));
+    lastTs = now;
+    const ry = cur.ry.step(dt);
+    const rx = cur.rx.step(dt);
+    const sc = cur.sc.step(dt);
+    if (cur.ry.isSettled(0.05) && cur.rx.isSettled(0.05) && cur.sc.isSettled(0.001)) {
+      el.style.transform = `perspective(900px) rotateY(${cur.ry.target.toFixed(2)}deg) rotateX(${cur.rx.target.toFixed(2)}deg) scale(${cur.sc.target.toFixed(4)})`;
+      cur.rafId = null;
+      return;
+    }
+    el.style.transform = `perspective(900px) rotateY(${ry.value.toFixed(2)}deg) rotateX(${rx.value.toFixed(2)}deg) scale(${sc.value.toFixed(4)})`;
+    cur.rafId = globalThis.requestAnimationFrame(tick);
+  };
+  ctrl.rafId = globalThis.requestAnimationFrame(tick);
+}
+
+/**
+ * Spring-driven numeric count-up ticker using `Intl.NumberFormat` (B7).
+ * Snaps immediately under reduced motion.
+ */
+export function animateCountUp(
+  el: HTMLElement,
+  toValue: number,
+  opts?: {
+    readonly fromValue?: number;
+    readonly reducedMotion?: boolean;
+    readonly format?: (val: number) => string;
+  },
+): () => void {
+  const fmt = opts?.format ?? ((v: number) => new Intl.NumberFormat('en').format(Math.round(v)));
+  const target = Number.isFinite(toValue) ? toValue : 0;
+  const reduced = opts?.reducedMotion ?? prefersReducedMotion();
+  if (reduced || target === 0 || typeof globalThis.requestAnimationFrame !== 'function') {
+    el.textContent = fmt(target);
+    return () => {};
+  }
+  const fromVal = opts?.fromValue ?? 0;
+  const sp = createRetargetableSpring({ stiffness: 220, damping: 28, mass: 1 }, fromVal);
+  sp.setTarget(target);
+  el.textContent = fmt(fromVal);
+  let rafId: number | null = null;
+  let cancelled = false;
+  let lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const tick = (now: number): void => {
+    if (cancelled) return;
+    const dt = Math.max(0.004, Math.min(0.04, (now - lastTs) / 1000));
+    lastTs = now;
+    const st = sp.step(dt);
+    if (sp.isSettled(0.35)) {
+      el.textContent = fmt(target);
+      rafId = null;
+      return;
+    }
+    el.textContent = fmt(Math.max(0, st.value));
+    rafId = globalThis.requestAnimationFrame(tick);
+  };
+  rafId = globalThis.requestAnimationFrame(tick);
+  return () => {
+    cancelled = true;
+    if (rafId !== null && typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(rafId);
+    }
   };
 }

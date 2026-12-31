@@ -8,7 +8,13 @@
  * - Optional per-world Scene Background uploader driving PLAY's blurred backdrop.
  */
 import type { EyeSession } from '../adapters/engine-session.js';
-import { animateFlip, triggerHaptic } from '../gestures/springs.js';
+import {
+  animateFlip,
+  attachMagneticHover,
+  runViewTransition,
+  setWorldCardCantTarget,
+  triggerHaptic,
+} from '../gestures/springs.js';
 import { attachLongPress } from '../gestures/gestures.js';
 import { getSceneBackground, pickLocalImageDataUrl, setSceneBackground } from './media-slots.js';
 import { highlightFuzzyDom, scoreFuzzy } from './text-format.js';
@@ -200,7 +206,7 @@ export function renderWorldsGallery(
   session: EyeSession,
   opts: {
     readonly workbenchActive: boolean;
-    readonly onSelectWorld: (card: WorldCardEntry) => void;
+    readonly onSelectWorld: (card: WorldCardEntry, sourceEl?: HTMLElement) => void;
     readonly onSceneBgChanged: (worldId: string, dataUrl: string | null) => void;
     readonly onOpenTimeline: () => void;
     readonly onWireBurst?: ((originId?: string) => void) | undefined;
@@ -245,10 +251,11 @@ export function renderWorldsGallery(
 
   const pillEls: HTMLButtonElement[] = [];
   const cardEls: HTMLElement[] = [];
+  const pillMagCleanups: Array<() => void> = [];
   let searchTimer: number | null = null;
   const longPressCleanups: Array<() => void> = [];
 
-  // Native popover="auto" context menu for long-press / right-click on world cards (ac_9)
+  // Native popover="auto" context menu for long-press / right-click on world cards (ac_9 + B2 morph)
   const ctxMenu = document.createElement('div');
   ctxMenu.className = 'eye-context-menu liquid-glass liquid-glass-elevated';
   ctxMenu.setAttribute('popover', 'auto');
@@ -299,18 +306,30 @@ export function renderWorldsGallery(
   const ctxTimeline = makeCtxItem('Open Timeline', () => opts.onOpenTimeline());
   ctxMenu.append(ctxOpen, ctxSetBg, ctxClearBg, ctxTimeline);
 
-  const openCtxMenuAt = (card: WorldCardEntry, x: number, y: number): void => {
+  const openCtxMenuAt = (card: WorldCardEntry, x: number, y: number, sourceCardEl?: HTMLElement): void => {
     ctxTargetCard = card;
     ctxClearBg.hidden = !getSceneBackground(card.id);
     const maxLeft = Math.max(12, (globalThis.innerWidth || 390) - 216);
     const maxTop = Math.max(12, (globalThis.innerHeight || 844) - 240);
     ctxMenu.style.left = `${Math.max(12, Math.min(maxLeft, Math.round(x)))}px`;
     ctxMenu.style.top = `${Math.max(12, Math.min(maxTop, Math.round(y)))}px`;
-    try {
-      (ctxMenu as HTMLElement & { showPopover?: () => void }).showPopover?.();
-    } catch {
-      ctxMenu.hidden = false;
+    const reduced = opts.isReducedMotion?.() ?? false;
+    if (sourceCardEl && !reduced) {
+      sourceCardEl.style.viewTransitionName = 'eye-card-hero';
     }
+    void runViewTransition(() => {
+      if (sourceCardEl) sourceCardEl.style.viewTransitionName = '';
+      if (!reduced) ctxMenu.style.viewTransitionName = 'eye-card-hero';
+      try {
+        (ctxMenu as HTMLElement & { showPopover?: () => void }).showPopover?.();
+      } catch {
+        ctxMenu.hidden = false;
+      }
+    }, reduced).finally(() => {
+      if (sourceCardEl) sourceCardEl.style.viewTransitionName = '';
+      ctxMenu.style.viewTransitionName = '';
+      ctxOpen.focus();
+    });
   };
 
   for (const def of filterDefs) {
@@ -340,6 +359,12 @@ export function renderWorldsGallery(
       }
       animateFlip(() => cardEls, () => renderGrid(), { durationMs: 240 });
     });
+    pillMagCleanups.push(
+      attachMagneticHover(b, {
+        maxOffsetPx: 6,
+        ...(opts.isReducedMotion ? { isReducedMotion: opts.isReducedMotion } : {}),
+      }),
+    );
     pillEls.push(b);
     pillsRow.appendChild(b);
   }
@@ -406,6 +431,17 @@ export function renderWorldsGallery(
     syncBgStatus();
   });
 
+  const applyCardCant = (el: HTMLElement, centered: boolean): void => {
+    const reduced = opts.isReducedMotion?.() ?? false;
+    el.dataset['centered'] = centered ? 'true' : 'false';
+    const isRight = el.classList.contains('is-right');
+    if (centered) {
+      setWorldCardCantTarget(el, 0, 0, 1, reduced);
+    } else {
+      setWorldCardCantTarget(el, isRight ? -13 : 13, 3, 0.95, reduced);
+    }
+  };
+
   const updateCenteredFocus = (): void => {
     if (cardEls.length === 0) return;
     const sRect = scroller.getBoundingClientRect();
@@ -422,7 +458,7 @@ export function renderWorldsGallery(
       }
     }
     for (const el of cardEls) {
-      el.dataset['centered'] = el === best ? 'true' : 'false';
+      applyCardCant(el, el === best);
     }
   };
 
@@ -511,17 +547,19 @@ export function renderWorldsGallery(
         triggerVineTransmit(sheetRoot, 420);
         focusedCardId = card.id;
         syncBgStatus();
-        for (const el of cardEls) el.dataset['centered'] = el === article ? 'true' : 'false';
+        for (const el of cardEls) applyCardCant(el, el === article);
         if (card.isCreateSlot) opts.onOpenTimeline();
-        else opts.onSelectWorld(card);
+        else opts.onSelectWorld(card, article);
       });
       btn.addEventListener('focus', () => {
         focusedCardId = card.id;
         syncBgStatus();
-        for (const el of cardEls) el.dataset['centered'] = el === article ? 'true' : 'false';
+        for (const el of cardEls) applyCardCant(el, el === article);
       });
+      btn.addEventListener('pointerenter', () => applyCardCant(article, true));
+      btn.addEventListener('pointerleave', () => applyCardCant(article, focusedCardId === card.id));
 
-      const detachLp = attachLongPress(btn, (x, y) => openCtxMenuAt(card, x, y), {
+      const detachLp = attachLongPress(btn, (x, y) => openCtxMenuAt(card, x, y, article), {
         delayMs: 500,
         onHaptic: () => triggerHaptic('tap'),
       });
@@ -557,6 +595,8 @@ export function renderWorldsGallery(
 
   return () => {
     if (searchTimer !== null) globalThis.clearTimeout(searchTimer);
+    for (const fn of pillMagCleanups) fn();
+    pillMagCleanups.length = 0;
     for (const fn of longPressCleanups) fn();
     longPressCleanups.length = 0;
     hideCtxMenu();

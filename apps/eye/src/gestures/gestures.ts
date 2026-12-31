@@ -94,6 +94,23 @@ export function attachEyeGestures(
       const ny = Math.max(-1, Math.min(1, ((ev.clientY - rect.top) / rect.height) * 2 - 1));
       callbacks.onParallax?.(nx, ny);
     }
+
+    // Phase 1.7 B3: per-lens Fresnel glint for fine pointers only (touch uses press physics only).
+    const finePointer =
+      ev.pointerType === 'mouse' ||
+      (typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(pointer: fine)').matches);
+    if (finePointer && ev.target && typeof (ev.target as Element).closest === 'function') {
+      const lens = (ev.target as Element).closest<HTMLElement>('.liquid-glass');
+      if (lens) {
+        const lr = lens.getBoundingClientRect();
+        if (lr.width > 0 && lr.height > 0) {
+          const lx = Math.max(0, Math.min(100, ((ev.clientX - lr.left) / lr.width) * 100));
+          const ly = Math.max(0, Math.min(100, ((ev.clientY - lr.top) / lr.height) * 100));
+          lens.style.setProperty('--mx', `${lx.toFixed(1)}%`);
+          lens.style.setProperty('--my', `${ly.toFixed(1)}%`);
+        }
+      }
+    }
   };
 
   const onPointerDown = (ev: PointerEvent): void => {

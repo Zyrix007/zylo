@@ -11,6 +11,8 @@ import type { ProjectedNode, TopologyGraph } from '../graphics/topology.js';
 import { attachHubArrowNav } from '../gestures/gestures.js';
 import {
   animateSpringEntrance,
+  animateSpringRetarget,
+  attachMagneticHover,
   computeSpatialStaggerMs,
   triggerHaptic,
 } from '../gestures/springs.js';
@@ -56,11 +58,13 @@ export interface VoidNodeLayerCallbacks {
 
 export interface VoidNodeLayerController {
   updateProjected(nodes: readonly ProjectedNode[], activeNodeId: string | null): void;
+  getCapsuleElement(nodeId: string): HTMLButtonElement | null;
+  playBootSettle(originId?: string): void;
   dispose(): void;
 }
 
 /**
- * Mounts wide Liquid Glass pill capsules (`>=56px` tall, smooth pill ends) positioned over
+ * Mounts wide Liquid Lens pill capsules (`>=56px` tall, smooth pill ends) positioned over
  * 3D-projected wire clearings inside the locked `1+5` knotted-void layout.
  */
 export function mountVoidNodeLayer(
@@ -74,6 +78,8 @@ export function mountVoidNodeLayer(
   hint.textContent = 'SELECT NODE // DRAG PARALLAX // ESC BLINKS';
 
   const handlers: Array<{ el: HTMLButtonElement; type: string; fn: EventListener }> = [];
+  const magneticCleanups: Array<() => void> = [];
+  const bootTimers: number[] = [];
 
   graph.nodes.forEach((node, idx) => {
     const iconName = nodeIdToZyloIcon(node.id);
@@ -130,6 +136,13 @@ export function mountVoidNodeLayer(
       { el: btn, type: 'blur', fn: onLeave as EventListener },
     );
 
+    magneticCleanups.push(
+      attachMagneticHover(btn, {
+        maxOffsetPx: 8,
+        ...(callbacks.isReducedMotion ? { isReducedMotion: callbacks.isReducedMotion } : {}),
+      }),
+    );
+
     buttons.set(node.id, btn);
     host.appendChild(btn);
   });
@@ -173,7 +186,9 @@ export function mountVoidNodeLayer(
           btn.style.transform = tf;
           lastTransform.set(pn.node.id, tf);
         }
-        btn.style.opacity = '1';
+        if (btn.dataset['bootHidden'] !== 'true') {
+          btn.style.opacity = '1';
+        }
         btn.style.pointerEvents = 'auto';
         const isActive = activeNodeId ? activeNodeId === pn.node.id : pn.node.id === 'characters';
         btn.dataset['active'] = isActive ? 'true' : 'false';
@@ -189,10 +204,42 @@ export function mountVoidNodeLayer(
         }
       }
       const inHub = parentShell?.dataset['surface'] === 'hub';
-      hint.style.opacity = inHub ? '0.78' : '0';
+      hint.style.opacity = inHub ? '0.92' : '0';
       hubVines.style.opacity = inHub ? '1' : '0';
     },
+    getCapsuleElement(nodeId: string): HTMLButtonElement | null {
+      return buttons.get(nodeId) ?? null;
+    },
+    playBootSettle(originId = 'hub'): void {
+      if (callbacks.isReducedMotion?.()) return;
+      const originPos = lastPositions.get(originId) ?? {
+        x: (globalThis.innerWidth || 390) * 0.5,
+        y: (globalThis.innerHeight || 844) * 0.5,
+      };
+      for (const [id, btn] of buttons) {
+        const pos = lastPositions.get(id) ?? originPos;
+        const delayMs = id === originId ? 0 : computeSpatialStaggerMs(originPos, pos, 140);
+        btn.dataset['bootHidden'] = 'true';
+        btn.style.opacity = '0.01';
+        const timer = globalThis.setTimeout(() => {
+          delete btn.dataset['bootHidden'];
+          animateSpringRetarget(btn, {
+            fromY: 14,
+            fromScale: 0.94,
+            toY: 0,
+            toScale: 1,
+            toOpacity: 1,
+            reducedMotion: callbacks.isReducedMotion?.() ?? false,
+          });
+        }, delayMs);
+        bootTimers.push(timer);
+      }
+    },
     dispose(): void {
+      for (const t of bootTimers) globalThis.clearTimeout(t);
+      bootTimers.length = 0;
+      for (const fn of magneticCleanups) fn();
+      magneticCleanups.length = 0;
       detachArrowNav();
       for (const h of handlers) {
         h.el.removeEventListener(h.type, h.fn);

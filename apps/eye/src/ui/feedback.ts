@@ -162,7 +162,13 @@ export function showUndoToast(
     // Fallback stays in normal flow inside #eye-toast-rail.
   }
 
-  animateSpringEntrance(toast, { fromY: -8, fromScale: 0.98, durationMs: 200, reducedMotion: reduced });
+  animateSpringEntrance(toast, {
+    fromY: 10,
+    fromScale: 0.96,
+    fromOpacity: 1,
+    durationMs: 200,
+    reducedMotion: reduced,
+  });
   schedule();
   announcePolite(hasUndo ? `${message} Actions available.` : message, opts?.liveFallbackEl);
 

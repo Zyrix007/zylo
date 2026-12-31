@@ -9,7 +9,12 @@ import { createBaseMap, resolveRulesetManifest, appendOverlayEntry, createCurren
 import { attachVisualViewportInset, probeEyeHardware } from '../adapters/hardware.js';
 import { EyeSession, type EyeSurfaceId } from '../adapters/engine-session.js';
 import { attachEyeGestures, attachNavigationBack, pushSurfaceState } from '../gestures/gestures.js';
-import { animateSpringEntrance, runViewTransition, triggerHaptic } from '../gestures/springs.js';
+import {
+  animateSpringEntrance,
+  attachMagneticHover,
+  runViewTransition,
+  triggerHaptic,
+} from '../gestures/springs.js';
 import { EyeApertureController, EyeSvgController } from '../graphics/eye-svg.js';
 import { EyeFallbackController } from '../graphics/fallback-controller.js';
 import {
@@ -383,7 +388,11 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     controller?.setPresenceOpacity(0.18);
   };
 
-  const openPlaySurface = (worldId?: string, worldTitle?: string): void => {
+  const openPlaySurface = (
+    worldId?: string,
+    worldTitle?: string,
+    morphOpts?: { readonly sourceEl?: HTMLElement; readonly heroName?: string },
+  ): void => {
     if (!overlaySlot || !session) return;
     if (worldId) activeWorldId = worldId;
     else activeWorldId = session.baseMap.base_map_id;
@@ -549,6 +558,12 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     });
     void session.getDualProjectionSummary().then((summary) => playCtrl?.setProjectionBadge(summary));
     syncRootAttrs();
+
+    const destHeader = overlaySlot.querySelector<HTMLElement>('.eye-play-header');
+    if (destHeader && morphOpts?.heroName && !reducedMotion) {
+      destHeader.style.viewTransitionName = morphOpts.heroName;
+    }
+    void morphOpts?.sourceEl;
   };
 
   const openChamber = (chamber: Exclude<EyeChamberId, 'play'>, initialTab?: LifecycleTabId): void => {
@@ -567,7 +582,27 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
         onProviderTierChanged: () => syncRootAttrs(),
         onBlinkHome: () => blinkHome(),
         onOpenCommandPalette: () => toggleCommandPalette(),
-        onOpenPlayWorld: (wid, title) => openPlaySurface(wid, title),
+        onOpenPlayWorld: (wid, title, sourceEl) => {
+          if (sourceEl && !reducedMotion) {
+            sourceEl.style.viewTransitionName = 'eye-card-hero';
+          }
+          void runViewTransition(() => {
+            if (sourceEl) sourceEl.style.viewTransitionName = '';
+            openPlaySurface(wid, title, {
+              ...(sourceEl ? { sourceEl } : {}),
+              heroName: 'eye-card-hero',
+            });
+          }, reducedMotion).finally(() => {
+            if (sourceEl) sourceEl.style.viewTransitionName = '';
+            const destHeader = overlaySlot?.querySelector<HTMLElement>('.eye-play-header');
+            if (destHeader) destHeader.style.viewTransitionName = '';
+            const destTitle = overlaySlot?.querySelector<HTMLElement>('.eye-play-title');
+            if (destTitle) {
+              destTitle.tabIndex = -1;
+              destTitle.focus({ preventScroll: true });
+            }
+          });
+        },
         onSceneBgChanged: () => syncSceneBackdrop(),
         onPreviewBlackout: () => setBlackoutPulse(true, { allowAbort: false, autoCloseMs: 2200 }),
         onOpenSaveExitRitual: () => openSaveExitRitual(),
@@ -684,6 +719,33 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     syncRootAttrs();
   };
 
+  const BOOT_KEY = 'zylo.eye.booted.v1';
+  let bootPlayedMemory = false;
+  const hasPlayedBoot = (): boolean => {
+    if (bootPlayedMemory) return true;
+    try {
+      return Boolean(globalThis.sessionStorage?.getItem(BOOT_KEY));
+    } catch {
+      return false;
+    }
+  };
+  const markBootPlayed = (): void => {
+    bootPlayedMemory = true;
+    try {
+      globalThis.sessionStorage?.setItem(BOOT_KEY, '1');
+    } catch {
+      // Ignore storage blocks.
+    }
+  };
+  const runOnceBootChoreography = (): void => {
+    if (hasPlayedBoot()) return;
+    markBootPlayed();
+    if (reducedMotion) return;
+    // B4: eye-open -> field breathes in -> capsules stagger-settle (<= 140ms cap).
+    controller?.fireSynapticWave('hub');
+    voidNodesCtrl?.playBootSettle('hub');
+  };
+
   const blinkHome = (): void => {
     closePalette();
     setBlackoutPulse(false);
@@ -708,10 +770,30 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     const chamber = getChamberForNodeId(nodeId);
     activeChamber = chamber;
     const mountTarget = (): void => {
+      const capsuleEl = activeSurface === 'hub' ? voidNodesCtrl?.getCapsuleElement(nodeId) ?? null : null;
+      if (capsuleEl && !reducedMotion) {
+        capsuleEl.style.viewTransitionName = 'eye-portal-hero';
+      }
       void runViewTransition(() => {
-        if (chamber === 'play') openPlaySurface();
-        else openChamber(chamber);
-      }, reducedMotion);
+        if (capsuleEl) capsuleEl.style.viewTransitionName = '';
+        if (chamber === 'play') openPlaySurface(undefined, undefined, { heroName: 'eye-portal-hero' });
+        else {
+          openChamber(chamber);
+          const destHeader = overlaySlot?.querySelector<HTMLElement>('.eye-chamber-header');
+          if (destHeader && !reducedMotion) {
+            destHeader.style.viewTransitionName = 'eye-portal-hero';
+          }
+        }
+      }, reducedMotion).finally(() => {
+        if (capsuleEl) capsuleEl.style.viewTransitionName = '';
+        const destEl = overlaySlot?.querySelector<HTMLElement>('.eye-chamber-header, .eye-play-header');
+        if (destEl) destEl.style.viewTransitionName = '';
+        const heading = overlaySlot?.querySelector<HTMLElement>('.eye-panel-title, .eye-play-title');
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus({ preventScroll: true });
+        }
+      });
     };
 
     if (activeSurface === 'hub' && controller && controller.mode !== 'plain_text' && !reducedMotion) {
@@ -747,7 +829,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
         clearOverlay();
         updateGpuThrottle();
         controller?.setApertureTarget(1);
-        controller?.fireSynapticWave('hub');
+        runOnceBootChoreography();
       },
     });
     syncRootAttrs();
@@ -921,11 +1003,23 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     return false;
   });
 
+  const detachCmdMag = cmdTrigger
+    ? attachMagneticHover(cmdTrigger, {
+        maxOffsetPx: 6,
+        isReducedMotion: () => reducedMotion,
+      })
+    : () => {};
+
   const onHomeClick = (): void => {
+    triggerHaptic('tap');
     if (activeSurface !== 'onboarding') blinkHome();
   };
-  const onCmdClick = (): void => toggleCommandPalette();
+  const onCmdClick = (): void => {
+    triggerHaptic('tap');
+    toggleCommandPalette();
+  };
   const onBlackoutAbort = (): void => {
+    triggerHaptic('tap');
     session?.cancelActiveStream();
     streamingActive = false;
     setBlackoutPulse(false);
@@ -950,6 +1044,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
       controller?.setApertureTarget(1);
       apertureCtrl?.setOpen(1);
       updateGpuThrottle();
+      runOnceBootChoreography();
       setStatus('Workbench active. Zero tokens spent.');
     } else {
       openOnboarding();
@@ -960,6 +1055,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     disposed = true;
     if (blackoutTimer !== null) globalThis.clearTimeout(blackoutTimer);
     closePalette();
+    detachCmdMag();
     homeTrigger?.removeEventListener('click', onHomeClick);
     cmdTrigger?.removeEventListener('click', onCmdClick);
     blackoutAbort?.removeEventListener('click', onBlackoutAbort);

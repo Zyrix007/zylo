@@ -42,6 +42,18 @@
   initial-value: 0px;
 }
 
+@property --eye-fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --eye-fade-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 26px;
+}
+
 @font-face {
   font-family: "Source Serif 4";
   src: url("../assets/fonts/source-serif-4-latin-400.woff2") format("woff2");
@@ -59,17 +71,28 @@
     --eye-void-haze: rgba(20, 24, 34, 0.36);
     --eye-surface-obsidian: rgba(0, 0, 0, 0.84);
 
-    /* Apple Spatial Liquid Glass Surfaces & Specular Rims */
-    --eye-glass-surface: rgba(14, 17, 22, 0.54);
-    --eye-glass-elevated: rgba(22, 26, 34, 0.66);
-    --eye-surface-glass: rgba(14, 17, 22, 0.54);
-    --eye-surface-glass-hover: rgba(26, 31, 41, 0.72);
-    --eye-surface-sheet: rgba(12, 15, 20, 0.58);
-    --eye-glass-rim-top: rgba(255, 255, 255, 0.3);
-    --eye-glass-rim-bottom: rgba(255, 255, 255, 0.05);
-    --eye-glass-rim-edge: rgba(255, 255, 255, 0.08);
-    --eye-border-hairline: rgba(255, 255, 255, 0.08);
-    --eye-border-strong: rgba(255, 255, 255, 0.22);
+    /* Phase 1.7 Clear Liquid Lens Controls (cables stay visible through controls) */
+    --eye-lens-fill: rgba(6, 8, 11, 0.32);
+    --eye-lens-fill-elevated: rgba(6, 8, 11, 0.35);
+    --eye-lens-rim: rgba(229, 231, 235, 0.14);
+    --eye-lens-rim-strong: rgba(229, 231, 235, 0.16);
+    --eye-lens-specular-top: rgba(229, 231, 235, 0.28);
+    --eye-lens-blur: blur(18px) saturate(1.5);
+
+    /* Sheet backing keeps prose contrast >= 4.5:1 while interactive controls stay clear lenses */
+    --eye-sheet-fill: rgba(6, 8, 11, 0.62);
+
+    /* Aliased Liquid Glass Tokens */
+    --eye-glass-surface: var(--eye-lens-fill);
+    --eye-glass-elevated: var(--eye-lens-fill-elevated);
+    --eye-surface-glass: var(--eye-lens-fill);
+    --eye-surface-glass-hover: rgba(6, 8, 11, 0.42);
+    --eye-surface-sheet: var(--eye-sheet-fill);
+    --eye-glass-rim-top: var(--eye-lens-specular-top);
+    --eye-glass-rim-bottom: rgba(229, 231, 235, 0.06);
+    --eye-glass-rim-edge: var(--eye-lens-rim);
+    --eye-border-hairline: var(--eye-lens-rim);
+    --eye-border-strong: var(--eye-lens-rim-strong);
     --eye-border-active: rgba(0, 229, 255, 0.26);
 
     /* Monochrome Knotted Wiring & Inks (configurable luminance clamped 72%..100% for WCAG >=4.5:1 on #000000) */
@@ -127,8 +150,8 @@
     --radius-portrait: 14px;
     --radius-pill: 9999px;
     --eye-radius: 14px;
-    --eye-glass-blur: blur(30px) saturate(165%);
-    --eye-glass-blur-heavy: blur(34px) saturate(175%);
+    --eye-glass-blur: var(--eye-lens-blur);
+    --eye-glass-blur-heavy: blur(20px) saturate(1.5);
 
     /* Critically Damped Spring & Motion-Blur Timing Tokens
      * M3 Motion Tier Reference (docs only — zero Material runtime):

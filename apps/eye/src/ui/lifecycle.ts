@@ -14,7 +14,10 @@ import type { EyeRendererMode, EyeRendererPreference } from '../graphics/fallbac
 import type { EyeChamberId } from '../graphics/topology.js';
 import { attachTabSwipe } from '../gestures/gestures.js';
 import {
+  animateCountUp,
   animateSpringEntrance,
+  animateSwitchThumb,
+  attachMagneticHoverGroup,
   attachScrollCurvature,
   triggerHaptic,
 } from '../gestures/springs.js';
@@ -48,7 +51,7 @@ export interface LifecyclePanelCallbacks {
   readonly onProviderTierChanged?: (tier: 'permissive' | 'standard' | 'strict') => void;
   readonly onBlinkHome?: () => void;
   readonly onOpenCommandPalette?: () => void;
-  readonly onOpenPlayWorld?: (worldId: string, title: string) => void;
+  readonly onOpenPlayWorld?: (worldId: string, title: string, sourceEl?: HTMLElement) => void;
   readonly onSceneBgChanged?: (worldId: string, dataUrl: string | null) => void;
   readonly onPreviewBlackout?: () => void;
   readonly onOpenSaveExitRitual?: () => void;
@@ -297,6 +300,16 @@ export function mountLifecycleView(
   host.appendChild(panel);
 
   const anim = animateSpringEntrance(sheet, { fromY: 22, fromScale: 0.985, durationMs: 320 });
+  const detachHeaderMag = attachMagneticHoverGroup(
+    sheet,
+    '.eye-back-btn, .eye-icon-btn, .eye-seg-tab',
+    {
+      maxOffsetPx: 6,
+      ...(callbacks.isReducedMotion ? { isReducedMotion: callbacks.isReducedMotion } : {}),
+    },
+  );
+  const switchCleanups: Array<() => void> = [];
+  const countUpCleanups: Array<() => void> = [];
   const detachCurve = attachScrollCurvature(scroller, {
     itemSelector: '.eye-curve-item',
     ...(callbacks.isReducedMotion ? { isReducedMotion: callbacks.isReducedMotion } : {}),
@@ -354,6 +367,9 @@ export function mountLifecycleView(
     const thumb = document.createElement('span');
     thumb.className = 'eye-switch-thumb';
     sw.appendChild(thumb);
+    switchCleanups.push(
+      animateSwitchThumb(thumb, `${chamber}:${title}`, checked, callbacks.isReducedMotion?.()),
+    );
     sw.addEventListener('click', () => {
       triggerHaptic('tap');
       pulseTransmit();
@@ -388,7 +404,17 @@ export function mountLifecycleView(
       const sv = document.createElement('span');
       sv.className = 'eye-stat-val';
       if (accent) sv.dataset['accent'] = 'true';
-      sv.textContent = v;
+      if (/^\d+$/.test(v.trim())) {
+        const num = Number(v.trim());
+        countUpCleanups.push(
+          animateCountUp(sv, num, {
+            reducedMotion: callbacks.isReducedMotion?.() ?? false,
+            format: formatCount,
+          }),
+        );
+      } else {
+        sv.textContent = v;
+      }
       cell.append(sk, sv);
       grid.appendChild(cell);
     }
@@ -1318,6 +1344,10 @@ export function mountLifecycleView(
       globalThis.clearTimeout(skeletonTimer);
       skeletonTimer = null;
     }
+    for (const fn of switchCleanups) fn();
+    switchCleanups.length = 0;
+    for (const fn of countUpCleanups) fn();
+    countUpCleanups.length = 0;
     cleanupGallery?.();
     cleanupGallery = null;
     renderTabs();
@@ -1328,8 +1358,8 @@ export function mountLifecycleView(
       if (activeTab === 'gallery') {
         cleanupGallery = renderWorldsGallery(body, sheet, scroller, session, {
           workbenchActive: Boolean(options?.getRuntimeMeta?.().workbenchActive),
-          onSelectWorld: (card: WorldCardEntry) => {
-            callbacks.onOpenPlayWorld?.(card.id, card.title);
+          onSelectWorld: (card: WorldCardEntry, sourceEl?: HTMLElement) => {
+            callbacks.onOpenPlayWorld?.(card.id, card.title, sourceEl);
           },
           onSceneBgChanged: (worldId, url) => {
             callbacks.onSceneBgChanged?.(worldId, url);
@@ -1378,6 +1408,11 @@ export function mountLifecycleView(
     },
     dispose(): void {
       if (skeletonTimer !== null) globalThis.clearTimeout(skeletonTimer);
+      for (const fn of switchCleanups) fn();
+      switchCleanups.length = 0;
+      for (const fn of countUpCleanups) fn();
+      countUpCleanups.length = 0;
+      detachHeaderMag();
       cleanupGallery?.();
       detachTabSwipe();
       detachCurve();

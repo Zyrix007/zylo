@@ -14,6 +14,7 @@ import type { StreamStateEvent } from '../adapters/sse-client.js';
 import type { DualProjectionSummary } from '../adapters/engine-session.js';
 import {
   animateSpringEntrance,
+  attachMagneticHoverGroup,
   attachScrollCurvature,
   smoothScrollTo,
   triggerHaptic,
@@ -614,10 +615,28 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   host.appendChild(panel);
 
   const anim = animateSpringEntrance(panel, { fromY: 16, fromScale: 0.99, durationMs: 320 });
+  const detachMagnetic = attachMagneticHoverGroup(
+    panel,
+    '.eye-back-btn, .eye-icon-btn, .eye-send-btn, .eye-dock-btn',
+    {
+      maxOffsetPx: 6,
+      ...(callbacks.isReducedMotion ? { isReducedMotion: callbacks.isReducedMotion } : {}),
+    },
+  );
   const detachCurve = attachScrollCurvature(scrollArea, {
     itemSelector: '.eye-curve-item',
     ...(callbacks.isReducedMotion ? { isReducedMotion: callbacks.isReducedMotion } : {}),
   });
+
+  const syncShimmer = (phase: StreamStateEvent['phase'] | 'idle'): void => {
+    const isActivePhase =
+      phase === 'connecting' || phase === 'prefill' || phase === 'thinking' || phase === 'streaming';
+    liveMeta.dataset['ssePhase'] = phase;
+    statusLine.dataset['ssePhase'] = phase;
+    liveMeta.classList.toggle('eye-stream-shimmer', isActivePhase);
+    statusText.classList.toggle('eye-stream-shimmer', isActivePhase);
+  };
+  syncShimmer('idle');
 
   return {
     setLogText(text: string): void {
@@ -625,6 +644,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
       liveRawText = '';
       inkWordCount = 0;
       liveBody.textContent = '';
+      syncShimmer('idle');
       storedEntries.push({ meta: 'TURN // ACCEPTED', body: text, kind: 'narration', accent: true });
       renderEntries();
       smoothScrollTo(scrollArea, scrollArea.scrollHeight);
@@ -671,17 +691,16 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
     },
     setStreamState(ev: StreamStateEvent | null): void {
       statusText.textContent = formatHonestStreamStatus(ev);
+      const phase = ev?.phase ?? 'idle';
       const active =
-        ev?.phase === 'connecting' ||
-        ev?.phase === 'prefill' ||
-        ev?.phase === 'thinking' ||
-        ev?.phase === 'streaming';
+        phase === 'connecting' || phase === 'prefill' || phase === 'thinking' || phase === 'streaming';
+      syncShimmer(phase);
       panel.dataset['streaming'] = active ? 'true' : 'false';
       btnSend.dataset['active'] = active ? 'true' : 'false';
       btnAbort.disabled = !active;
       btnAbort.hidden = !active;
       btnAbort.dataset['active'] = active ? 'true' : 'false';
-      panel.dataset['error'] = ev?.phase === 'error' ? 'true' : 'false';
+      panel.dataset['error'] = phase === 'error' ? 'true' : 'false';
     },
     setProjectionBadge(summary: DualProjectionSummary | null): void {
       badge.textContent = formatDualProjectionBadge(summary);
@@ -731,6 +750,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
         document.removeEventListener('visibilitychange', onVisWake);
       }
       releaseWakeLock();
+      detachMagnetic();
       detachCurve();
       anim.cancel();
       panel.remove();

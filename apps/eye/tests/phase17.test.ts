@@ -202,10 +202,10 @@ describe('Phase 1.7 — Feel & Lens (clear lens tokens, spring fluidity, B2-B7, 
       assert.ok(!deps.includes(banned), `Forbidden scroll/motion runtime dep: ${banned}`);
     }
 
-    // B6 active SSE shimmer only, removed on idle/complete/aborted/error
+    // B6 active SSE shimmer only while state=streaming, removed on idle/complete/aborted/error
     assert.ok(eyeCss.includes('.eye-stream-shimmer'));
-    assert.ok(playSrc.includes("liveMeta.classList.toggle('eye-stream-shimmer', isActivePhase)"));
-    assert.ok(playSrc.includes("statusText.classList.toggle('eye-stream-shimmer', isActivePhase)"));
+    assert.ok(playSrc.includes("liveMeta.classList.toggle('eye-stream-shimmer', isStreaming)"));
+    assert.ok(playSrc.includes("statusText.classList.toggle('eye-stream-shimmer', isStreaming)"));
     assert.ok(playSrc.includes("syncShimmer('idle')"));
     assert.ok(eyeCss.includes('.eye-shell[data-reduced-motion="true"] .eye-stream-shimmer'));
 
@@ -242,5 +242,51 @@ describe('Phase 1.7 — Feel & Lens (clear lens tokens, spring fluidity, B2-B7, 
 
     // Observer voice clean check
     assert.deepEqual(auditObserverText('SELECT NODE // DRAG PARALLAX // ESC BLINKS'), []);
+  });
+
+  it('closes census gaps (switch lens track, thread/avatar/palette/plain-text scale:0.97, icon verb callers, strict streaming trailing shimmer)', () => {
+    const eyeCss = stripComments(fs.readFileSync(path.join(EYE_ROOT, 'styles', 'eye.css'), 'utf8'));
+    const switchTrackBlock = eyeCss.match(/\.eye-switch::before\s*\{[^}]+\}/)?.[0] ?? '';
+    assert.ok(switchTrackBlock.includes('var(--eye-lens-fill)'), 'Unchecked switch track must use lens fill');
+    assert.ok(!switchTrackBlock.includes('rgba(255, 255, 255, 0.14)'), 'Milky switch track fill must be gone');
+
+    for (const sel of [
+      '.eye-thread-btn:active:not(:disabled)',
+      '.eye-turn-avatar:active:not(:disabled)',
+      '.eye-palette-item:active:not(:disabled)',
+      '.eye-node-card:active:not(:disabled)',
+    ]) {
+      const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = eyeCss.match(new RegExp(`${escaped}\\s*\\{[^}]+\\}`))?.[0] ?? '';
+      assert.ok(m.includes('scale: 0.97'), `Expected standardized scale: 0.97 on ${sel}`);
+    }
+    const activeBlocks = eyeCss.match(/[^{}]*:active[^{]*\{[^}]*\}/g) ?? [];
+    for (const blk of activeBlocks) {
+      assert.ok(!blk.includes('transform: scale(0.98)'), `Non-standard active scale in: ${blk}`);
+      assert.ok(!blk.includes('transform: scale(0.96)'), `Non-standard active scale in: ${blk}`);
+    }
+
+    for (const rel of [
+      path.join(EYE_ROOT, 'src', 'ui', 'hub.ts'),
+      path.join(EYE_ROOT, 'src', 'ui', 'worlds-gallery.ts'),
+      path.join(EYE_ROOT, 'src', 'ui', 'lifecycle.ts'),
+      path.join(EYE_ROOT, 'src', 'ui', 'play.ts'),
+    ]) {
+      const src = fs.readFileSync(rel, 'utf8');
+      assert.ok(src.includes('animateZyloIconVerb('), `Expected active animateZyloIconVerb( call in ${rel}`);
+    }
+
+    const playSrc = fs.readFileSync(path.join(EYE_ROOT, 'src', 'ui', 'play.ts'), 'utf8');
+    assert.ok(playSrc.includes("const isStreaming = phase === 'streaming';"));
+    assert.ok(playSrc.includes('applyTrailingShimmer'));
+    assert.ok(playSrc.includes('clearLiveBodyShimmer'));
+
+    // LOOK-DELTA #2: filament tab rail + architectural .eye-btn (no stadium bubbles)
+    const tabsBlock = eyeCss.match(/\.eye-seg-tabs\s*\{[^}]+\}/)?.[0] ?? '';
+    assert.ok(tabsBlock.includes('border-radius: 0'), 'Tab strip must not render as outer stadium bubble');
+    assert.ok(tabsBlock.includes('border-bottom: 1px solid'), 'Tab strip must sit on hairline filament rail');
+    const btnBlock = eyeCss.match(/\.eye-btn\s*\{[^}]+\}/)?.[0] ?? '';
+    assert.ok(btnBlock.includes('border-radius: 10px'), '.eye-btn must use 10px architectural radius');
+    assert.ok(!btnBlock.includes('--radius-pill'), '.eye-btn must not revert to stadium pill radius');
   });
 });

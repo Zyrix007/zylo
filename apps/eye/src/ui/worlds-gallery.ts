@@ -10,6 +10,7 @@
 import type { EyeSession } from '../adapters/engine-session.js';
 import {
   animateFlip,
+  animateSpringEntrance,
   attachMagneticHover,
   runViewTransition,
   setWorldCardCantTarget,
@@ -309,10 +310,24 @@ export function renderWorldsGallery(
   const openCtxMenuAt = (card: WorldCardEntry, x: number, y: number, sourceCardEl?: HTMLElement): void => {
     ctxTargetCard = card;
     ctxClearBg.hidden = !getSceneBackground(card.id);
+    let ax = Number.isFinite(x) ? x : 0;
+    let ay = Number.isFinite(y) ? y : 0;
+    if (ax === 0 && ay === 0 && sourceCardEl) {
+      const cr = sourceCardEl.getBoundingClientRect();
+      ax = cr.left + 12;
+      ay = cr.top + 12;
+    }
+    const sheetHost = sheetRoot.closest('.eye-sheet') ?? sheetRoot;
+    const headerRect = sheetHost.querySelector('.eye-chamber-header')?.getBoundingClientRect();
+    const footerRect = sheetHost.querySelector('.eye-sheet-footer')?.getBoundingClientRect();
+    const hdrBottom = headerRect && Number.isFinite(headerRect.bottom) ? headerRect.bottom : 108;
+    const ftrTop = footerRect && Number.isFinite(footerRect.top) ? footerRect.top : (globalThis.innerHeight || 844) - 48;
+    const minTop = Math.max(12, Math.ceil(hdrBottom + 8));
     const maxLeft = Math.max(12, (globalThis.innerWidth || 390) - 216);
-    const maxTop = Math.max(12, (globalThis.innerHeight || 844) - 240);
-    ctxMenu.style.left = `${Math.max(12, Math.min(maxLeft, Math.round(x)))}px`;
-    ctxMenu.style.top = `${Math.max(12, Math.min(maxTop, Math.round(y)))}px`;
+    const bottomLimit = Math.floor(ftrTop - 224);
+    const maxTop = Math.max(minTop, bottomLimit);
+    ctxMenu.style.left = `${Math.max(12, Math.min(maxLeft, Math.round(ax)))}px`;
+    ctxMenu.style.top = `${Math.max(minTop, Math.min(maxTop, Math.round(ay)))}px`;
     const reduced = opts.isReducedMotion?.() ?? false;
     if (sourceCardEl && !reduced) {
       sourceCardEl.style.viewTransitionName = 'eye-card-hero';
@@ -324,6 +339,9 @@ export function renderWorldsGallery(
         (ctxMenu as HTMLElement & { showPopover?: () => void }).showPopover?.();
       } catch {
         ctxMenu.hidden = false;
+      }
+      if (!reduced) {
+        animateSpringEntrance(ctxMenu, { fromY: -6, fromScale: 0.96, fromOpacity: 0.2, durationMs: 180 });
       }
     }, reduced).finally(() => {
       if (sourceCardEl) sourceCardEl.style.viewTransitionName = '';
@@ -486,6 +504,11 @@ export function renderWorldsGallery(
 
     if (q) {
       scored.sort((a, b) => b.score - a.score);
+    }
+
+    const galleryVines = stage.querySelector<SVGElement>('.eye-gallery-vines');
+    if (galleryVines) {
+      galleryVines.style.display = scored.length === 0 ? 'none' : '';
     }
 
     if (scored.length === 0) {

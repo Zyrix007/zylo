@@ -266,6 +266,15 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
     inspectDrawer.hidden = !next;
     moreBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
     moreBtn.dataset['active'] = next ? 'true' : 'false';
+    if (next) {
+      animateSpringEntrance(inspectDrawer, {
+        fromY: -8,
+        fromScale: 0.98,
+        fromOpacity: 1,
+        durationMs: 220,
+        ...(callbacks.isReducedMotion ? { reducedMotion: callbacks.isReducedMotion() } : {}),
+      });
+    }
     animateZyloIconVerb(moreBtn, 'menu', {
       reducedMotion: callbacks.isReducedMotion?.(),
       onWireBurst: callbacks.onWireBurst,
@@ -628,13 +637,40 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
     ...(callbacks.isReducedMotion ? { isReducedMotion: callbacks.isReducedMotion } : {}),
   });
 
+  let currentStreamPhase: StreamStateEvent['phase'] | 'idle' = 'idle';
+  let trailingLiveSpan: HTMLElement | null = null;
+
+  const clearLiveBodyShimmer = (): void => {
+    if (trailingLiveSpan) {
+      trailingLiveSpan.classList.remove('eye-stream-shimmer');
+      trailingLiveSpan = null;
+    }
+    liveBody.querySelectorAll('.eye-stream-shimmer').forEach((el) => {
+      el.classList.remove('eye-stream-shimmer');
+    });
+  };
+
+  const applyTrailingShimmer = (): void => {
+    clearLiveBodyShimmer();
+    if (currentStreamPhase !== 'streaming') return;
+    if (callbacks.isReducedMotion?.() ?? false) return;
+    const spans = liveBody.querySelectorAll<HTMLElement>('.eye-ink-word');
+    const last = spans.length > 0 ? spans[spans.length - 1] ?? null : null;
+    if (last) {
+      last.classList.add('eye-stream-shimmer');
+      trailingLiveSpan = last;
+    }
+  };
+
   const syncShimmer = (phase: StreamStateEvent['phase'] | 'idle'): void => {
-    const isActivePhase =
-      phase === 'connecting' || phase === 'prefill' || phase === 'thinking' || phase === 'streaming';
+    currentStreamPhase = phase;
+    const isStreaming = phase === 'streaming';
     liveMeta.dataset['ssePhase'] = phase;
     statusLine.dataset['ssePhase'] = phase;
-    liveMeta.classList.toggle('eye-stream-shimmer', isActivePhase);
-    statusText.classList.toggle('eye-stream-shimmer', isActivePhase);
+    liveMeta.classList.toggle('eye-stream-shimmer', isStreaming);
+    statusText.classList.toggle('eye-stream-shimmer', isStreaming);
+    if (isStreaming) applyTrailingShimmer();
+    else clearLiveBodyShimmer();
   };
   syncShimmer('idle');
 
@@ -643,6 +679,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
       liveStreamWrap.hidden = true;
       liveRawText = '';
       inkWordCount = 0;
+      clearLiveBodyShimmer();
       liveBody.textContent = '';
       syncShimmer('idle');
       storedEntries.push({ meta: 'TURN // ACCEPTED', body: text, kind: 'narration', accent: true });
@@ -658,6 +695,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
         liveRawText += line;
         const reduced = callbacks.isReducedMotion?.() ?? false;
         if (reduced) {
+          clearLiveBodyShimmer();
           liveBody.textContent = smartPunctuation(liveRawText);
         } else {
           // Word-fade ink-settle (~120ms fade, 20ms stagger capped at 160ms).
@@ -674,6 +712,9 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
               liveBody.appendChild(span);
               inkWordCount += 1;
             }
+          }
+          if (currentStreamPhase === 'streaming') {
+            applyTrailingShimmer();
           }
         }
       }

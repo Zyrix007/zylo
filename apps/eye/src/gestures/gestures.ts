@@ -253,7 +253,7 @@ export function attachLongPress(
   const onContextMenu = (ev: MouseEvent): void => {
     ev.preventDefault();
     clear();
-    onTrigger(ev.clientX, ev.clientY);
+    onTrigger(Number.isFinite(ev.clientX) ? ev.clientX : 0, Number.isFinite(ev.clientY) ? ev.clientY : 0);
   };
 
   const onClickCapture = (ev: MouseEvent): void => {

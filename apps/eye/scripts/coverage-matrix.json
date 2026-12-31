@@ -1,0 +1,468 @@
+{
+  "schema": "zylo.eye.phase17.coverage-matrix.v1",
+  "exemptions": [],
+  "entries": {
+    ".eye-aperture-layer": {
+      "spring": "WebGL2/SVG eyelid aperture spring morph on boot & blink",
+      "morph": "n/a: full-viewport aperture mask layer",
+      "press": "n/a: pointer-events none mask overlay",
+      "reducedMotion": "instant open/closed snap; no morph oscillation"
+    },
+    ".eye-back-btn": {
+      "spring": "attachMagneticHoverGroup (fine pointer <=6px) + scale 180ms spring",
+      "morph": "participates in view-transition sheet/play return crossfade",
+      "press": "scale: 0.97 + triggerHaptic('blink') + animateZyloIconVerb('back')",
+      "reducedMotion": "magnetic disabled; instant view transition; static icon"
+    },
+    ".eye-blackout-abort": {
+      "spring": "scale 180ms var(--ease-spring) on press + fade entrance",
+      "morph": "n/a: conditional blackout abort trigger",
+      "press": "scale: 0.97 + triggerHaptic('tap') + AbortController cancel",
+      "reducedMotion": "instant show/hide; static border"
+    },
+    ".eye-btn": {
+      "spring": "scale 180ms var(--ease-spring) + border/color fast ease",
+      "morph": "n/a: general sheet/onboarding/ritual action button",
+      "press": "scale: 0.97 + triggerHaptic('tap') on click handlers",
+      "reducedMotion": "instant state transition; no spring drift"
+    },
+    ".eye-chamber-header": {
+      "spring": "scroll-driven header dim via animation-timeline: scroll()",
+      "morph": "viewTransitionName='eye-portal-hero' destination header",
+      "press": "n/a: header layout container (child controls handle press)",
+      "reducedMotion": "animation: none !important; static legible baseline"
+    },
+    ".eye-chip-btn": {
+      "spring": "scale 180ms var(--ease-spring) + ::before lens rim",
+      "morph": "n/a: inline turn & drawer action chip",
+      "press": "scale: 0.97 + triggerHaptic('tap')",
+      "reducedMotion": "static border/fill swap; no bounce"
+    },
+    ".eye-chronicle-meta": {
+      "spring": "opacity/gradient sweep while phase=streaming (.eye-stream-shimmer)",
+      "morph": "n/a: inline turn timestamp/stream-phase label",
+      "press": "n/a: non-interactive metadata span",
+      "reducedMotion": "animation: none !important; static phase text"
+    },
+    ".eye-composer": {
+      "spring": "border/background calm focus transition (no text bounce)",
+      "morph": "n/a: persistent bottom PLAY textarea",
+      "press": "n/a: typing field (focus outline + subtle inset well)",
+      "reducedMotion": "instant focus ring; zero ambient motion"
+    },
+    ".eye-context-item": {
+      "spring": "scale 180ms var(--ease-spring) + border/bg ease",
+      "morph": "n/a: menuitem inside .eye-context-menu popover",
+      "press": "scale: 0.97 + triggerHaptic('tap')",
+      "reducedMotion": "instant highlight; no scale bounce"
+    },
+    ".eye-context-menu": {
+      "spring": "opacity/scale 160ms var(--ease-spring) on popover open",
+      "morph": "viewTransitionName='eye-card-hero' target from world card",
+      "press": "n/a: top-layer menu container (items handle press)",
+      "reducedMotion": "transition: none !important; instant popover open"
+    },
+    ".eye-corner-brand": {
+      "spring": "scale 180ms var(--ease-spring) + opacity 220ms spring",
+      "morph": "n/a: top-left home/blink anchor",
+      "press": "scale: 0.97 + triggerHaptic('tap') + blinkHome()",
+      "reducedMotion": "instant blink home; static brand mark"
+    },
+    ".eye-corner-cmd": {
+      "spring": "attachMagneticHover (fine pointer <=6px) + scale 180ms spring",
+      "morph": "n/a: top-right [ K ] command palette trigger",
+      "press": "scale: 0.97 + triggerHaptic('tap') + openPalette()",
+      "reducedMotion": "magnetic disabled; instant palette open"
+    },
+    ".eye-curve-item": {
+      "spring": "attachScrollCurvature velocity-clamped edge roll-off",
+      "morph": "n/a: scrollable card/group item wrapper",
+      "press": "n/a: layout wrapper (child controls handle press)",
+      "reducedMotion": "scroll curvature bypassed; flat transform"
+    },
+    ".eye-dock-btn": {
+      "spring": "attachMagneticHoverGroup (fine pointer <=6px) + scale 180ms spring",
+      "morph": "n/a: fixed PLAY utility dock button",
+      "press": "scale: 0.97 + triggerHaptic('tap') + animateZyloIconVerb",
+      "reducedMotion": "magnetic disabled; static filament icon"
+    },
+    ".eye-filter-pill": {
+      "spring": "attachMagneticHover (fine pointer <=6px) + scale 180ms spring",
+      "morph": "n/a: Worlds filter strip chip",
+      "press": "scale: 0.97 + triggerHaptic('tap')",
+      "reducedMotion": "magnetic disabled; instant filter swap"
+    },
+    ".eye-group-pad": {
+      "spring": "n/a: static padded layout container inside group box",
+      "morph": "n/a: static layout wrapper",
+      "press": "n/a: non-interactive container",
+      "reducedMotion": "static layout preserved"
+    },
+    ".eye-group-wrap": {
+      "spring": "native view() scroll-linked entry reveal",
+      "morph": "n/a: sheet section container",
+      "press": "n/a: section wrapper (child controls handle press)",
+      "reducedMotion": "animation: none !important; static visible opacity 1"
+    },
+    ".eye-hub-hint": {
+      "spring": "opacity 220ms var(--ease-spring) with local obsidian scrim",
+      "morph": "n/a: bottom hub whisper bar",
+      "press": "n/a: pointer-events none informational whisper",
+      "reducedMotion": "instant opacity toggle; scrim preserved"
+    },
+    ".eye-hub-vines": {
+      "spring": "opacity 260ms var(--ease-spring) overlay fade",
+      "morph": "n/a: decorative SVG tendril overlay",
+      "press": "n/a: pointer-events none SVG overlay",
+      "reducedMotion": "vine pulse keyframes disabled; static tendrils"
+    },
+    ".eye-hud-corners": {
+      "spring": "opacity 240ms var(--ease-spring) blackout/surface fade",
+      "morph": "n/a: corner HUD wrapper",
+      "press": "n/a: layout wrapper (brand & K handle press)",
+      "reducedMotion": "instant hide/show"
+    },
+    ".eye-icon-btn": {
+      "spring": "attachMagneticHoverGroup (fine pointer <=6px) + scale 180ms spring",
+      "morph": "n/a: circular header utility button",
+      "press": "scale: 0.97 + triggerHaptic('tap') + animateZyloIconVerb",
+      "reducedMotion": "magnetic disabled; static icon"
+    },
+    ".eye-impulse-bar": {
+      "spring": "indeterminate honest SSE travel bar (no fake %)",
+      "morph": "n/a: 2px rail indicator",
+      "press": "n/a: non-interactive status indicator",
+      "reducedMotion": "static cyan hairline bar"
+    },
+    ".eye-ink-word": {
+      "spring": "eye-ink-settle ~120ms word fade (20ms stagger, <=160ms cap)",
+      "morph": "n/a: inline streamed word span",
+      "press": "n/a: readable prose span",
+      "reducedMotion": "animation: none !important; instant plain text append"
+    },
+    ".eye-inline-editor": {
+      "spring": "border/background calm focus transition (no text bounce)",
+      "morph": "n/a: inline turn editor textarea",
+      "press": "n/a: typing field (focus outline + subtle inset well)",
+      "reducedMotion": "instant focus ring; zero ambient motion"
+    },
+    ".eye-input": {
+      "spring": "border/background calm focus transition (no text bounce)",
+      "morph": "n/a: form input field (endpoint URL, API key, search)",
+      "press": "n/a: typing field (focus outline + subtle inset well)",
+      "reducedMotion": "instant focus ring; zero ambient motion"
+    },
+    ".eye-lid-anim": {
+      "spring": "eyelid stroke draw/morph keyframes on boot",
+      "morph": "n/a: SVG eyelid path element",
+      "press": "n/a: pointer-events none SVG element",
+      "reducedMotion": "stroke-dashoffset 0 static lid"
+    },
+    ".eye-lifecycle-body": {
+      "spring": "n/a: flex column scroll body inside .eye-sheet-scroll",
+      "morph": "n/a: static layout wrapper",
+      "press": "n/a: non-interactive container",
+      "reducedMotion": "static layout preserved"
+    },
+    ".eye-node-card": {
+      "spring": "scale 180ms var(--ease-spring) + color/border ease",
+      "morph": "n/a: plain-text accessibility fallback node item",
+      "press": "scale: 0.97 + button click navigation",
+      "reducedMotion": "instant state switch; static hairline"
+    },
+    ".eye-nodes-layer": {
+      "spring": "opacity var(--dur-sheet) var(--ease-spring) layer crossfade",
+      "morph": "n/a: 1+5 organic hub cluster container",
+      "press": "n/a: wrapper (capsules handle press)",
+      "reducedMotion": "instant opacity toggle; flat parallax"
+    },
+    ".eye-overlay-slot": {
+      "spring": "hosts animateSpringRetarget sheet & PLAY entrances",
+      "morph": "participates in startViewTransition root/hero morphs",
+      "press": "n/a: portal overlay mount slot",
+      "reducedMotion": "instant mount/unmount"
+    },
+    ".eye-palette-item": {
+      "spring": "scale 180ms var(--ease-spring) + color/bg ease",
+      "morph": "n/a: command palette action row",
+      "press": "scale: 0.97 + triggerHaptic('tap')",
+      "reducedMotion": "instant highlight & action"
+    },
+    ".eye-palette-panel": {
+      "spring": "animateSpringRetarget entrance via mountCommandPalette",
+      "morph": "n/a: floating command palette surface",
+      "press": "n/a: modal panel container (items handle press)",
+      "reducedMotion": "instant mount with no translate/scale travel"
+    },
+    ".eye-play-composer-wrap": {
+      "spring": "n/a: static flex wrapper inside floating PLAY footer",
+      "morph": "n/a: static layout wrapper",
+      "press": "n/a: non-interactive container",
+      "reducedMotion": "static layout preserved"
+    },
+    ".eye-play-header-left": {
+      "spring": "n/a: flex row wrapper for Back + title in PLAY header",
+      "morph": "n/a: inside .eye-play-header (eye-portal-hero / eye-card-hero)",
+      "press": "n/a: layout wrapper (backBtn handles press)",
+      "reducedMotion": "static layout preserved"
+    },
+    ".eye-play-scroll": {
+      "spring": "native animation-timeline: scroll(self block) progress & edge fade",
+      "morph": "n/a: primary PLAY vertical scroll container",
+      "press": "n/a: scroll container (turn buttons handle press)",
+      "reducedMotion": "scroll-driven animations disabled; static scroll layout"
+    },
+    ".eye-portal-streak": {
+      "spring": "eye-portal-rush radial blur streak (280-340ms)",
+      "morph": "accompanies capsule -> sheet startViewTransition",
+      "press": "n/a: pointer-events none transition FX layer",
+      "reducedMotion": "skipped when reducedMotion is true"
+    },
+    ".eye-range": {
+      "spring": "native range slider thumb tracking with cyan accent",
+      "morph": "n/a: Ink luminance slider control",
+      "press": "native drag scrub + immediate CSS luminance update",
+      "reducedMotion": "instant direct manipulation"
+    },
+    ".eye-row": {
+      "spring": "n/a: horizontal flex row wrapper (>=8px inter-target gap)",
+      "morph": "n/a: static layout wrapper",
+      "press": "n/a: non-interactive container",
+      "reducedMotion": "static layout preserved"
+    },
+    ".eye-row-left": {
+      "spring": "n/a: flex alignment modifier for button rows",
+      "morph": "n/a: static layout wrapper",
+      "press": "n/a: non-interactive container",
+      "reducedMotion": "static layout preserved"
+    },
+    ".eye-scene-backdrop": {
+      "spring": "opacity 280ms var(--ease-spring) + filter fade",
+      "morph": "n/a: optional blurred scene background behind PLAY",
+      "press": "n/a: pointer-events none backdrop layer",
+      "reducedMotion": "instant opacity toggle"
+    },
+    ".eye-scroll-progress": {
+      "spring": "native animation-timeline: scroll() top progress hairline",
+      "morph": "n/a: 1px scroll gauge",
+      "press": "n/a: pointer-events none indicator",
+      "reducedMotion": "animation: none !important"
+    },
+    ".eye-search-input": {
+      "spring": "border/background calm focus transition + 150ms debounced filter",
+      "morph": "n/a: Worlds gallery search box",
+      "press": "n/a: typing field (focus outline + subtle inset well)",
+      "reducedMotion": "instant focus ring; zero ambient motion"
+    },
+    ".eye-seg-tab": {
+      "spring": "attachMagneticHoverGroup (fine pointer <=6px) + scale 180ms spring",
+      "morph": "roving tabindex + View Transition sheet tab switch",
+      "press": "scale: 0.97 + triggerHaptic('tap')",
+      "reducedMotion": "magnetic disabled; instant tab switch"
+    },
+    ".eye-seg-tabs": {
+      "spring": "n/a: container for .eye-seg-tab roving tablist",
+      "morph": "n/a: tab strip wrapper",
+      "press": "n/a: container (child tabs handle press)",
+      "reducedMotion": "static layout preserved"
+    },
+    ".eye-send-btn": {
+      "spring": "attachMagneticHoverGroup (fine pointer <=6px) + scale 180ms spring",
+      "morph": "n/a: PLAY composer send trigger",
+      "press": "scale: 0.97 + triggerHaptic('tap') + animateZyloIconVerb('send')",
+      "reducedMotion": "magnetic disabled; static send filament glyph"
+    },
+    ".eye-sheet": {
+      "spring": "animateSpringRetarget sheet entrance + box-shadow/border spring",
+      "morph": "header morphs via eye-portal-hero startViewTransition",
+      "press": "n/a: translucent sheet shell (controls handle press)",
+      "reducedMotion": "instant mount/unmount; zero slide travel"
+    },
+    ".eye-sheet-footer": {
+      "spring": "n/a: z-index:8 obsidian scrim clearing vines (Part C)",
+      "morph": "n/a: static whisper footer",
+      "press": "n/a: non-interactive footer whisper",
+      "reducedMotion": "static legible scrim preserved"
+    },
+    ".eye-sheet-scroll": {
+      "spring": "native animation-timeline: scroll(self block) header dim & edge fade",
+      "morph": "n/a: modal chamber vertical scroll container",
+      "press": "n/a: scroll container (inner controls handle press)",
+      "reducedMotion": "scroll-driven animations disabled; static legible baseline"
+    },
+    ".eye-shell": {
+      "spring": "hosts root dataset states (surface/renderer/blackout/reduced-motion)",
+      "morph": "root container for document.startViewTransition",
+      "press": "n/a: viewport app shell",
+      "reducedMotion": "data-reduced-motion='true' disables all CSS/JS motion"
+    },
+    ".eye-skeleton": {
+      "spring": "zero-CLS shimmer keyframe while loading",
+      "morph": "n/a: loading placeholder bar",
+      "press": "n/a: aria-hidden placeholder",
+      "reducedMotion": "animation: none !important; static low-contrast block"
+    },
+    ".eye-skip-link": {
+      "spring": "n/a: instant keyboard focus jump target per a11y convention",
+      "morph": "n/a: offscreen-until-focused skip link",
+      "press": "focus moves directly to #eye-main; standard anchor activation",
+      "reducedMotion": "instant focus jump; zero motion"
+    },
+    ".eye-stream-shimmer": {
+      "spring": "eye-stream-sweep strictly while state=streaming on meta/status/trailing word",
+      "morph": "n/a: inline SSE activity highlight",
+      "press": "n/a: non-interactive text highlight",
+      "reducedMotion": "animation: none !important; background-image: none; static cyan"
+    },
+    ".eye-switch": {
+      "spring": "animateSwitchThumb (Map-persisted momentum) + ::before lens track",
+      "morph": "n/a: Settings role='switch' toggle",
+      "press": "scale: 0.97 + triggerHaptic('tap')",
+      "reducedMotion": "thumb snaps immediately to translateX(10px|0px)"
+    },
+    ".eye-thread-btn": {
+      "spring": "opacity fast ease + scale 180ms var(--ease-spring)",
+      "morph": "n/a: checkpoint restore button row",
+      "press": "scale: 0.97 + triggerHaptic('tap')",
+      "reducedMotion": "instant restore feedback; zero scale bounce"
+    },
+    ".eye-thread-node": {
+      "spring": "n/a: decorative vertical spine ring inside .eye-thread-btn",
+      "morph": "n/a: static node marker",
+      "press": "n/a: inside .eye-thread-btn",
+      "reducedMotion": "static marker preserved"
+    },
+    ".eye-thread-row": {
+      "spring": "native view() scroll-linked entry reveal",
+      "morph": "n/a: vertical timeline/checkpoint row",
+      "press": "n/a: row wrapper (.eye-thread-btn handles press)",
+      "reducedMotion": "animation: none !important; static legible row"
+    },
+    ".eye-toast-btn": {
+      "spring": "scale 180ms var(--ease-spring) + border ease (>=56px target)",
+      "morph": "n/a: Undo / Close action inside toast popover",
+      "press": "scale: 0.97 + triggerHaptic('tap')",
+      "reducedMotion": "instant action & dismiss"
+    },
+    ".eye-toast-close": {
+      "spring": "inherits .eye-toast-btn scale 180ms spring",
+      "morph": "n/a: explicit dismiss button in toast",
+      "press": "scale: 0.97 + triggerHaptic('tap') + dismiss()",
+      "reducedMotion": "instant dismiss"
+    },
+    ".eye-toast-pop": {
+      "spring": "animateSpringRetarget (fromOpacity:1, <=8ms Euler sub-step)",
+      "morph": "runViewTransition on dismiss/reorder",
+      "press": "n/a: swipe-to-dismiss popover shell (buttons handle press)",
+      "reducedMotion": "transition: none !important; instant show/hide"
+    },
+    ".eye-toast-rail": {
+      "spring": "opacity 200ms ease anchored above footer/composer (Part C)",
+      "morph": "n/a: bottom toast anchor wrapper",
+      "press": "n/a: pointer-events none rail",
+      "reducedMotion": "instant opacity change"
+    },
+    ".eye-toast-undo": {
+      "spring": "inherits .eye-toast-btn scale 180ms spring",
+      "morph": "n/a: 5s Undo trigger in toast",
+      "press": "scale: 0.97 + triggerHaptic('tap') + onUndo()",
+      "reducedMotion": "instant undo & dismiss"
+    },
+    ".eye-turn-article": {
+      "spring": "native view() scroll-linked entry reveal",
+      "morph": "n/a: PLAY narrative turn row",
+      "press": "n/a: row wrapper (avatars/chips handle press)",
+      "reducedMotion": "animation: none !important; static legible prose"
+    },
+    ".eye-turn-avatar": {
+      "spring": "scale 180ms var(--ease-spring) + border fast ease",
+      "morph": "n/a: editable squircle portrait slot",
+      "press": "scale: 0.97 + triggerHaptic('tap')",
+      "reducedMotion": "instant border change; zero bounce"
+    },
+    ".eye-viewport": {
+      "spring": "opacity fade under blackout & plain_text states",
+      "morph": "n/a: WebGL2/Canvas2D mount container",
+      "press": "drag/gyro parallax input surface (pointermove)",
+      "reducedMotion": "parallax flattened; calm low-motion canvas"
+    },
+    ".eye-vine-over": {
+      "spring": "over-sheet braided SVG tendril overlay container (paired with .vine-3d-over)",
+      "morph": "n/a: decorative corner/header SVG tendril layer",
+      "press": "n/a: pointer-events none SVG overlay",
+      "reducedMotion": "vine pulse keyframes disabled; static tendrils"
+    },
+    ".eye-vine-under": {
+      "spring": "under-sheet braided SVG tendril depth layer (paired with .vine-3d-under)",
+      "morph": "n/a: decorative background SVG tendril layer",
+      "press": "n/a: pointer-events none SVG overlay",
+      "reducedMotion": "vine pulse keyframes disabled; static tendrils"
+    },
+    ".eye-void-capsule": {
+      "spring": "attachMagneticHover (fine pointer <=8px) + playBootSettle (<=140ms cap)",
+      "morph": "viewTransitionName='eye-portal-hero' source capsule",
+      "press": "scale: 0.97 + triggerHaptic('portal') + animateZyloIconVerb",
+      "reducedMotion": "magnetic & boot stagger disabled; instant morph"
+    },
+    ".eye-wire-tab": {
+      "spring": "legacy M1 mountHubBars compatibility button (unmounted in v5/1.7 hub)",
+      "morph": "n/a: unused compatibility export kept for M1 API parity",
+      "press": "n/a: not mounted in active v5/1.7 DOM",
+      "reducedMotion": "static border/color swap"
+    },
+    ".eye-world-card": {
+      "spring": "setWorldCardCantTarget retargetable 2.5D perspective spring",
+      "morph": "viewTransitionName='eye-card-hero' source world card",
+      "press": "n/a: card shell (.eye-world-card-btn handles press)",
+      "reducedMotion": "snaps cleanly to centered/canted angle with zero spring loop"
+    },
+    ".eye-world-card-btn": {
+      "spring": "scale 180ms var(--ease-spring) + long-press popover trigger",
+      "morph": "triggers eye-card-hero morph into PLAY or context menu",
+      "press": "scale: 0.97 + triggerHaptic('portal' | 'tap')",
+      "reducedMotion": "instant morph/navigation"
+    },
+    ".pulse-soft-wire": {
+      "spring": "eye-blackout-breathe keyframe around cyan pinpoint",
+      "morph": "n/a: blackout SVG breathing wire layer",
+      "press": "n/a: pointer-events none FX layer",
+      "reducedMotion": "animation: none !important; static dim wire"
+    },
+    ".pulse-wide-bloom": {
+      "spring": "eye-blackout-breathe keyframe bloom halo",
+      "morph": "n/a: blackout SVG bloom halo layer",
+      "press": "n/a: pointer-events none FX layer",
+      "reducedMotion": "animation: none !important; static dim bloom"
+    },
+    ".scroll-edge-rolloff": {
+      "spring": "native animation-timeline: scroll(self block) edge alpha mask",
+      "morph": "n/a: scrollable sheet/PLAY mask utility",
+      "press": "n/a: scroll container",
+      "reducedMotion": "animation: none !important; clean un-animated mask"
+    },
+    ".vine-3d-over": {
+      "spring": "decorative SVG braided tendril overlay (z-index:6 < footer z-index:8)",
+      "morph": "n/a: decorative corner tendril",
+      "press": "n/a: pointer-events none SVG overlay",
+      "reducedMotion": "pulse paths static"
+    },
+    ".vine-3d-under": {
+      "spring": "decorative SVG under-sheet tendril depth layer",
+      "morph": "n/a: decorative background tendril",
+      "press": "n/a: pointer-events none SVG overlay",
+      "reducedMotion": "pulse paths static"
+    },
+    ".vine-pulse": {
+      "spring": "stroke dash/opacity pulse along braided tendrils",
+      "morph": "n/a: SVG path highlight",
+      "press": "n/a: pointer-events none SVG path",
+      "reducedMotion": "animation: none !important; static wire"
+    },
+    ".vine-pulse-slow": {
+      "spring": "slow secondary tendril pulse",
+      "morph": "n/a: SVG path highlight",
+      "press": "n/a: pointer-events none SVG path",
+      "reducedMotion": "animation: none !important; static wire"
+    }
+  }
+}

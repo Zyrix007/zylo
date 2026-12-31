@@ -8,8 +8,10 @@
  * - Optional per-world Scene Background uploader driving PLAY's blurred backdrop.
  */
 import type { EyeSession } from '../adapters/engine-session.js';
-import { triggerHaptic } from '../gestures/springs.js';
+import { animateFlip, triggerHaptic } from '../gestures/springs.js';
+import { attachLongPress } from '../gestures/gestures.js';
 import { getSceneBackground, pickLocalImageDataUrl, setSceneBackground } from './media-slots.js';
+import { highlightFuzzyDom, scoreFuzzy } from './text-format.js';
 import { buildProceduralWorldCover, triggerVineTransmit } from './vines.js';
 
 export type WorldGalleryFilter = 'all' | 'active' | 'forked' | 'cold' | string;
@@ -217,7 +219,7 @@ export function renderWorldsGallery(
   const searchIcon = document.createElement('span');
   searchIcon.className = 'eye-search-icon';
   searchIcon.setAttribute('aria-hidden', 'true');
-  searchIcon.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>`;
+  searchIcon.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>`;
   const searchInput = document.createElement('input');
   searchInput.type = 'search';
   searchInput.className = 'eye-search-input';
@@ -227,7 +229,7 @@ export function renderWorldsGallery(
 
   const pillsRow = document.createElement('div');
   pillsRow.className = 'eye-filter-pills';
-  pillsRow.setAttribute('role', 'tablist');
+  pillsRow.setAttribute('role', 'group');
   pillsRow.setAttribute('aria-label', 'Filter worlds');
 
   const filterDefs: Array<{ id: string; label: string; dot?: boolean }> = [
@@ -239,14 +241,82 @@ export function renderWorldsGallery(
   ];
 
   const pillEls: HTMLButtonElement[] = [];
+  const cardEls: HTMLElement[] = [];
+  let searchTimer: number | null = null;
+  const longPressCleanups: Array<() => void> = [];
+
+  // Native popover="auto" context menu for long-press / right-click on world cards (ac_9)
+  const ctxMenu = document.createElement('div');
+  ctxMenu.className = 'eye-context-menu liquid-glass liquid-glass-elevated';
+  ctxMenu.setAttribute('popover', 'auto');
+  ctxMenu.setAttribute('role', 'menu');
+  ctxMenu.setAttribute('aria-label', 'World actions');
+  let ctxTargetCard: WorldCardEntry | null = null;
+
+  const hideCtxMenu = (): void => {
+    try {
+      (ctxMenu as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+    } catch {
+      // Ignore if already closed.
+    }
+  };
+
+  const makeCtxItem = (label: string, fn: (card: WorldCardEntry) => void): HTMLButtonElement => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'eye-context-item';
+    b.setAttribute('role', 'menuitem');
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      const target = ctxTargetCard;
+      hideCtxMenu();
+      triggerHaptic('tap');
+      if (target) fn(target);
+    });
+    return b;
+  };
+
+  const ctxOpen = makeCtxItem('Open World', (card) => {
+    if (card.isCreateSlot) opts.onOpenTimeline();
+    else opts.onSelectWorld(card);
+  });
+  const ctxSetBg = makeCtxItem('Set Scene BG', (card) => {
+    void pickLocalImageDataUrl(960, 0.78).then((url) => {
+      if (!url) return;
+      setSceneBackground(card.id, url);
+      opts.onSceneBgChanged(card.id, url);
+      syncBgStatus();
+    });
+  });
+  const ctxClearBg = makeCtxItem('Clear Scene BG', (card) => {
+    setSceneBackground(card.id, null);
+    opts.onSceneBgChanged(card.id, null);
+    syncBgStatus();
+  });
+  const ctxTimeline = makeCtxItem('Open Timeline', () => opts.onOpenTimeline());
+  ctxMenu.append(ctxOpen, ctxSetBg, ctxClearBg, ctxTimeline);
+
+  const openCtxMenuAt = (card: WorldCardEntry, x: number, y: number): void => {
+    ctxTargetCard = card;
+    ctxClearBg.hidden = !getSceneBackground(card.id);
+    const maxLeft = Math.max(12, (globalThis.innerWidth || 390) - 216);
+    const maxTop = Math.max(12, (globalThis.innerHeight || 844) - 240);
+    ctxMenu.style.left = `${Math.max(12, Math.min(maxLeft, Math.round(x)))}px`;
+    ctxMenu.style.top = `${Math.max(12, Math.min(maxTop, Math.round(y)))}px`;
+    try {
+      (ctxMenu as HTMLElement & { showPopover?: () => void }).showPopover?.();
+    } catch {
+      ctxMenu.hidden = false;
+    }
+  };
+
   for (const def of filterDefs) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'eye-filter-pill liquid-glass';
-    b.setAttribute('role', 'tab');
     b.dataset['filter'] = def.id;
     b.dataset['selected'] = def.id === 'all' ? 'true' : 'false';
-    b.setAttribute('aria-selected', def.id === 'all' ? 'true' : 'false');
+    b.setAttribute('aria-pressed', def.id === 'all' ? 'true' : 'false');
     if (def.dot) {
       const dot = document.createElement('span');
       dot.className = 'eye-pinpoint-dot';
@@ -263,9 +333,9 @@ export function renderWorldsGallery(
       for (const p of pillEls) {
         const sel = p === b;
         p.dataset['selected'] = sel ? 'true' : 'false';
-        p.setAttribute('aria-selected', sel ? 'true' : 'false');
+        p.setAttribute('aria-pressed', sel ? 'true' : 'false');
       }
-      renderGrid();
+      animateFlip(() => cardEls, () => renderGrid(), { durationMs: 240 });
     });
     pillEls.push(b);
     pillsRow.appendChild(b);
@@ -333,8 +403,6 @@ export function renderWorldsGallery(
     syncBgStatus();
   });
 
-  const cardEls: HTMLElement[] = [];
-
   const updateCenteredFocus = (): void => {
     if (cardEls.length === 0) return;
     const sRect = scroller.getBoundingClientRect();
@@ -356,21 +424,32 @@ export function renderWorldsGallery(
   };
 
   const renderGrid = (): void => {
+    for (const fn of longPressCleanups) fn();
+    longPressCleanups.length = 0;
     grid.innerHTML = '';
     cardEls.length = 0;
-    const q = query.trim().toLowerCase();
-    const filtered = cards.filter((c) => {
-      const matchesFilter =
-        activeFilter === 'all'
-          ? true
-          : activeFilter.startsWith('tag:')
-            ? c.tags.includes(activeFilter.slice(4))
-            : c.status === activeFilter;
-      const haystack = `${c.title} ${c.subtitle} ${c.tags.join(' ')}`.toLowerCase();
-      return matchesFilter && (!q || haystack.includes(q));
-    });
+    const q = query.trim();
 
-    if (filtered.length === 0) {
+    const scored = cards
+      .filter((c) => {
+        if (activeFilter === 'all') return true;
+        if (activeFilter.startsWith('tag:')) return c.tags.includes(activeFilter.slice(4));
+        return c.status === activeFilter;
+      })
+      .map((card) => {
+        if (!q) return { card, score: 0 };
+        const best = [card.title, card.subtitle, card.tags.join(' ')]
+          .map((field) => scoreFuzzy(q, field)?.score ?? -Infinity)
+          .reduce((a, b) => Math.max(a, b), -Infinity);
+        return { card, score: best };
+      })
+      .filter((x) => Number.isFinite(x.score));
+
+    if (q) {
+      scored.sort((a, b) => b.score - a.score);
+    }
+
+    if (scored.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'eye-muted eye-gallery-empty';
       empty.textContent = 'No matching worlds indexed.';
@@ -378,12 +457,13 @@ export function renderWorldsGallery(
       return;
     }
 
-    filtered.forEach((card, idx) => {
+    scored.forEach(({ card }, idx) => {
       const article = document.createElement('article');
       const isRight = idx % 2 === 1;
       article.className = `eye-world-card liquid-glass ${isRight ? 'is-right' : 'is-left'}`;
       article.dataset['status'] = card.status;
       article.dataset['worldId'] = card.id;
+      article.dataset['flipKey'] = card.id;
       article.dataset['centered'] = focusedCardId === card.id ? 'true' : 'false';
 
       const btn = document.createElement('button');
@@ -416,10 +496,10 @@ export function renderWorldsGallery(
       meta.className = 'eye-world-meta';
       const title = document.createElement('h2');
       title.className = 'eye-world-title';
-      title.textContent = card.title;
+      highlightFuzzyDom(title, card.title, q);
       const sub = document.createElement('p');
       sub.className = 'eye-world-sub';
-      sub.textContent = card.subtitle;
+      highlightFuzzyDom(sub, card.subtitle, q);
       meta.append(title, sub);
 
       btn.append(img, scrim, topBadge, meta);
@@ -438,6 +518,12 @@ export function renderWorldsGallery(
         for (const el of cardEls) el.dataset['centered'] = el === article ? 'true' : 'false';
       });
 
+      const detachLp = attachLongPress(btn, (x, y) => openCtxMenuAt(card, x, y), {
+        delayMs: 500,
+        onHaptic: () => triggerHaptic('tap'),
+      });
+      longPressCleanups.push(detachLp);
+
       article.appendChild(btn);
       cardEls.push(article);
       grid.appendChild(article);
@@ -447,17 +533,25 @@ export function renderWorldsGallery(
 
   searchInput.addEventListener('input', () => {
     query = searchInput.value;
-    renderGrid();
+    if (searchTimer !== null) globalThis.clearTimeout(searchTimer);
+    searchTimer = globalThis.setTimeout(() => {
+      searchTimer = null;
+      animateFlip(() => cardEls, () => renderGrid(), { durationMs: 220 });
+    }, 150);
   });
 
   const onScroll = (): void => updateCenteredFocus();
   scroller.addEventListener('scroll', onScroll, { passive: true });
 
-  body.append(controls, stage, bgBar);
+  body.append(controls, stage, bgBar, ctxMenu);
   renderGrid();
   syncBgStatus();
 
   return () => {
+    if (searchTimer !== null) globalThis.clearTimeout(searchTimer);
+    for (const fn of longPressCleanups) fn();
+    longPressCleanups.length = 0;
+    hideCtxMenu();
     scroller.removeEventListener('scroll', onScroll);
   };
 }

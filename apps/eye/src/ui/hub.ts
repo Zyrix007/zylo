@@ -8,8 +8,15 @@
 import type { EyeFontScale, EyeSurfaceId } from '../adapters/engine-session.js';
 import type { EyeRendererPreference } from '../graphics/fallback-controller.js';
 import type { ProjectedNode, TopologyGraph } from '../graphics/topology.js';
-import { animateSpringEntrance, triggerHaptic } from '../gestures/springs.js';
+import { attachHubArrowNav } from '../gestures/gestures.js';
+import {
+  animateSpringEntrance,
+  computeSpatialStaggerMs,
+  triggerHaptic,
+} from '../gestures/springs.js';
+import { showUndoToast } from './feedback.js';
 import { A11Y_COPY, LIFECYCLE_COPY } from './observer-copy-b.js';
+import { highlightFuzzyDom, scoreFuzzy } from './text-format.js';
 import { buildHubCornerVines } from './vines.js';
 
 export interface HubActionDescriptor {
@@ -128,7 +135,9 @@ export function mountVoidNodeLayer(
     parentShell.appendChild(hubVines);
     parentShell.appendChild(hint);
   }
+  const detachArrowNav = attachHubArrowNav(host);
   const lastTransform = new Map<string, string>();
+  const lastPositions = new Map<string, { x: number; y: number }>();
 
   return {
     updateProjected(nodes, activeNodeId): void {
@@ -143,6 +152,7 @@ export function mountVoidNodeLayer(
           btn.style.pointerEvents = 'none';
           continue;
         }
+        lastPositions.set(pn.node.id, { x: pn.cx, y: pn.cy });
         // Subtle radial lens scale falloff ("Zylo Eye-Lens Curvature") via 2D-safe translate3d
         // (avoids per-frame inline perspective/rotateX compositing bugs with backdrop-filter on Android Chrome).
         const dx = (pn.cx - hw * 0.5) / Math.max(1, hw * 0.5);
@@ -163,17 +173,29 @@ export function mountVoidNodeLayer(
         const isActive = activeNodeId ? activeNodeId === pn.node.id : pn.node.id === 'characters';
         btn.dataset['active'] = isActive ? 'true' : 'false';
       }
+      // Apply distance-based spatial transition stagger from active node (0..140ms capped).
+      const originPos = activeNodeId ? lastPositions.get(activeNodeId) : undefined;
+      if (originPos) {
+        for (const [id, btn] of buttons) {
+          const p = lastPositions.get(id);
+          if (!p) continue;
+          const delay = id === activeNodeId ? 0 : computeSpatialStaggerMs(originPos, p, 140);
+          btn.style.transitionDelay = `${delay}ms`;
+        }
+      }
       const inHub = parentShell?.dataset['surface'] === 'hub';
       hint.style.opacity = inHub ? '0.78' : '0';
       hubVines.style.opacity = inHub ? '1' : '0';
     },
     dispose(): void {
+      detachArrowNav();
       for (const h of handlers) {
         h.el.removeEventListener(h.type, h.fn);
       }
       for (const btn of buttons.values()) btn.remove();
       buttons.clear();
       lastTransform.clear();
+      lastPositions.clear();
       hubVines.remove();
       hint.remove();
     },
@@ -207,29 +229,39 @@ export function mountCommandPalette(
   input.className = 'eye-input';
   input.placeholder = 'Filter command.';
   input.setAttribute('aria-label', 'Filter commands');
+  input.setAttribute('enterkeyhint', 'search');
 
   const list = document.createElement('div');
   list.className = 'eye-palette-list eye-scroller';
 
-  const renderItems = (query: string): void => {
+  let debounceTimer: number | null = null;
+
+  const renderItems = (rawQuery: string): void => {
     list.innerHTML = '';
-    const q = query.trim().toLowerCase();
-    const filtered = q
-      ? actions.filter((a) => a.label.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
-      : actions;
-    if (filtered.length === 0) {
+    const q = rawQuery.trim();
+    const ranked = actions
+      .map((action) => {
+        if (!q) return { action, score: 0 };
+        const mLabel = scoreFuzzy(q, action.label)?.score ?? -Infinity;
+        const mId = scoreFuzzy(q, action.id)?.score ?? -Infinity;
+        return { action, score: Math.max(mLabel, mId) };
+      })
+      .filter((x) => Number.isFinite(x.score));
+    if (q) ranked.sort((a, b) => b.score - a.score);
+
+    if (ranked.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'eye-muted';
       empty.textContent = 'No matching commands.';
       list.appendChild(empty);
       return;
     }
-    for (const act of filtered) {
+    for (const { action: act } of ranked) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'eye-palette-item';
       const lbl = document.createElement('span');
-      lbl.textContent = act.label;
+      highlightFuzzyDom(lbl, act.label, q);
       const key = document.createElement('span');
       key.className = 'eye-palette-key';
       key.textContent = act.shortcut ?? '';
@@ -243,7 +275,13 @@ export function mountCommandPalette(
     }
   };
 
-  input.addEventListener('input', () => renderItems(input.value));
+  input.addEventListener('input', () => {
+    if (debounceTimer !== null) globalThis.clearTimeout(debounceTimer);
+    debounceTimer = globalThis.setTimeout(() => {
+      debounceTimer = null;
+      renderItems(input.value);
+    }, 150);
+  });
   backdrop.addEventListener('click', (ev) => {
     if (ev.target === backdrop) onClose();
   });
@@ -256,23 +294,14 @@ export function mountCommandPalette(
   globalThis.setTimeout(() => input.focus(), 10);
 
   return () => {
+    if (debounceTimer !== null) globalThis.clearTimeout(debounceTimer);
     anim.cancel();
     backdrop.remove();
   };
 }
 
 export function showObserverToast(railEl: HTMLElement | null, message: string, durationMs = 3400): void {
-  if (!railEl) return;
-  railEl.innerHTML = '';
-  const toast = document.createElement('div');
-  toast.className = 'eye-toast liquid-glass';
-  toast.textContent = message;
-  railEl.appendChild(toast);
-  const anim = animateSpringEntrance(toast, { fromY: -6, fromScale: 0.98, durationMs: 220 });
-  globalThis.setTimeout(() => {
-    anim.cancel();
-    if (toast.parentElement === railEl) toast.remove();
-  }, durationMs);
+  showUndoToast(railEl, message, { durationMs });
 }
 
 /* --- Backward-compatible M1 HubBar exports --- */

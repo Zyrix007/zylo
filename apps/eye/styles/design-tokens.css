@@ -42,6 +42,14 @@
   initial-value: 0px;
 }
 
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("../assets/fonts/source-serif-4-latin-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer tokens {
   :root {
     color-scheme: dark;
@@ -64,15 +72,18 @@
     --eye-border-strong: rgba(255, 255, 255, 0.22);
     --eye-border-active: rgba(0, 229, 255, 0.26);
 
-    /* Monochrome Knotted Wiring & Inks */
+    /* Monochrome Knotted Wiring & Inks (configurable luminance clamped 72%..100% for WCAG >=4.5:1 on #000000) */
     --eye-wire: #6b7280;
     --eye-wire-bright: #e5e7eb;
     --eye-wire-silk: rgba(255, 255, 255, 0.88);
     --eye-wire-mid: rgba(156, 163, 175, 0.44);
     --eye-wire-shadow: rgba(48, 56, 68, 0.24);
     --eye-hairline: rgba(255, 255, 255, 0.09);
+    --eye-ink-lum: 90%;
     --eye-ink: #e5e7eb;
+    --eye-ink: hsl(220 14% var(--eye-ink-lum));
     --eye-ink-bright: #f3f4f6;
+    --eye-ink-bright: hsl(220 14% min(100%, calc(var(--eye-ink-lum) + 6%)));
     --eye-ink-muted: #6b7280;
     /* High-contrast secondary ink (>= 5.6:1 on #000000) */
     --eye-ink-secondary: #9ca3af;
@@ -80,13 +91,14 @@
 
     /* Pinpoint Cyan (~2% ONLY — iris, 6px active dots, hair-thin active rims) */
     --eye-cyan: #00e5ff;
-    --eye-cyan-dim: rgba(0, 229, 255, 0.1);
+    --eye-cyan-dim: rgba(0, 229, 255, 0.14);
     --eye-cyan-rim: rgba(0, 229, 255, 0.25);
     --eye-cyan-glow: rgba(0, 229, 255, 0.42);
 
-    /* Typography — OFL JetBrains Mono + Inter with zero-network system fallbacks */
+    /* Typography — OFL JetBrains Mono + Inter + opt-in unmodified Source Serif 4 (default OFF in PLAY) */
     --eye-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
     --eye-sans: "Inter", -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
+    --eye-serif: "Source Serif 4", Georgia, "Times New Roman", serif;
     --eye-font-scale: 1;
 
     --text-micro: calc(clamp(0.62rem, 0.58rem + 0.18vw, 0.7rem) * var(--eye-font-scale));
@@ -118,19 +130,27 @@
     --eye-glass-blur: blur(30px) saturate(165%);
     --eye-glass-blur-heavy: blur(34px) saturate(175%);
 
-    /* Critically Damped Spring & Motion-Blur Timing Tokens */
+    /* Critically Damped Spring & Motion-Blur Timing Tokens
+     * M3 Motion Tier Reference (docs only — zero Material runtime):
+     *   - standard decelerate: 200-300ms (small chrome / chips / fades)
+     *   - emphasized: 350-500ms (sheets / drawers / major state transitions)
+     *   - expressive spatial spring: damping ~0.8, stiffness 280-380 (cards / pills / portal)
+     *   - effects spring: damping 1.0, stiffness 380-460 (opacity / color / ink settle)
+     */
     --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
     --dur-fast: 150ms;
     --dur-sheet: 320ms;
     --dur-portal: 310ms;
     --dur-aperture: 860ms;
+    --dur-ink: 120ms;
 
-    /* Dynamic runtime offsets, lens parallax & grain */
+    /* Dynamic runtime offsets, lens parallax, grain & procedural blue-noise dither */
     --eye-vv-offset-bottom: 0px;
     --eye-parallax-x: 0;
     --eye-parallax-y: 0;
-    --eye-grain-opacity: 0.026;
+    --eye-grain-opacity: 0.024;
+    --eye-dither-bg: none;
     --mx: 50%;
     --my: 25%;
     --eye-scroll-blur: 0px;

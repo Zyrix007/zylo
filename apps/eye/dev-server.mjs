@@ -23,6 +23,7 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.woff2': 'font/woff2',
   '.map': 'application/json; charset=utf-8',
 };
 

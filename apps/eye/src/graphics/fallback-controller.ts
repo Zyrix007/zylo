@@ -114,6 +114,11 @@ export class EyeFallbackController {
   private framesRendered = 0;
   private avgFrameMs = 0;
   private avgRafMs = 0;
+  private dprScale = 1.0;
+  private batterySave = false;
+  private batteryObj: (EventTarget & { charging?: boolean; level?: number }) | null = null;
+  private docHidden = false;
+  private signalBurst = 0;
   private lastErrors: readonly string[] = [];
   private contextLostReason: string | null = null;
   private cachedRecommended: EyeRendererMode = 'webgl2';
@@ -127,6 +132,28 @@ export class EyeFallbackController {
   private portalTarget = 0;
   private portalDoneCb: (() => void) | null = null;
   private waveActive = false;
+  private disposed = false;
+
+  private readonly onVisibilityChange = (): void => {
+    const hidden = typeof document !== 'undefined' ? Boolean(document.hidden) : false;
+    this.docHidden = hidden;
+    if (hidden) {
+      this.stopLoop();
+    } else if (!this.state.paused && !this.disposed) {
+      this.startLoop();
+    }
+  };
+
+  private readonly onBatteryChange = (): void => {
+    const b = this.batteryObj;
+    if (!b) return;
+    const low = !b.charging && typeof b.level === 'number' && b.level < 0.25;
+    if (this.batterySave !== low) {
+      this.batterySave = low;
+      this.state = { ...this.state, batterySave: low };
+      this.renderNow();
+    }
+  };
 
   private state: EyeRenderState = {
     activeNodeId: null,
@@ -146,6 +173,9 @@ export class EyeFallbackController {
     portalNodeId: null,
     waveProgress: -1,
     waveOriginId: null,
+    dprScale: 1.0,
+    batterySave: false,
+    signalBurst: 0,
     statusLine: OBSERVER_CORE_LINES.status_watching,
     zoom: createZoomState(),
   };
@@ -184,6 +214,29 @@ export class EyeFallbackController {
       apertureOpen: initAp,
       paused: options?.paused ?? hw.reduced_motion,
     };
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      this.docHidden = Boolean(document.hidden);
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    const nav = globalThis.navigator as
+      | (Navigator & {
+          getBattery?: () => Promise<EventTarget & { charging?: boolean; level?: number }>;
+        })
+      | undefined;
+    if (nav && typeof nav.getBattery === 'function') {
+      void nav
+        .getBattery()
+        .then((bat) => {
+          if (this.disposed) return;
+          this.batteryObj = bat;
+          bat.addEventListener('chargingchange', this.onBatteryChange);
+          bat.addEventListener('levelchange', this.onBatteryChange);
+          this.onBatteryChange();
+        })
+        .catch(() => undefined);
+    }
+
     this.mountCurrent(this.cachedRecommended);
   }
 
@@ -213,11 +266,19 @@ export class EyeFallbackController {
     };
   }
 
-  get frameStats(): { readonly frames: number; readonly avgFrameMs: number; readonly avgRafMs: number } {
+  get frameStats(): {
+    readonly frames: number;
+    readonly avgFrameMs: number;
+    readonly avgRafMs: number;
+    readonly dprScale: number;
+    readonly batterySave: boolean;
+  } {
     return {
       frames: this.framesRendered,
       avgFrameMs: Number(this.avgFrameMs.toFixed(2)),
       avgRafMs: Number(this.avgRafMs.toFixed(2)),
+      dprScale: Number(this.dprScale.toFixed(2)),
+      batterySave: this.batterySave,
     };
   }
 
@@ -237,7 +298,7 @@ export class EyeFallbackController {
     this.renderNow();
     if (paused) {
       this.stopLoop();
-    } else {
+    } else if (!this.docHidden) {
       this.startLoop();
     }
   }
@@ -282,6 +343,17 @@ export class EyeFallbackController {
     if (this.state.paused) return;
     this.waveActive = true;
     this.state = { ...this.state, waveProgress: 0, waveOriginId: originId };
+    this.startLoop();
+  }
+
+  /**
+   * Action -> wire signal burst triggered on Save / Fork / Seal operations (`ac_10`).
+   */
+  fireSignalBurst(originId: string | null = 'hub'): void {
+    if (this.state.paused) return;
+    this.signalBurst = 1.0;
+    this.waveActive = true;
+    this.state = { ...this.state, signalBurst: 1.0, waveProgress: 0, waveOriginId: originId };
     this.startLoop();
   }
 
@@ -334,21 +406,36 @@ export class EyeFallbackController {
       this.framesRendered += 1;
       this.avgFrameMs =
         this.framesRendered === 1 ? elapsed : this.avgFrameMs * 0.9 + elapsed * 0.1;
+
+      // Adaptive resolution EMA hysteresis (total effective DPR clamped inside renderer to 0.75..2.0).
+      if (!this.state.lowPower && this.framesRendered > 24 && this.framesRendered % 20 === 0) {
+        const nextScale =
+          this.avgFrameMs > 20
+            ? Math.max(0.75, this.dprScale - 0.12)
+            : this.avgFrameMs < 12
+              ? Math.min(1.25, this.dprScale + 0.08)
+              : this.dprScale;
+        if (Math.abs(nextScale - this.dprScale) > 0.01) {
+          this.dprScale = Number(nextScale.toFixed(2));
+          this.state = { ...this.state, dprScale: this.dprScale };
+        }
+      }
     }
   }
 
   startLoop(): void {
-    if (this.rafId !== null || this.state.paused) return;
+    if (this.rafId !== null || this.state.paused || this.docHidden || this.disposed) return;
     if (typeof globalThis.requestAnimationFrame !== 'function') return;
     this.lastFrameTs = 0;
     this.lastRenderTs = 0;
     const tick = (ts: number): void => {
-      if (this.state.paused) {
+      if (this.state.paused || this.docHidden || this.disposed) {
         this.rafId = null;
         return;
       }
-      // Mobile GPU coexistence guard: throttle frame rate to ~12fps during lowPower (Play / inference).
-      if (this.state.lowPower && this.lastRenderTs > 0 && ts - this.lastRenderTs < 82) {
+      // Mobile GPU & battery coexistence guard.
+      const minGapMs = this.state.lowPower ? 82 : this.batterySave ? 50 : 0;
+      if (minGapMs > 0 && this.lastRenderTs > 0 && ts - this.lastRenderTs < minGapMs) {
         this.rafId = globalThis.requestAnimationFrame(tick);
         return;
       }
@@ -406,6 +493,12 @@ export class EyeFallbackController {
         }
       }
 
+      if (this.signalBurst > 0.001) {
+        this.signalBurst = Math.max(0, this.signalBurst - dt * 1.85);
+      } else {
+        this.signalBurst = 0;
+      }
+
       const speed = this.state.loading ? 0.36 : this.state.thinking ? 0.14 : this.state.lowPower ? 0.08 : 0.18;
       this.state = {
         ...this.state,
@@ -417,6 +510,9 @@ export class EyeFallbackController {
         portalProgress,
         portalNodeId,
         waveProgress,
+        dprScale: this.dprScale,
+        batterySave: this.batterySave,
+        signalBurst: this.signalBurst,
       };
       this.renderNow();
       this.rafId = globalThis.requestAnimationFrame(tick);
@@ -432,7 +528,16 @@ export class EyeFallbackController {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stopLoop();
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    if (this.batteryObj) {
+      this.batteryObj.removeEventListener('chargingchange', this.onBatteryChange);
+      this.batteryObj.removeEventListener('levelchange', this.onBatteryChange);
+      this.batteryObj = null;
+    }
     this.instance?.dispose();
     this.instance = null;
   }
@@ -479,7 +584,7 @@ export class EyeFallbackController {
     this.activeMode = result.mode;
     this.renderNow();
     this.onModeChange?.(this.activeMode, this.preference);
-    if (!this.state.paused) {
+    if (!this.state.paused && !this.docHidden) {
       this.startLoop();
     }
     return this.activeMode;

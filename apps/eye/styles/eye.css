@@ -210,14 +210,36 @@
     }
   }
 
-  /* Procedural monochrome grain veil (zero external assets) */
+  /* Procedural monochrome grain & blue-noise dither veil (zero external assets, suppresses AMOLED banding) */
   .eye-grain {
     position: fixed;
     inset: 0;
     z-index: 80;
     pointer-events: none;
     opacity: var(--eye-grain-opacity);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.9'/%3E%3C/svg%3E");
+    background-image:
+      var(--eye-dither-bg),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.9'/%3E%3C/svg%3E");
+    background-repeat: repeat, repeat;
+  }
+
+  /* Screen-reader-only region for ariaNotify polite fallback */
+  .eye-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* Cyan-dim text selection */
+  ::selection {
+    background: var(--eye-cyan-dim);
+    color: var(--eye-ink-bright);
   }
 
   /* Scrollbars */
@@ -1171,7 +1193,7 @@
     z-index: 7;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-2);
     margin: 0 var(--space-4) var(--space-3);
     padding: 4px;
     border-radius: var(--radius-pill);
@@ -2163,16 +2185,25 @@
   .eye-chronicle-prose {
     font-family: var(--eye-sans);
     font-size: var(--text-prose);
-    line-height: 1.7;
+    line-height: 1.65;
+    max-inline-size: clamp(58ch, 70ch, 75ch);
+    text-wrap: pretty;
+    hyphens: auto;
     color: var(--eye-ink-bright);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .eye-shell[data-play-serif="true"] .eye-chronicle-prose {
+    font-family: var(--eye-serif);
+    letter-spacing: 0.005em;
   }
 
   .eye-chronicle-input-echo {
     font-family: var(--eye-sans);
     font-size: var(--text-body);
     line-height: 1.6;
+    text-wrap: pretty;
     color: var(--eye-ink-secondary);
     padding-left: var(--space-3);
     border-left: 1px solid var(--eye-cyan-rim);
@@ -2184,7 +2215,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-2);
     margin-top: 2px;
   }
 
@@ -2822,5 +2853,336 @@
   .eye-shell[data-reduced-motion="true"] .eye-lifecycle-body,
   .eye-shell[data-reduced-motion="true"] .eye-chronicle-outer {
     filter: none !important;
+  }
+
+  /* --- PHASE 1.6: FULL LIQUID GLASS & EXPERT UX LAYER --- */
+
+  /* Heading balance (never on bordered pills) & body pretty */
+  h1,
+  h2,
+  .eye-play-title,
+  .eye-panel-title,
+  .eye-world-title {
+    text-wrap: balance;
+  }
+
+  .eye-muted,
+  .eye-row-sub,
+  .eye-sheet-footer,
+  .eye-feedback {
+    text-wrap: pretty;
+  }
+
+  /* Progressive optical centering for compact metadata chips */
+  @supports (text-box-trim: trim-both) {
+    .eye-chamber-kicker,
+    .eye-seal-pill,
+    .eye-world-badge,
+    .eye-capsule-label {
+      text-box-trim: trim-both;
+      text-box-edge: cap alphabetic;
+    }
+  }
+
+  /* Opt-in Tier-2 SVG feDisplacementMap refraction (never on base .liquid-glass rule) */
+  .has-refraction-tier2 .eye-sheet.liquid-glass {
+    -webkit-backdrop-filter: url(#eye-liquid-refract) var(--eye-glass-blur);
+    backdrop-filter: url(#eye-liquid-refract) var(--eye-glass-blur);
+  }
+
+  /* Progressive squircle corner-shape on Chromium 139+ */
+  @supports (corner-shape: squircle) {
+    .eye-turn-avatar,
+    .eye-portrait-card,
+    .eye-world-card,
+    .eye-btn,
+    .eye-sheet {
+      corner-shape: squircle;
+    }
+  }
+
+  /* Word-fade ink-settle streaming (~120ms fade, reduced-motion gated) */
+  @keyframes eye-ink-settle {
+    from {
+      opacity: 0.08;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .eye-ink-word {
+    display: inline;
+    opacity: 1;
+    animation: eye-ink-settle var(--dur-ink) var(--ease-spring) backwards;
+  }
+
+  /* Top-layer manual popover toast queue with Undo + explicit Close */
+  .eye-toast-pop[popover] {
+    position: fixed;
+    top: calc(max(env(safe-area-inset-top, 0px), var(--space-2)) + 68px);
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    transform: translateX(-50%);
+    margin: 0;
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: max-content;
+    max-width: min(92vw, 520px);
+    padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--eye-cyan-rim);
+    color: var(--eye-ink-bright);
+    background: var(--eye-glass-elevated);
+    white-space: normal;
+    transition: opacity 180ms var(--ease-spring), transform 180ms var(--ease-spring);
+  }
+
+  .eye-turn-actions .eye-chip-btn {
+    padding-inline: 11px;
+    font-size: 0.64rem;
+    letter-spacing: 0.08em;
+  }
+
+  .eye-toast-pop[popover]:not(:popover-open) {
+    display: none;
+  }
+
+  @starting-style {
+    .eye-toast-pop[popover]:popover-open {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.98);
+    }
+  }
+
+  .eye-toast-text {
+    font-family: var(--eye-mono);
+    font-size: var(--text-micro);
+    letter-spacing: 0.04em;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .eye-toast-btn {
+    min-height: 40px;
+    min-width: 52px;
+    padding: 6px 12px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--eye-border-strong);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--eye-ink-bright);
+    font-family: var(--eye-mono);
+    font-size: var(--text-micro);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+
+  .eye-toast-undo {
+    border-color: var(--eye-cyan-rim);
+    color: var(--eye-cyan);
+  }
+
+  /* Native popover="auto" card context menu */
+  .eye-context-menu[popover] {
+    position: fixed;
+    margin: 0;
+    padding: var(--space-2);
+    min-width: 196px;
+    border-radius: var(--radius-panel);
+    border: 1px solid var(--eye-border-strong);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    z-index: 90;
+    transition: opacity 160ms var(--ease-spring), transform 160ms var(--ease-spring);
+  }
+
+  .eye-context-menu[popover]:not(:popover-open) {
+    display: none;
+  }
+
+  @starting-style {
+    .eye-context-menu[popover]:popover-open {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+
+  .eye-context-item {
+    min-height: var(--eye-touch-min);
+    padding: 0 var(--space-4);
+    border-radius: var(--radius-control);
+    border: 1px solid var(--eye-border-hairline);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--eye-ink-bright);
+    font-family: var(--eye-mono);
+    font-size: var(--text-label);
+    letter-spacing: 0.05em;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .eye-context-item:hover,
+  .eye-context-item:focus-visible {
+    border-color: var(--eye-cyan-rim);
+    background: rgba(255, 255, 255, 0.09);
+  }
+
+  /* Fuzzy match <mark> highlight */
+  .eye-fuzzy-mark {
+    background: var(--eye-cyan-dim);
+    color: var(--eye-ink-bright);
+    border-radius: 3px;
+    padding: 0 1px;
+  }
+
+  /* Zero-CLS skeleton shimmer placeholder */
+  @keyframes eye-skeleton-shimmer {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: -200% 0;
+    }
+  }
+
+  .eye-skeleton {
+    border-radius: var(--radius-control);
+    border: 1px solid var(--eye-border-hairline);
+    background: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.03) 20%,
+      rgba(255, 255, 255, 0.08) 50%,
+      rgba(255, 255, 255, 0.03) 80%
+    );
+    background-size: 220% 100%;
+    animation: eye-skeleton-shimmer 1.4s linear infinite;
+  }
+
+  .eye-skeleton-row {
+    height: 64px;
+    width: 100%;
+  }
+
+  .eye-skeleton-card {
+    height: 210px;
+    width: 100%;
+  }
+
+  /* Off-screen rendering deferral (only below initial fold with intrinsic size fallback) */
+  .eye-turn-article:nth-child(n + 5),
+  .eye-world-card:nth-child(n + 5),
+  .eye-thread-row:nth-child(n + 7) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 136px;
+  }
+
+  /* Paper-white ink luminance range slider */
+  .eye-range-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    width: 100%;
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .eye-range {
+    width: 100%;
+    min-height: 44px;
+    accent-color: var(--eye-cyan);
+    cursor: pointer;
+  }
+
+  /* Scroll-driven subtle progress hairline (declared AFTER animation shorthand) */
+  .eye-scroll-progress {
+    position: sticky;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 1px;
+    transform-origin: left center;
+    transform: scaleX(0);
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.25), var(--eye-cyan));
+    pointer-events: none;
+    z-index: 6;
+  }
+
+  @keyframes eye-scroll-grow {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: scroll()) {
+      .eye-sheet-scroll .eye-scroll-progress,
+      .eye-play-scroll .eye-scroll-progress {
+        animation: eye-scroll-grow linear both;
+        animation-timeline: scroll(nearest block);
+      }
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .liquid-glass,
+    .liquid-glass-elevated,
+    .has-refraction-tier2 .eye-sheet.liquid-glass {
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
+      background: rgba(14, 17, 22, 0.96) !important;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    .liquid-glass,
+    .liquid-glass-elevated,
+    .eye-context-item,
+    .eye-toast-pop[popover] {
+      border-color: rgba(255, 255, 255, 0.55) !important;
+      background: #0b0e14 !important;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .eye-ink-word,
+    .eye-skeleton,
+    .eye-scroll-progress {
+      animation: none !important;
+    }
+    .eye-toast-pop[popover],
+    .eye-context-menu[popover] {
+      transition: none !important;
+    }
+  }
+
+  .eye-shell[data-reduced-motion="true"] .eye-ink-word,
+  .eye-shell[data-reduced-motion="true"] .eye-skeleton,
+  .eye-shell[data-reduced-motion="true"] .eye-scroll-progress {
+    animation: none !important;
+  }
+
+  .eye-shell[data-reduced-motion="true"] .eye-toast-pop[popover],
+  .eye-shell[data-reduced-motion="true"] .eye-context-menu[popover] {
+    transition: none !important;
+  }
+
+  /* Guarantee clean status-line wrapping without mid-word ellipsis on narrow 390px viewports */
+  .eye-status-text {
+    white-space: normal;
+    line-height: 1.25;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  /* Ensure touch controls preserve >=8px inter-target separation in horizontal strips */
+  .eye-row {
+    gap: var(--space-2);
   }
 }

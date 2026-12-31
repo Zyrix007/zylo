@@ -12,11 +12,13 @@
 import type { EyeFontScale, EyeSession } from '../adapters/engine-session.js';
 import type { EyeRendererMode, EyeRendererPreference } from '../graphics/fallback-controller.js';
 import type { EyeChamberId } from '../graphics/topology.js';
+import { attachTabSwipe } from '../gestures/gestures.js';
 import {
   animateSpringEntrance,
   attachScrollCurvature,
   triggerHaptic,
 } from '../gestures/springs.js';
+import { createSkeletonCard, playSealTone } from './feedback.js';
 import {
   getMediaState,
   pickLocalImageDataUrl,
@@ -24,6 +26,7 @@ import {
   setPlayerPortrait,
 } from './media-slots.js';
 import { A11Y_COPY, BYOM_PROBE_COPY, LADDER_BLIND_COPY, LIFECYCLE_COPY } from './observer-copy-b.js';
+import { formatCount, formatRelativeTime } from './text-format.js';
 import { buildSectionGutterVines, buildVineOverLayer, buildVineUnderLayer, triggerVineTransmit } from './vines.js';
 import { renderWorldsGallery, type WorldCardEntry } from './worlds-gallery.js';
 
@@ -56,6 +59,10 @@ export interface LifecyclePanelCallbacks {
   readonly onSaveSnapshot?: () => void;
   readonly onRollbackSnapshot?: () => void;
   readonly onCloseEpisode?: () => void;
+  readonly onTogglePlaySerif?: () => void;
+  readonly onSetInkLuminance?: (lum: number) => void;
+  readonly onToggleAudioCues?: () => void;
+  readonly onWireBurst?: (originId?: string) => void;
   readonly isReducedMotion?: () => boolean;
 }
 
@@ -75,6 +82,13 @@ export interface LifecyclePanelOptions {
     readonly vectorBackend: string;
     readonly fallbackErrors?: readonly string[];
     readonly contextLostReason?: string | null;
+    readonly playSerif?: boolean;
+    readonly inkLuminance?: number;
+    readonly audioCues?: boolean;
+    readonly dprScale?: number;
+    readonly batterySave?: boolean;
+    readonly refractionTier?: string;
+    readonly wakeLockSupported?: boolean;
   };
 }
 
@@ -210,7 +224,7 @@ export function mountLifecycleView(
   backBtn.type = 'button';
   backBtn.className = 'eye-back-btn liquid-glass';
   backBtn.setAttribute('aria-label', 'Back to neural hub');
-  backBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Back</span>`;
+  backBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Back</span>`;
   backBtn.addEventListener('click', () => {
     triggerHaptic('blink');
     triggerVineTransmit(sheet, 360);
@@ -240,18 +254,25 @@ export function mountLifecycleView(
 
   header.append(leftHead, cmdKeyBtn);
 
-  // Apple segmented Liquid Glass tabs
+  // Apple segmented Liquid Glass tabs (APG roving tabindex)
   const tabsRow = document.createElement('nav');
   tabsRow.className = 'eye-seg-tabs liquid-glass';
   tabsRow.setAttribute('role', 'tablist');
   tabsRow.setAttribute('aria-label', `${meta.title} sections`);
 
-  // Scrollable content body with Zylo Eye-lens edge roll-off
+  // Scrollable content body with Zylo Eye-lens edge roll-off + scroll progress rail
   const scroller = document.createElement('div');
   scroller.className = 'eye-sheet-scroll eye-scroller scroll-edge-rolloff';
+  const progressRail = document.createElement('div');
+  progressRail.className = 'eye-scroll-progress';
+  progressRail.setAttribute('aria-hidden', 'true');
+  scroller.appendChild(progressRail);
 
+  const panelId = `eye-tabpanel-${chamber}`;
   const body = document.createElement('div');
+  body.id = panelId;
   body.className = 'eye-lifecycle-body';
+  body.setAttribute('role', 'tabpanel');
   scroller.appendChild(body);
 
   const footer = document.createElement('footer');
@@ -266,6 +287,20 @@ export function mountLifecycleView(
   const detachCurve = attachScrollCurvature(scroller, {
     itemSelector: '.eye-curve-item',
     ...(callbacks.isReducedMotion ? { isReducedMotion: callbacks.isReducedMotion } : {}),
+  });
+  const detachTabSwipe = attachTabSwipe(scroller, {
+    onSwipeDir: (dir) => {
+      if (meta.tabs.length <= 1) return;
+      const curIdx = meta.tabs.findIndex((t) => t.id === activeTab);
+      if (curIdx < 0) return;
+      const nextIdx = curIdx + (dir === 'next' ? 1 : -1);
+      const nextTab = meta.tabs[nextIdx];
+      if (!nextTab) return;
+      triggerHaptic('tap');
+      activeTab = nextTab.id;
+      lastError = null;
+      render();
+    },
   });
 
   const pulseTransmit = (): void => triggerVineTransmit(sheet, 440);
@@ -416,14 +451,22 @@ export function mountLifecycleView(
       return;
     }
     tabsRow.hidden = false;
-    for (const spec of meta.tabs) {
+    const buttons: HTMLButtonElement[] = [];
+    meta.tabs.forEach((spec, idx) => {
+      const isSelected = activeTab === spec.id;
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.id = `eye-tab-${chamber}-${spec.id}`;
       btn.className = 'eye-seg-tab';
       btn.textContent = spec.label;
-      btn.dataset['active'] = activeTab === spec.id ? 'true' : 'false';
+      btn.dataset['active'] = isSelected ? 'true' : 'false';
       btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', activeTab === spec.id ? 'true' : 'false');
+      btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      btn.setAttribute('aria-controls', panelId);
+      btn.tabIndex = isSelected ? 0 : -1;
+      if (isSelected) {
+        body.setAttribute('aria-labelledby', btn.id);
+      }
       btn.addEventListener('click', () => {
         triggerHaptic('tap');
         pulseTransmit();
@@ -431,8 +474,26 @@ export function mountLifecycleView(
         lastError = null;
         render();
       });
+      btn.addEventListener('keydown', (ev: KeyboardEvent) => {
+        let nextIdx = -1;
+        if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % meta.tabs.length;
+        else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + meta.tabs.length) % meta.tabs.length;
+        else if (ev.key === 'Home') nextIdx = 0;
+        else if (ev.key === 'End') nextIdx = meta.tabs.length - 1;
+        if (nextIdx < 0) return;
+        ev.preventDefault();
+        const nextSpec = meta.tabs[nextIdx];
+        if (!nextSpec) return;
+        activeTab = nextSpec.id;
+        lastError = null;
+        render();
+        const nextBtn = tabsRow.querySelector<HTMLButtonElement>(`#eye-tab-${chamber}-${nextSpec.id}`);
+        nextBtn?.focus();
+      });
+      buttons.push(btn);
       tabsRow.appendChild(btn);
-    }
+    });
+    void buttons;
   };
 
   const renderFeedback = (): void => {
@@ -613,6 +674,9 @@ export function mountLifecycleView(
                     const res = await session.acknowledgeNextBlindGate();
                     lastError = null;
                     lastNotice = `Seal ${step.step_index} acknowledged (${res.receiptId}).`;
+                    triggerHaptic('portal');
+                    callbacks.onWireBurst?.('bridge');
+                    playSealTone(Boolean(options?.getRuntimeMeta?.().audioCues));
                     callbacks.onStateChanged(res.unlocked ? LADDER_BLIND_COPY.gates_unlocked : 'Seal recorded.');
                   } catch (err) {
                     lastError = err instanceof Error ? err.message : String(err);
@@ -898,7 +962,7 @@ export function mountLifecycleView(
     );
 
     // Saved Episode Checkpoints tied along a glowing white vertical thread
-    const cpGroup = mkGroup(`SAVED CHECKPOINTS // ${session.snapshots.length} LEDGER POINTS`);
+    const cpGroup = mkGroup(`SAVED CHECKPOINTS // ${formatCount(session.snapshots.length)} LEDGER POINTS`);
     const thread = document.createElement('div');
     thread.className = 'eye-thread-list';
     const line = document.createElement('span');
@@ -926,7 +990,7 @@ export function mountLifecycleView(
         t.textContent = s.snapshot_id;
         const sub = document.createElement('span');
         sub.className = 'eye-row-sub';
-        sub.textContent = `TURN ${s.turn} // ${s.saved_at.slice(11, 19)}`;
+        sub.textContent = `TURN ${formatCount(s.turn)} // ${formatRelativeTime(s.saved_at)}`;
         info.append(t, sub);
         const tag = document.createElement('span');
         tag.className = 'eye-row-sub';
@@ -1073,6 +1137,56 @@ export function mountLifecycleView(
     );
     displayGroup.box.appendChild(scaleRow);
 
+    // Phase 1.6 Reading & Feedback preferences (approved veto items: all safe defaults)
+    displayGroup.box.append(
+      makeSwitchRow(
+        'Serif prose (PLAY)',
+        rm?.playSerif ? 'SOURCE SERIF 4 ACTIVE' : 'SANS DEFAULT (OFF)',
+        Boolean(rm?.playSerif),
+        () => {
+          callbacks.onTogglePlaySerif?.();
+          render();
+        },
+      ),
+      makeSwitchRow(
+        'Audio cues',
+        rm?.audioCues ? 'SUBTLE SEAL TONE ON' : 'SILENT DEFAULT (OFF)',
+        Boolean(rm?.audioCues),
+        () => {
+          callbacks.onToggleAudioCues?.();
+          render();
+        },
+      ),
+    );
+
+    const lumVal = Math.max(72, Math.min(100, rm?.inkLuminance ?? 90));
+    const lumRow = document.createElement('label');
+    lumRow.className = 'eye-range-row';
+    const lumMeta = document.createElement('div');
+    lumMeta.className = 'eye-row-meta';
+    const lumTitle = document.createElement('span');
+    lumTitle.className = 'eye-row-title';
+    lumTitle.textContent = 'Ink luminance';
+    const lumSub = document.createElement('span');
+    lumSub.className = 'eye-row-sub';
+    lumSub.textContent = `${lumVal}% // PAPER-WHITE FLOOR >= 4.5:1`;
+    lumMeta.append(lumTitle, lumSub);
+    const lumSlider = document.createElement('input');
+    lumSlider.type = 'range';
+    lumSlider.className = 'eye-range';
+    lumSlider.min = '72';
+    lumSlider.max = '100';
+    lumSlider.step = '1';
+    lumSlider.value = String(lumVal);
+    lumSlider.setAttribute('aria-label', 'Ink luminance percentage');
+    lumSlider.addEventListener('input', () => {
+      const next = Number(lumSlider.value);
+      lumSub.textContent = `${next}% // PAPER-WHITE FLOOR >= 4.5:1`;
+      callbacks.onSetInkLuminance?.(next);
+    });
+    lumRow.append(lumMeta, lumSlider);
+    displayGroup.box.appendChild(lumRow);
+
     const harnessGroup = mkGroup('HARNESS & PREVIEW');
     harnessGroup.box.append(
       makeSwitchRow(
@@ -1147,9 +1261,16 @@ export function mountLifecycleView(
       : data.capabilities.recommended_renderer;
     const grid = mkStatGrid([
       ['RENDERER', rendererLabel, true],
-      ['SUBMIT / RAF', rm ? `${rm.avgFrameMs}ms / ${rm.avgRafMs ?? 0}ms (${rm.framesRendered}f)` : 'pending'],
+      [
+        'SUBMIT / RAF',
+        rm ? `${rm.avgFrameMs}ms / ${rm.avgRafMs ?? 0}ms (${formatCount(rm.framesRendered)}f)` : 'pending',
+      ],
       ['WEBGL2 / 2D', `${data.capabilities.webgl2} / ${data.capabilities.canvas2d}`],
       ['VECTOR STORE', rm?.vectorBackend ?? session.storeBundle.vector_backend],
+      ['DPR SCALE', `${(rm?.dprScale ?? 1).toFixed(2)}x`],
+      ['BATTERY', rm?.batterySave ? 'save (<25%)' : 'nominal'],
+      ['REFRACTION', rm?.refractionTier ?? 'frosted_baseline'],
+      ['WAKELOCK', rm?.wakeLockSupported ? 'supported' : 'unavailable'],
     ]);
 
     const fallbackLine =
@@ -1172,35 +1293,56 @@ export function mountLifecycleView(
     renderFeedback();
   };
 
+  let skeletonTimer: number | null = null;
+
   const render = (): void => {
+    if (skeletonTimer !== null) {
+      globalThis.clearTimeout(skeletonTimer);
+      skeletonTimer = null;
+    }
     cleanupGallery?.();
     cleanupGallery = null;
     renderTabs();
     body.innerHTML = '';
 
-    if (activeTab === 'gallery') {
-      cleanupGallery = renderWorldsGallery(body, sheet, scroller, session, {
-        workbenchActive: Boolean(options?.getRuntimeMeta?.().workbenchActive),
-        onSelectWorld: (card: WorldCardEntry) => {
-          callbacks.onOpenPlayWorld?.(card.id, card.title);
-        },
-        onSceneBgChanged: (worldId, url) => {
-          callbacks.onSceneBgChanged?.(worldId, url);
-        },
-        onOpenTimeline: () => {
-          activeTab = 'timeline';
-          render();
-        },
-      });
-    } else if (activeTab === 'probe') renderProbeTab();
-    else if (activeTab === 'ladder_blind') renderLadderBlindTab();
-    else if (activeTab === 'characters') renderCharactersTab();
-    else if (activeTab === 'world_state') renderWorldStateTab();
-    else if (activeTab === 'memory') renderMemoryTab();
-    else if (activeTab === 'suggestion_box') renderSuggestionBoxTab();
-    else if (activeTab === 'timeline') renderTimelineTab();
-    else if (activeTab === 'settings') renderSettingsTab();
-    else renderHardwareTab();
+    const mountActiveTab = (): void => {
+      body.innerHTML = '';
+      if (activeTab === 'gallery') {
+        cleanupGallery = renderWorldsGallery(body, sheet, scroller, session, {
+          workbenchActive: Boolean(options?.getRuntimeMeta?.().workbenchActive),
+          onSelectWorld: (card: WorldCardEntry) => {
+            callbacks.onOpenPlayWorld?.(card.id, card.title);
+          },
+          onSceneBgChanged: (worldId, url) => {
+            callbacks.onSceneBgChanged?.(worldId, url);
+          },
+          onOpenTimeline: () => {
+            activeTab = 'timeline';
+            render();
+          },
+        });
+      } else if (activeTab === 'probe') renderProbeTab();
+      else if (activeTab === 'ladder_blind') renderLadderBlindTab();
+      else if (activeTab === 'characters') renderCharactersTab();
+      else if (activeTab === 'world_state') renderWorldStateTab();
+      else if (activeTab === 'memory') renderMemoryTab();
+      else if (activeTab === 'suggestion_box') renderSuggestionBoxTab();
+      else if (activeTab === 'timeline') renderTimelineTab();
+      else if (activeTab === 'settings') renderSettingsTab();
+      else renderHardwareTab();
+    };
+
+    const reduced = callbacks.isReducedMotion?.() ?? false;
+    if (activeTab === 'gallery' && !reduced) {
+      // Zero-CLS fixed-height skeleton shimmer -> crossfade into gallery.
+      body.append(createSkeletonCard('card'));
+      skeletonTimer = globalThis.setTimeout(() => {
+        skeletonTimer = null;
+        mountActiveTab();
+      }, 90);
+    } else {
+      mountActiveTab();
+    }
   };
 
   render();
@@ -1215,7 +1357,9 @@ export function mountLifecycleView(
       render();
     },
     dispose(): void {
+      if (skeletonTimer !== null) globalThis.clearTimeout(skeletonTimer);
       cleanupGallery?.();
+      detachTabSwipe();
       detachCurve();
       anim.cancel();
       panel.remove();

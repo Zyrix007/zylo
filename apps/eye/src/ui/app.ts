@@ -8,7 +8,7 @@
 import { createBaseMap, resolveRulesetManifest, appendOverlayEntry, createCurrentReport } from 'zylo-core';
 import { attachVisualViewportInset, probeEyeHardware } from '../adapters/hardware.js';
 import { EyeSession, type EyeSurfaceId } from '../adapters/engine-session.js';
-import { attachEyeGestures } from '../gestures/gestures.js';
+import { attachEyeGestures, attachNavigationBack, pushSurfaceState } from '../gestures/gestures.js';
 import { animateSpringEntrance, runViewTransition, triggerHaptic } from '../gestures/springs.js';
 import { EyeApertureController, EyeSvgController } from '../graphics/eye-svg.js';
 import { EyeFallbackController } from '../graphics/fallback-controller.js';
@@ -17,6 +17,7 @@ import {
   getChamberForNodeId,
   type EyeChamberId,
 } from '../graphics/topology.js';
+import { showUndoToast } from './feedback.js';
 import {
   mountCommandPalette,
   mountVoidNodeLayer,
@@ -25,12 +26,14 @@ import {
   type CommandPaletteAction,
   type VoidNodeLayerController,
 } from './hub.js';
+import { initLiquidGlassRefraction } from './liquid-glass.js';
 import { mountLifecycleView, type LifecyclePanelController, type LifecycleTabId } from './lifecycle.js';
 import { getMediaState, getSceneBackground } from './media-slots.js';
 import { LIFECYCLE_COPY, WORKSHOP_BRIDGE_QUIP_POOL } from './observer-copy-b.js';
 import { OBSERVER_CORE_LINES } from './observer-copy.js';
 import { mountOnboardingView } from './onboarding.js';
 import { mountPlayView, type ChronicleEntryInput, type PlayViewController } from './play.js';
+import { applyBlueNoiseDither } from './text-format.js';
 import { buildBlackoutKnotsMarkup } from './vines.js';
 
 const WORKBENCH_CHRONICLE_ENTRIES: readonly ChronicleEntryInput[] = Object.freeze([
@@ -198,6 +201,39 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
   let controller: EyeFallbackController | null = null;
   let apertureCtrl: EyeApertureController | null = null;
 
+  const PREF_KEY = 'zylo.eye.p16_prefs.v1';
+  const loadPrefs = (): { playSerif: boolean; inkLuminance: number; audioCues: boolean } => {
+    try {
+      const raw = globalThis.localStorage?.getItem(PREF_KEY);
+      if (!raw) return { playSerif: false, inkLuminance: 90, audioCues: false };
+      const parsed = JSON.parse(raw) as Partial<{ playSerif: boolean; inkLuminance: number; audioCues: boolean }>;
+      const lum = Number(parsed.inkLuminance);
+      return {
+        playSerif: Boolean(parsed.playSerif),
+        inkLuminance: Number.isFinite(lum) ? Math.max(72, Math.min(100, Math.round(lum))) : 90,
+        audioCues: Boolean(parsed.audioCues),
+      };
+    } catch {
+      return { playSerif: false, inkLuminance: 90, audioCues: false };
+    }
+  };
+  const prefs = loadPrefs();
+  const savePrefs = (): void => {
+    try {
+      globalThis.localStorage?.setItem(PREF_KEY, JSON.stringify(prefs));
+    } catch {
+      // Ignore storage quota / privacy blocks.
+    }
+  };
+
+  applyBlueNoiseDither(rootEl);
+  rootEl.dataset['playSerif'] = prefs.playSerif ? 'true' : 'false';
+  rootEl.style.setProperty('--eye-ink-lum', `${prefs.inkLuminance}%`);
+  const glassHandle = initLiquidGlassRefraction(rootEl);
+  const wakeLockSupported =
+    typeof globalThis.navigator !== 'undefined' &&
+    Boolean((globalThis.navigator as Navigator & { wakeLock?: unknown }).wakeLock);
+
   const eyeSvg = emblemEl
     ? new EyeSvgController(emblemEl, {
         state: reducedMotion ? 'paused' : 'idle',
@@ -253,6 +289,8 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     rootEl.dataset['surface'] = activeSurface;
     rootEl.dataset['chamber'] = activeChamber;
     rootEl.dataset['reducedMotion'] = reducedMotion ? 'true' : 'false';
+    rootEl.dataset['playSerif'] = prefs.playSerif ? 'true' : 'false';
+    rootEl.style.setProperty('--eye-ink-lum', `${prefs.inkLuminance}%`);
     if (controller) {
       rootEl.dataset['renderer'] = controller.mode;
       rootEl.dataset['lowPower'] = controller.currentState.lowPower ? 'true' : 'false';
@@ -352,6 +390,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     activeWorldTitle = worldTitle;
     activeSurface = 'play';
     activeChamber = 'play';
+    pushSurfaceState('play');
     clearOverlay();
     updateGpuThrottle();
 
@@ -365,6 +404,10 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
       characterTitle: activeChar?.name ?? activeWorldTitle ?? getMediaState().characterName,
       isReducedMotion: () => reducedMotion,
       onSceneBgChanged: () => syncSceneBackdrop(),
+      onWireBurst: (originId) => controller?.fireSignalBurst(originId ?? 'hub'),
+      onUndoNotify: (msg, onUndo) => {
+        showUndoToast(toastRail, msg, { onUndo, reducedMotion });
+      },
       onBranchTurn: () => {
         try {
           const id = `fork_${session!.forks.length + 1}`;
@@ -512,6 +555,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     if (!overlaySlot || !session) return;
     activeSurface = 'lifecycle';
     activeChamber = chamber;
+    pushSurfaceState(`chamber:${chamber}`);
     clearOverlay();
     updateGpuThrottle();
 
@@ -527,6 +571,23 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
         onSceneBgChanged: () => syncSceneBackdrop(),
         onPreviewBlackout: () => setBlackoutPulse(true, { allowAbort: false, autoCloseMs: 2200 }),
         onOpenSaveExitRitual: () => openSaveExitRitual(),
+        onWireBurst: (originId) => controller?.fireSignalBurst(originId ?? 'hub'),
+        onTogglePlaySerif: () => {
+          prefs.playSerif = !prefs.playSerif;
+          savePrefs();
+          setStatus(`Serif prose: ${prefs.playSerif ? 'on' : 'off'}.`, true);
+          syncRootAttrs();
+        },
+        onSetInkLuminance: (lum) => {
+          prefs.inkLuminance = Math.max(72, Math.min(100, Math.round(lum)));
+          savePrefs();
+          rootEl.style.setProperty('--eye-ink-lum', `${prefs.inkLuminance}%`);
+        },
+        onToggleAudioCues: () => {
+          prefs.audioCues = !prefs.audioCues;
+          savePrefs();
+          setStatus(`Audio cues: ${prefs.audioCues ? 'on' : 'off'}.`, true);
+        },
         isReducedMotion: () => reducedMotion,
         onTogglePlainText: () => {
           if (!controller) return;
@@ -572,6 +633,7 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
         onSaveSnapshot: () => {
           if (!session) return;
           const snap = session.saveSnapshot();
+          controller?.fireSignalBurst('replay');
           setStatus(`${LIFECYCLE_COPY.save_exit_line_1} (${snap.snapshot_id})`, true);
           syncRootAttrs();
         },
@@ -606,6 +668,13 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
           avgFrameMs: controller?.frameStats.avgFrameMs ?? 0,
           avgRafMs: controller?.frameStats.avgRafMs ?? 0,
           framesRendered: controller?.frameStats.frames ?? 0,
+          dprScale: controller?.frameStats.dprScale ?? 1,
+          batterySave: controller?.frameStats.batterySave ?? false,
+          refractionTier: glassHandle.tier,
+          wakeLockSupported,
+          playSerif: prefs.playSerif,
+          inkLuminance: prefs.inkLuminance,
+          audioCues: prefs.audioCues,
           vectorBackend: session?.storeBundle.vector_backend ?? 'memory',
           fallbackErrors: controller?.fallbackDiagnostics.errors ?? [],
           contextLostReason: controller?.fallbackDiagnostics.contextLostReason ?? null,
@@ -834,6 +903,22 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     },
   });
 
+  const detachNavBack = attachNavigationBack(() => {
+    if (blackoutActive) {
+      setBlackoutPulse(false);
+      return true;
+    }
+    if (unmountPalette) {
+      closePalette();
+      return true;
+    }
+    if (activeSurface === 'play' || activeSurface === 'lifecycle') {
+      blinkHome();
+      return true;
+    }
+    return false;
+  });
+
   const onHomeClick = (): void => {
     if (activeSurface !== 'onboarding') blinkHome();
   };
@@ -876,8 +961,10 @@ export function mountEyeApp(rootEl: HTMLElement): () => void {
     homeTrigger?.removeEventListener('click', onHomeClick);
     cmdTrigger?.removeEventListener('click', onCmdClick);
     blackoutAbort?.removeEventListener('click', onBlackoutAbort);
+    detachNavBack();
     detachGestures();
     clearOverlay();
+    glassHandle.dispose();
     voidNodesCtrl?.dispose();
     apertureCtrl?.dispose();
     controller?.dispose();

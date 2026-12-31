@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#000000" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; img-src 'self' data: blob:;"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; font-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; img-src 'self' data: blob:;"
     />
     <title>Zylo — The Eye</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Cpath d='M3 16 Q16 5 29 16 Q16 27 3 16 Z' fill='none' stroke='%23e5e7eb' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%2300e5ff'/%3E%3C/svg%3E" />
@@ -72,8 +72,9 @@
         </button>
       </header>
 
-      <!-- Auto-dismissing Observer telemetry rail -->
-      <div id="eye-toast-rail" class="eye-toast-rail" role="status" aria-live="polite"></div>
+      <!-- Top-layer manual popover toast queue + ariaNotify polite fallback -->
+      <div id="eye-toast-rail" class="eye-toast-rail" role="region" aria-label="Notifications"></div>
+      <div id="eye-live-fallback" class="eye-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
       <!-- Active Liquid Glass sheet / onboarding / chronicle / Worlds gallery overlay -->
       <div id="eye-overlay-slot" class="eye-overlay-slot">

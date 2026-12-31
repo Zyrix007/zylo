@@ -149,7 +149,13 @@ export function animateSpringEntrance(
 export function runViewTransition(update: () => void, reducedMotion?: boolean): Promise<void> {
   const reduced = reducedMotion ?? prefersReducedMotion();
   const doc = globalThis.document as
-    | (Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } })
+    | (Document & {
+        startViewTransition?: (cb: () => void) => {
+          finished: Promise<void>;
+          ready?: Promise<void>;
+          updateCallbackDone?: Promise<void>;
+        };
+      })
     | undefined;
   if (reduced || !doc || typeof doc.startViewTransition !== 'function') {
     update();
@@ -157,6 +163,8 @@ export function runViewTransition(update: () => void, reducedMotion?: boolean): 
   }
   try {
     const tx = doc.startViewTransition(update);
+    tx.ready?.catch(() => undefined);
+    tx.updateCallbackDone?.catch(() => undefined);
     return tx.finished.catch(() => undefined);
   } catch {
     update();
@@ -189,6 +197,114 @@ export function smoothScrollTo(el: HTMLElement, top: number, reducedMotion?: boo
     el.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
   } else {
     el.scrollTop = top;
+  }
+}
+
+export interface RetargetableSpring {
+  readonly state: SpringState;
+  readonly target: number;
+  setTarget(nextTarget: number): void;
+  step(dtSec: number): SpringState;
+  isSettled(epsilon?: number): boolean;
+  snap(value: number): void;
+}
+
+/**
+ * Velocity-preserving spring controller: calling `setTarget()` mid-flight retains current
+ * velocity so interactive retargeting stays continuous (clean-room Euler math).
+ */
+export function createRetargetableSpring(
+  config: SpringConfig = EYE_SPRINGS.reticle,
+  initialValue = 0,
+): RetargetableSpring {
+  let state: SpringState = { value: initialValue, velocity: 0 };
+  let target = initialValue;
+  return {
+    get state(): SpringState {
+      return state;
+    },
+    get target(): number {
+      return target;
+    },
+    setTarget(nextTarget: number): void {
+      target = nextTarget;
+    },
+    step(dtSec: number): SpringState {
+      state = stepSpring(state, target, config, dtSec);
+      return state;
+    },
+    isSettled(epsilon = 0.0015): boolean {
+      return isSpringSettled(state, target, epsilon);
+    },
+    snap(value: number): void {
+      target = value;
+      state = { value, velocity: 0 };
+    },
+  };
+}
+
+/**
+ * Euclidean distance-based spatial stagger delay (`0..maxMs`, capped at 140ms).
+ */
+export function computeSpatialStaggerMs(
+  origin: { readonly x: number; readonly y: number },
+  point: { readonly x: number; readonly y: number },
+  maxMs = 140,
+  maxDistPx = 560,
+): number {
+  const dist = Math.hypot(point.x - origin.x, point.y - origin.y);
+  const ratio = Math.max(0, Math.min(1, dist / Math.max(1, maxDistPx)));
+  return Math.round(ratio * maxMs);
+}
+
+/**
+ * Hand-written FLIP (First, Last, Invert, Play) transition for pill/card/tab reflow (`ac_10`).
+ * Uses WAAPI compositor transforms only; no-ops cleanly under reduced motion.
+ */
+export function animateFlip(
+  getElements: () => ReadonlyArray<HTMLElement>,
+  mutate: () => void,
+  opts?: { readonly durationMs?: number; readonly reducedMotion?: boolean },
+): void {
+  const reduced = opts?.reducedMotion ?? prefersReducedMotion();
+  if (reduced) {
+    mutate();
+    return;
+  }
+  const firstRects = new Map<string, DOMRect>();
+  for (const el of getElements()) {
+    const key = el.dataset['flipKey'] ?? el.dataset['worldId'] ?? el.id;
+    if (key && typeof el.getBoundingClientRect === 'function') {
+      firstRects.set(key, el.getBoundingClientRect());
+    }
+  }
+  mutate();
+  const durationMs = opts?.durationMs ?? 240;
+  for (const el of getElements()) {
+    if (typeof el.animate !== 'function') continue;
+    const key = el.dataset['flipKey'] ?? el.dataset['worldId'] ?? el.id;
+    const first = key ? firstRects.get(key) : undefined;
+    if (!first) {
+      el.animate([{ opacity: 0.35 }, { opacity: 1 }], {
+        duration: Math.round(durationMs * 0.65),
+        easing: 'ease-out',
+      });
+      continue;
+    }
+    const last = el.getBoundingClientRect();
+    const dx = first.left - last.left;
+    const dy = first.top - last.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+    el.animate(
+      [
+        { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)` },
+        { transform: 'translate3d(0, 0, 0)' },
+      ],
+      {
+        duration: durationMs,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      },
+    );
   }
 }
 

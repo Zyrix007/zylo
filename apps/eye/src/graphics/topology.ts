@@ -134,6 +134,12 @@ export interface EyeRenderState {
   /** Staggered cyan synaptic wave pulse [-1 = inactive, 0..2.2 = firing outward]. */
   readonly waveProgress?: number;
   readonly waveOriginId?: string | null;
+  /** Adaptive resolution scale multiplier (total DPR clamped 0.75..2.0). */
+  readonly dprScale?: number;
+  /** Battery-aware quality throttle flag (disables bloom & caps FPS). */
+  readonly batterySave?: boolean;
+  /** Action->wire burst energy [0..1] triggered on save/fork/seal actions. */
+  readonly signalBurst?: number;
   readonly statusLine: string;
   readonly zoom: ZoomState;
 }

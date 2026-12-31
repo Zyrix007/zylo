@@ -233,17 +233,48 @@ uniform float u_bloomStrength;
 uniform float u_opacity;
 uniform float u_vignetteStrength;
 uniform float u_time;
+uniform vec2 u_resolution;
+uniform float u_refractStrength;
 in vec2 v_uv;
 out vec4 outColor;
 
-float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+// Clean-room interleaved gradient noise dither to prevent AMOLED dark-gradient banding.
+float ignDither(vec2 px) {
+  return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
+}
+
+// Clean-room superellipse (squircle) SDF for Tier-1 optical lens refraction.
+float sdSquircle(vec2 p, vec2 b, float power) {
+  vec2 q = abs(p) / max(b, vec2(0.0001));
+  return pow(pow(q.x, power) + pow(q.y, power), 1.0 / power) - 1.0;
 }
 
 void main() {
-  vec3 scene = texture(u_scene, v_uv).rgb;
-  vec3 bloom = texture(u_bloom, v_uv).rgb;
+  vec2 sampleUv = v_uv;
+  float fresnelRim = 0.0;
+
+  if (u_refractStrength > 0.001) {
+    float aspect = u_resolution.x / max(1.0, u_resolution.y);
+    vec2 centered = (v_uv - vec2(0.5)) * vec2(aspect, 1.0);
+    vec2 bounds = vec2(aspect * 0.48, 0.48);
+    float d = sdSquircle(centered, bounds, 4.0);
+    vec2 eps = vec2(0.008, 0.0);
+    vec2 grad = vec2(
+      sdSquircle(centered + eps.xy, bounds, 4.0) - sdSquircle(centered - eps.xy, bounds, 4.0),
+      sdSquircle(centered + eps.yx, bounds, 4.0) - sdSquircle(centered - eps.yx, bounds, 4.0)
+    );
+    float glLen = max(0.0001, length(grad));
+    vec2 normal = grad / glLen;
+    float edgeBand = smoothstep(-0.32, 0.04, d) * (1.0 - smoothstep(0.04, 0.14, d));
+    sampleUv = clamp(v_uv - normal * (edgeBand * u_refractStrength), vec2(0.0), vec2(1.0));
+    fresnelRim = edgeBand * 0.045;
+  }
+
+  vec3 scene = texture(u_scene, sampleUv).rgb;
+  vec3 bloom = texture(u_bloom, sampleUv).rgb;
   vec3 col = scene + bloom * u_bloomStrength;
+  // Whisper-quiet neutral Fresnel highlight along the optical squircle rim.
+  col += vec3(0.88, 0.94, 1.0) * fresnelRim;
 
   // Airy void vignette preserving subtle depth haze in the center & pure #000000 AMOLED periphery.
   vec2 p = (v_uv - vec2(0.5, 0.5)) * vec2(1.1, 1.32);
@@ -252,8 +283,8 @@ void main() {
   col *= vig;
 
   float lum = max(col.r, max(col.g, col.b));
-  if (lum > 0.01) {
-    float g = (hash(gl_FragCoord.xy + fract(u_time * 0.25)) - 0.5) * 0.01;
+  if (lum > 0.004) {
+    float g = (ignDither(gl_FragCoord.xy + fract(u_time * 0.37) * 17.0) - 0.5) * 0.008;
     col = max(vec3(0.0), col + g);
   }
 

@@ -27,6 +27,7 @@ import {
   setSceneBackground,
 } from './media-slots.js';
 import { A11Y_COPY, LIFECYCLE_COPY } from './observer-copy-b.js';
+import { smartPunctuation } from './text-format.js';
 
 export function formatHonestStreamStatus(ev: StreamStateEvent | null): string {
   if (!ev || ev.phase === 'idle') return 'state=idle';
@@ -78,6 +79,8 @@ export interface PlayViewCallbacks {
   readonly onBlinkHome?: () => void;
   readonly onBranchTurn?: () => void;
   readonly onSceneBgChanged?: (worldId: string, dataUrl: string | null) => void;
+  readonly onWireBurst?: (originId?: string) => void;
+  readonly onUndoNotify?: (message: string, onUndo: () => void) => void;
   readonly worldId?: string;
   readonly episodeLabel?: string;
   readonly characterTitle?: string;
@@ -168,7 +171,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   backBtn.type = 'button';
   backBtn.className = 'eye-back-btn liquid-glass';
   backBtn.setAttribute('aria-label', 'Back to neural hub');
-  backBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Back</span>`;
+  backBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Back</span>`;
   backBtn.addEventListener('click', () => {
     triggerHaptic('blink');
     callbacks.onBlinkHome?.();
@@ -261,6 +264,10 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   // Scrollable reading stream with vertical left connected spine & Zylo Eye-lens edge roll-off
   const scrollArea = document.createElement('div');
   scrollArea.className = 'eye-play-scroll eye-scroller scroll-edge-rolloff';
+  const progressRail = document.createElement('div');
+  progressRail.className = 'eye-scroll-progress';
+  progressRail.setAttribute('aria-hidden', 'true');
+  scrollArea.appendChild(progressRail);
 
   const outer = document.createElement('div');
   outer.className = 'eye-chronicle-outer';
@@ -286,6 +293,42 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
 
   const storedEntries: ChronicleEntryInput[] = [];
   let lastPromptText = 'Continue active scene.';
+  let liveRawText = '';
+  let inkWordCount = 0;
+
+  // Screen Wake Lock while reading PLAY & document visible (ac_3).
+  let wakeSentinel: { release: () => Promise<void> } | null = null;
+  const releaseWakeLock = (): void => {
+    if (wakeSentinel) {
+      const s = wakeSentinel;
+      wakeSentinel = null;
+      void s.release().catch(() => undefined);
+    }
+  };
+  const acquireWakeLock = (): void => {
+    const nav = globalThis.navigator as
+      | (Navigator & {
+          wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+        })
+      | undefined;
+    if (!nav?.wakeLock || typeof nav.wakeLock.request !== 'function') return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (wakeSentinel) return;
+    void nav.wakeLock
+      .request('screen')
+      .then((s) => {
+        wakeSentinel = s;
+      })
+      .catch(() => undefined);
+  };
+  const onVisWake = (): void => {
+    if (typeof document !== 'undefined' && document.hidden) releaseWakeLock();
+    else acquireWakeLock();
+  };
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisWake);
+  }
+  acquireWakeLock();
 
   const refreshAllAvatars = (): void => {
     renderEntries();
@@ -347,7 +390,8 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
       : isSystem
         ? 'eye-muted'
         : 'eye-chronicle-prose';
-    body.textContent = entry.body;
+    // Apply smart typography ONLY to rendered narration prose (never player input or JSON/code).
+    body.textContent = !isInput && !isSystem ? smartPunctuation(entry.body) : entry.body;
 
     content.append(metaRow, body);
 
@@ -362,15 +406,21 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
         callbacks.onDispatch(lastPromptText);
       });
       const actEdit = makeChipBtn('Edit', () => {
+        const prevText = entry.body;
         const editor = document.createElement('textarea');
         editor.className = 'eye-inline-editor';
-        editor.value = body.textContent ?? '';
+        editor.value = prevText;
         editor.rows = 3;
         const saveEdit = makeChipBtn('Apply', () => {
-          body.textContent = editor.value;
+          const nextRaw = editor.value;
+          body.textContent = smartPunctuation(nextRaw);
           editor.remove();
           saveEdit.remove();
           body.hidden = false;
+          callbacks.onWireBurst?.('hub');
+          callbacks.onUndoNotify?.('Turn updated.', () => {
+            body.textContent = smartPunctuation(prevText);
+          });
         });
         body.hidden = true;
         content.insertBefore(editor, inlineActions);
@@ -378,6 +428,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
         editor.focus();
       });
       const actBranch = makeChipBtn('Branch', () => {
+        callbacks.onWireBurst?.('worlds');
         callbacks.onBranchTurn?.();
       });
       inlineActions.append(actContinue, actReroll, actEdit, actBranch);
@@ -461,6 +512,9 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   composer.className = 'eye-composer';
   composer.rows = 1;
   composer.placeholder = 'Message or action...';
+  composer.setAttribute('enterkeyhint', 'send');
+  composer.setAttribute('inputmode', 'text');
+  composer.setAttribute('autocapitalize', 'sentences');
   composer.setAttribute('aria-label', LIFECYCLE_COPY.play_composer_label);
 
   const submitCurrent = (): void => {
@@ -492,7 +546,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   btnSend.type = 'button';
   btnSend.className = 'eye-send-btn liquid-glass';
   btnSend.setAttribute('aria-label', LIFECYCLE_COPY.play_send);
-  btnSend.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
+  btnSend.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
   btnSend.addEventListener('click', () => {
     triggerHaptic('tap');
     submitCurrent();
@@ -508,7 +562,7 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'eye-dock-btn';
-    b.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${iconPath}</svg><span>${label}</span>`;
+    b.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${iconPath}</svg><span>${label}</span>`;
     if (fn) {
       b.addEventListener('click', () => {
         triggerHaptic('tap');
@@ -520,7 +574,10 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
     return b;
   };
 
-  const dockSave = mkDockBtn('Save', '<path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/>', callbacks.onSave);
+  const dockSave = mkDockBtn('Save', '<path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/>', () => {
+    callbacks.onWireBurst?.('replay');
+    callbacks.onSave?.();
+  });
   const dockRollback = mkDockBtn('Rollback', '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 00-15-6.7L3 13"/>', callbacks.onRollback);
   const dockModel = mkDockBtn('Model', '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/>', callbacks.onOpenModel);
   const dockClose = mkDockBtn('Close', '<path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M1 1l22 22"/>', callbacks.onCloseEpisode);
@@ -540,6 +597,8 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
   return {
     setLogText(text: string): void {
       liveStreamWrap.hidden = true;
+      liveRawText = '';
+      inkWordCount = 0;
       liveBody.textContent = '';
       storedEntries.push({ meta: 'TURN // ACCEPTED', body: text, kind: 'narration', accent: true });
       renderEntries();
@@ -551,7 +610,27 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
         renderEntries();
       } else {
         liveStreamWrap.hidden = false;
-        liveBody.textContent = `${liveBody.textContent}${line}`;
+        liveRawText += line;
+        const reduced = callbacks.isReducedMotion?.() ?? false;
+        if (reduced) {
+          liveBody.textContent = smartPunctuation(liveRawText);
+        } else {
+          // Word-fade ink-settle (~120ms fade, 20ms stagger capped at 160ms).
+          const parts = smartPunctuation(line).split(/(\s+)/);
+          for (const part of parts) {
+            if (!part) continue;
+            if (/^\s+$/.test(part)) {
+              liveBody.appendChild(document.createTextNode(part));
+            } else {
+              const span = document.createElement('span');
+              span.className = 'eye-ink-word';
+              span.style.animationDelay = `${Math.min(160, (inkWordCount % 8) * 20)}ms`;
+              span.textContent = part;
+              liveBody.appendChild(span);
+              inkWordCount += 1;
+            }
+          }
+        }
       }
       smoothScrollTo(scrollArea, scrollArea.scrollHeight);
     },
@@ -622,6 +701,10 @@ export function mountPlayView(host: HTMLElement, callbacks: PlayViewCallbacks): 
       if (refused) banner.textContent = A11Y_COPY.refusal_banner;
     },
     dispose(): void {
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVisWake);
+      }
+      releaseWakeLock();
       detachCurve();
       anim.cancel();
       panel.remove();

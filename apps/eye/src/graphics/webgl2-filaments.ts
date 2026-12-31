@@ -512,6 +512,8 @@ export function createWebgl2Renderer(
         gl.uniform1f(gl.getUniformLocation(compProg, 'u_opacity'), 1.0);
         gl.uniform1f(gl.getUniformLocation(compProg, 'u_vignetteStrength'), 0.0);
         gl.uniform1f(gl.getUniformLocation(compProg, 'u_time'), 0.0);
+        gl.uniform2f(gl.getUniformLocation(compProg, 'u_resolution'), 64.0, 64.0);
+        gl.uniform1f(gl.getUniformLocation(compProg, 'u_refractStrength'), 0.0);
         gl.bindVertexArray(quadVao);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
         unbindTextureUnits(gl);
@@ -592,6 +594,8 @@ export function createWebgl2Renderer(
     opacity: gl.getUniformLocation(compProg, 'u_opacity'),
     vignetteStrength: gl.getUniformLocation(compProg, 'u_vignetteStrength'),
     time: gl.getUniformLocation(compProg, 'u_time'),
+    resolution: gl.getUniformLocation(compProg, 'u_resolution'),
+    refractStrength: gl.getUniformLocation(compProg, 'u_refractStrength'),
   };
 
   let sceneFbo: RenderTarget | null = null;
@@ -769,7 +773,8 @@ export function createWebgl2Renderer(
       const rect = host.getBoundingClientRect();
       const width = Math.max(120, Math.round(rect.width || host.clientWidth || 640));
       const height = Math.max(120, Math.round(rect.height || host.clientHeight || 400));
-      const dpr = state.lowPower ? 1 : Math.min(1.6, globalThis.devicePixelRatio || 1);
+      const baseDpr = state.lowPower ? 1 : Math.min(2.0, globalThis.devicePixelRatio || 1);
+      const dpr = Math.max(0.75, Math.min(2.0, baseDpr * (state.dprScale ?? 1.0)));
       const cw = Math.round(width * dpr);
       const ch = Math.round(height * dpr);
       if (canvas.width !== cw || canvas.height !== ch) {
@@ -790,12 +795,14 @@ export function createWebgl2Renderer(
       const aperture = state.apertureOpen ?? 1;
       const presence = state.presenceOpacity ?? (state.lowPower ? 0.1 : 0.9);
       const effectiveOpacity = Math.max(0.08, Math.min(1, presence * Math.max(0.18, aperture)));
-      const flowAmp = state.paused ? 0 : state.lowPower ? 0.008 : state.loading ? 0.032 : 0.018;
+      const burst = state.signalBurst ?? 0;
+      const flowAmp = state.paused ? 0 : state.lowPower ? 0.008 : state.loading ? 0.032 : 0.018 + burst * 0.012;
       const waveProg = state.waveProgress ?? -1;
       const lowPower = Boolean(state.lowPower);
-      const energy = state.errorMode ? 0.45 : state.loading ? 1.15 : 0.72 + aperture * 0.1;
+      const energy = (state.errorMode ? 0.45 : state.loading ? 1.15 : 0.72 + aperture * 0.1) + burst * 0.28;
       const useBloom =
         !lowPower &&
+        !state.batterySave &&
         !state.errorMode &&
         bloomSupported &&
         Boolean(sceneFbo && brightFbo && blurFboA && blurFboB);
@@ -876,10 +883,15 @@ export function createWebgl2Renderer(
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, blurFboB!.tex);
       if (uComp.bloom) gl.uniform1i(uComp.bloom, 1);
-      if (uComp.bloomStrength) gl.uniform1f(uComp.bloomStrength, state.loading ? 1.15 : 0.64);
+      if (uComp.bloomStrength) gl.uniform1f(uComp.bloomStrength, state.loading ? 1.15 : 0.64 + burst * 0.24);
       if (uComp.opacity) gl.uniform1f(uComp.opacity, effectiveOpacity);
       if (uComp.vignetteStrength) gl.uniform1f(uComp.vignetteStrength, 0.3);
       if (uComp.time) gl.uniform1f(uComp.time, timeSec);
+      if (uComp.resolution) gl.uniform2f(uComp.resolution, cw, ch);
+      if (uComp.refractStrength) {
+        const refractAmt = state.paused || lowPower ? 0.0 : 0.012;
+        gl.uniform1f(uComp.refractStrength, refractAmt);
+      }
       gl.drawArrays(gl.TRIANGLES, 0, 6);
 
       unbindTextureUnits(gl);

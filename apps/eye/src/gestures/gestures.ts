@@ -142,6 +142,9 @@ export function attachEyeGestures(
       return;
     }
     if (ev.key === 'Escape') {
+      const openPop =
+        typeof document !== 'undefined' ? document.querySelector('[popover="auto"]:popover-open') : null;
+      if (openPop) return;
       callbacks.onBlink?.();
       return;
     }
@@ -186,4 +189,211 @@ export function attachEyeGestures(
       globalThis.removeEventListener?.('deviceorientation', onDeviceOrientation);
     }
   };
+}
+
+/**
+ * Long-press gesture (`500ms` default, cancelled on `>10px` movement / scroll / cancel)
+ * paired with desktop `contextmenu` hook (`ac_9`).
+ */
+export function attachLongPress(
+  el: HTMLElement,
+  onTrigger: (x: number, y: number) => void,
+  opts?: { readonly delayMs?: number; readonly onHaptic?: () => void },
+): () => void {
+  const delayMs = opts?.delayMs ?? 500;
+  let timer: number | null = null;
+  let startX = 0;
+  let startY = 0;
+  let fired = false;
+
+  const clear = (): void => {
+    if (timer !== null) {
+      globalThis.clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const onDown = (ev: PointerEvent): void => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    startX = ev.clientX;
+    startY = ev.clientY;
+    fired = false;
+    clear();
+    timer = globalThis.setTimeout(() => {
+      timer = null;
+      fired = true;
+      opts?.onHaptic?.();
+      onTrigger(startX, startY);
+    }, delayMs);
+  };
+
+  const onMove = (ev: PointerEvent): void => {
+    if (timer !== null && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) {
+      clear();
+    }
+  };
+
+  const onContextMenu = (ev: MouseEvent): void => {
+    ev.preventDefault();
+    clear();
+    onTrigger(ev.clientX, ev.clientY);
+  };
+
+  const onClickCapture = (ev: MouseEvent): void => {
+    if (fired) {
+      fired = false;
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  };
+
+  el.addEventListener('pointerdown', onDown);
+  el.addEventListener('pointermove', onMove);
+  el.addEventListener('pointerup', clear);
+  el.addEventListener('pointercancel', clear);
+  el.addEventListener('contextmenu', onContextMenu);
+  el.addEventListener('click', onClickCapture, true);
+
+  return () => {
+    clear();
+    el.removeEventListener('pointerdown', onDown);
+    el.removeEventListener('pointermove', onMove);
+    el.removeEventListener('pointerup', clear);
+    el.removeEventListener('pointercancel', clear);
+    el.removeEventListener('contextmenu', onContextMenu);
+    el.removeEventListener('click', onClickCapture, true);
+  };
+}
+
+/**
+ * Push a history entry representing an open sub-surface so Android back returns to hub.
+ */
+export function pushSurfaceState(surface: string): void {
+  const hist = globalThis.history;
+  if (!hist || typeof hist.pushState !== 'function') return;
+  try {
+    const cur = hist.state as { zyloSurface?: string } | null;
+    if (cur?.zyloSurface === surface) return;
+    hist.pushState({ zyloSurface: surface }, '', globalThis.location?.href ?? '');
+  } catch {
+    // Ignore history restrictions in sandboxed frames.
+  }
+}
+
+/**
+ * Baseline 2026 Navigation API intercept mapping Android back `traverse` events
+ * to Blink-to-hub, with `popstate` fallback (`ac_9`).
+ */
+export function attachNavigationBack(onBack: () => boolean): () => void {
+  type NavEvent = Event & {
+    navigationType?: string;
+    canIntercept?: boolean;
+    intercept?: (opts: { handler: () => Promise<void> }) => void;
+  };
+  const navApi = (globalThis as { navigation?: EventTarget }).navigation;
+
+  if (navApi && typeof navApi.addEventListener === 'function') {
+    const onNavigate = (ev: Event): void => {
+      const nev = ev as NavEvent;
+      if (nev.navigationType === 'traverse' && nev.canIntercept && typeof nev.intercept === 'function') {
+        const handled = onBack();
+        if (handled) {
+          nev.intercept({ handler: async () => undefined });
+        }
+      }
+    };
+    navApi.addEventListener('navigate', onNavigate);
+    return () => navApi.removeEventListener('navigate', onNavigate);
+  }
+
+  const onPopState = (): void => {
+    onBack();
+  };
+  globalThis.addEventListener?.('popstate', onPopState);
+  return () => globalThis.removeEventListener?.('popstate', onPopState);
+}
+
+/**
+ * Horizontal swipe with velocity detection + `scrollend` settle hook (120ms scroll fallback).
+ */
+export function attachTabSwipe(
+  el: HTMLElement,
+  callbacks: {
+    readonly onSwipeDir: (dir: 'prev' | 'next') => void;
+    readonly onScrollEnd?: () => void;
+  },
+): () => void {
+  let startX = 0;
+  let startY = 0;
+  let startTs = 0;
+  let fallbackTimer: number | null = null;
+
+  const onDown = (ev: PointerEvent): void => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    if (isEditableTarget(ev.target)) return;
+    startX = ev.clientX;
+    startY = ev.clientY;
+    startTs = Date.now();
+  };
+
+  const onUp = (ev: PointerEvent): void => {
+    if (startTs === 0) return;
+    const dx = ev.clientX - startX;
+    const dy = ev.clientY - startY;
+    const dt = Math.max(1, Date.now() - startTs);
+    startTs = 0;
+    const vel = Math.abs(dx) / dt;
+    if (Math.abs(dx) > 58 && Math.abs(dx) > Math.abs(dy) * 1.6 && vel > 0.25) {
+      callbacks.onSwipeDir(dx < 0 ? 'next' : 'prev');
+    }
+  };
+
+  const fireScrollEnd = (): void => callbacks.onScrollEnd?.();
+  const hasScrollEnd = 'onscrollend' in el;
+  const onScroll = (): void => {
+    if (fallbackTimer !== null) globalThis.clearTimeout(fallbackTimer);
+    fallbackTimer = globalThis.setTimeout(fireScrollEnd, 120);
+  };
+
+  el.addEventListener('pointerdown', onDown, { passive: true });
+  el.addEventListener('pointerup', onUp, { passive: true });
+  if (hasScrollEnd && callbacks.onScrollEnd) {
+    el.addEventListener('scrollend', fireScrollEnd, { passive: true });
+  } else if (callbacks.onScrollEnd) {
+    el.addEventListener('scroll', onScroll, { passive: true });
+  }
+
+  return () => {
+    if (fallbackTimer !== null) globalThis.clearTimeout(fallbackTimer);
+    el.removeEventListener('pointerdown', onDown);
+    el.removeEventListener('pointerup', onUp);
+    if (hasScrollEnd && callbacks.onScrollEnd) {
+      el.removeEventListener('scrollend', fireScrollEnd);
+    } else if (callbacks.onScrollEnd) {
+      el.removeEventListener('scroll', onScroll);
+    }
+  };
+}
+
+/**
+ * Arrow-key navigation across Hub void node buttons (`ac_12`).
+ */
+export function attachHubArrowNav(host: HTMLElement): () => void {
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    const keys = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'];
+    if (!keys.includes(ev.key)) return;
+    const items = [...host.querySelectorAll<HTMLButtonElement>('button[data-node-id]')].filter(
+      (b) => b.style.pointerEvents !== 'none',
+    );
+    if (items.length === 0) return;
+    const activeEl = document.activeElement as HTMLButtonElement | null;
+    const idx = activeEl ? items.indexOf(activeEl) : -1;
+    if (idx === -1 && host.parentElement?.dataset['surface'] !== 'hub') return;
+    ev.preventDefault();
+    const delta = ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : -1;
+    const nextIdx = idx === -1 ? 0 : (idx + delta + items.length) % items.length;
+    items[nextIdx]?.focus();
+  };
+  host.addEventListener('keydown', onKeyDown);
+  return () => host.removeEventListener('keydown', onKeyDown);
 }

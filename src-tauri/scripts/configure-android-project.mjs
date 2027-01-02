@@ -136,7 +136,15 @@ function patchBuildTasks() {
           const androidIdx = unquoted.indexOf('android');
           if (androidIdx <= 0) return match;
           const prefixTokens = unquoted.slice(0, androidIdx);
-          if (prefixTokens.some((t) => t === 'run' || t === 'tauri' || t === '--' || t.includes('@tauri-apps/cli'))) {
+          if (
+            prefixTokens.some(
+              (t) =>
+                t === 'run' ||
+                t === '--' ||
+                t.includes('@tauri-apps/cli') ||
+                /(?:^|[\\/])tauri(?:\.js)?$/i.test(t)
+            )
+          ) {
             const trimmed = items.slice(androidIdx).join(', ');
             return `${prefix}${trimmed}${suffix}`;
           }

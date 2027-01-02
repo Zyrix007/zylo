@@ -9,6 +9,7 @@
     "beforeDevCommand": "node src-tauri/scripts/stage-web-dist.mjs"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "title": "Zylo",

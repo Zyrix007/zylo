@@ -259,40 +259,6 @@ class MainActivity : TauriActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        try {
-            ZyloNativePlugin.instance?.dispatchLifecycle("foreground", currentThermalName(), isLowPower())
-            ZyloNativePlugin.instance?.onHostResume()
-        } catch (t: Throwable) {
-            Log.w(TAG, "onResume hook failed: ${t.message}")
-        }
-    }
-
-    override fun onPause() {
-        try {
-            ZyloNativePlugin.instance?.onHostPause()
-            ZyloNativePlugin.instance?.dispatchLifecycle("paused", currentThermalName(), isLowPower())
-        } catch (t: Throwable) {
-            Log.w(TAG, "onPause hook failed: ${t.message}")
-        }
-        super.onPause()
-    }
-
-    override fun onStop() {
-        try {
-            ZyloNativePlugin.instance?.dispatchLifecycle("stopped", currentThermalName(), isLowPower())
-        } catch (t: Throwable) {
-            Log.w(TAG, "onStop hook failed: ${t.message}")
-        }
-        super.onStop()
-    }
-
-    override fun onDestroy() {
-        unregisterThermalListener()
-        super.onDestroy()
-    }
-
     private fun isLowPower(): Boolean {
         return try {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false

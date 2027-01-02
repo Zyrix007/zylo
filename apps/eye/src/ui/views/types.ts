@@ -24,6 +24,9 @@ export interface M2Prefs {
   rendererPref: 'auto' | 'webgl2' | 'canvas2d' | 'plain_text';
   textScale: 1 | 1.15 | 1.3;
   audioCues: boolean;
+  observerLexicon: boolean;
+  onboardingDone: boolean;
+  onboardingTrack: 'clinical' | 'guided';
 }
 
 export interface M2StageTurn {
@@ -48,6 +51,9 @@ export interface M2ViewContext {
   readonly goHome: () => void;
   readonly popRoute: () => void;
   readonly openPalette: () => void;
+  readonly openOnboarding?: () => void;
+  readonly recenterMotion?: () => void;
+  readonly label: (plain: string) => string;
   readonly toast: (msg: string, opts?: ShowToastOptions) => void;
   readonly toggleWorkbench: () => void;
   readonly updateBackdrop: () => void;

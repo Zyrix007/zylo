@@ -198,6 +198,16 @@ export function mountSettingsView(ctx: M2ViewContext): M2MountedView {
       },
     ),
     createSwitchRow(
+      'Observer Lexicon',
+      (on) => (on ? 'Chamber / Indexes / Calibrate labels active' : 'Plain labels active'),
+      ctx.prefs.observerLexicon,
+      (next) => {
+        ctx.setPrefs({ observerLexicon: next });
+        ctx.bridge.haptic('light');
+        ctx.toast(next ? 'Observer Lexicon enabled.' : 'Plain labels enabled.');
+      },
+    ),
+    createSwitchRow(
       'Plain text stage',
       (on) => (on ? 'Ambient graphics paused' : 'Ambient WebGL2 / 2D active'),
       ctx.prefs.rendererPref === 'plain_text',
@@ -245,6 +255,24 @@ export function mountSettingsView(ctx: M2ViewContext): M2MountedView {
 
   const rStat = ctx.getRendererStatus();
   diagGroup.append(
+    createDrillRow(
+      'Recenter tilt sensor',
+      'Set the current holding posture as neutral gyro zero',
+      null,
+      () => {
+        ctx.bridge.haptic('light');
+        ctx.recenterMotion?.();
+      },
+    ),
+    createDrillRow(
+      'Replay onboarding',
+      `Current track: ${ctx.prefs.onboardingTrack === 'guided' ? 'Guided Watcher' : 'Clinical'}`,
+      null,
+      () => {
+        ctx.bridge.haptic('selection');
+        ctx.openOnboarding?.();
+      },
+    ),
     createSwitchRow(
       'Preview scene fixture',
       (on) => (on ? 'Zero-token sample turns loaded' : 'Empty app ledger default'),

@@ -1,17 +1,17 @@
 /**
- * M2 Models, Keystore Vault, Ladder & Blind Seals View (`apps/eye/src/ui/views/models.ts`)
- *
- * Replaces browser-era "Memory only, never persisted" warnings with an honest
- * Android Keystore vault indicator (secrets never read back to JS) + BYOM
- * probe-before-claim, L1-L5 Ladder, 1-6 Blind Seals, and Hardware Prober.
+ * M3 Models, Keystore Vault, Live Swap, Recommender & Blind Seals View
+ * (`apps/eye/src/ui/views/models.ts`)
  */
+import type { VaultStatusInfo } from '../../native/bridge.js';
+import type { DualProjectionSummary, EyeModelProfile } from '../../adapters/engine-session.js';
+import type { SseRuntimeProfileId } from '../../adapters/sse-client.js';
 import { createZyloIcon } from '../zylo-icons.js';
 import type { M2MountedView, M2ViewContext } from './types.js';
 
 export function mountModelsView(ctx: M2ViewContext): M2MountedView {
   const root = document.createElement('section');
   root.className = 'm2-view m2-subview';
-  root.setAttribute('aria-label', 'Models and seals');
+  root.setAttribute('aria-label', ctx.label('Models and seals'));
 
   const bar = document.createElement('header');
   bar.className = 'm2-topbar';
@@ -25,10 +25,10 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
   titles.className = 'm2-topbar-titles';
   const h1 = document.createElement('h1');
   h1.className = 'm2-title';
-  h1.textContent = 'Models and seals';
+  h1.textContent = ctx.label('Models and seals');
   const sub = document.createElement('span');
   sub.className = 'm2-subtitle';
-  sub.textContent = 'Endpoint probe, Keystore vault, and difficulty rules';
+  sub.textContent = 'Live swap, Keystore vault, recommender, and difficulty rules';
   titles.append(h1, sub);
   bar.append(backBtn, titles);
 
@@ -40,8 +40,20 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
 
   let notice = '';
   let vaultSaved = false;
-  void ctx.bridge.vaultHas('byom_api_key').then((has) => {
+  let vaultInfo: VaultStatusInfo | null = null;
+  let dualProj: DualProjectionSummary | null = null;
+  let selectedRuntime: SseRuntimeProfileId = ctx.session.lastProbe?.runtime ?? 'litert_lm';
+  let disposed = false;
+
+  void Promise.all([
+    ctx.bridge.vaultHas('byom_api_key'),
+    ctx.bridge.vaultStatus(),
+    ctx.session.getDualProjectionSummary('status'),
+  ]).then(([has, vStatus, proj]) => {
+    if (disposed) return;
     vaultSaved = has;
+    vaultInfo = vStatus;
+    dualProj = proj;
     render();
   });
 
@@ -80,6 +92,27 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
     urlInput.value = lp?.base_url ?? 'http://127.0.0.1:8000/v1';
     urlInput.setAttribute('aria-label', 'Endpoint base URL');
 
+    const rtRow = document.createElement('div');
+    rtRow.className = 'm2-filter-row is-wrap';
+    for (const [id, lbl] of [
+      ['litert_lm', 'LiteRT-LM'],
+      ['openai_ofm', 'OpenAI / OFM'],
+      ['ollama', 'Ollama'],
+      ['llama_cpp', 'llama.cpp'],
+    ] as const) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'm2-chip';
+      chip.dataset['active'] = String(selectedRuntime === id);
+      chip.textContent = lbl;
+      chip.addEventListener('click', () => {
+        selectedRuntime = id;
+        ctx.bridge.haptic('selection');
+        render();
+      });
+      rtRow.appendChild(chip);
+    }
+
     const keyInput = document.createElement('input');
     keyInput.type = 'password';
     keyInput.className = 'm2-input';
@@ -87,10 +120,20 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
     keyInput.placeholder = vaultSaved ? 'Key stored in vault (enter to replace)' : 'API key (optional)';
     keyInput.setAttribute('aria-label', 'API key');
 
+    const backingText = vaultInfo
+      ? vaultInfo.strongBoxBacked
+        ? 'Hardware StrongBox AES-256-GCM'
+        : vaultInfo.securityLevel === 'tee'
+          ? 'Hardware TEE AES-256-GCM'
+          : ctx.bridge.isNative
+            ? `AndroidKeyStore (${vaultInfo.securityLevel})`
+            : 'Web memory presence only'
+      : 'Checking vault backing…';
+
     const keyNote = document.createElement('p');
     keyNote.className = 'm2-muted';
     keyNote.textContent = ctx.bridge.isNative
-      ? 'Keys are encrypted in Android Keystore and injected by Rust; raw secrets never return to the WebView.'
+      ? `Vault: ${backingText}. Rust injects Authorization headers; raw secrets never return to the WebView.`
       : 'Browser preview stores presence only and never persists raw keys to disk.';
 
     const row = document.createElement('div');
@@ -100,6 +143,33 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
     probeBtn.className = 'm2-btn m2-btn-primary';
     probeBtn.textContent = 'Probe endpoint';
     row.appendChild(probeBtn);
+
+    const saveProfileBtn = document.createElement('button');
+    saveProfileBtn.type = 'button';
+    saveProfileBtn.className = 'm2-btn';
+    saveProfileBtn.textContent = 'Save as profile';
+    saveProfileBtn.addEventListener('click', () => {
+      const baseUrl = urlInput.value.trim();
+      if (!baseUrl) return;
+      const profileId = `prof_${selectedRuntime}_${ctx.session.modelProfiles.length + 1}`;
+      const modelName = lp?.models[0] ?? 'local-model';
+      const profile: EyeModelProfile = {
+        id: profileId,
+        label: `${selectedRuntime.replace('_', ' ')} · ${modelName}`,
+        baseUrl,
+        model: modelName,
+        runtime: selectedRuntime,
+        providerTier: ctx.session.providerTier,
+        ...(vaultSaved ? { vaultKeyRef: 'byom_api_key' } : {}),
+        thinkingEnabled: selectedRuntime === 'litert_lm' ? false : true,
+      };
+      void ctx.session.swapModelProfile(profile, { skipProbe: true }).then((swapRes) => {
+        ctx.bridge.haptic('success');
+        ctx.toast(swapRes.message);
+        render();
+      });
+    });
+    row.appendChild(saveProfileBtn);
 
     if (vaultSaved) {
       const clearKeyBtn = document.createElement('button');
@@ -127,7 +197,9 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
         }
         const res = await ctx.session.probeEndpoint({
           baseUrl: urlInput.value,
-          ...(rawKey ? { apiKey: rawKey } : {}),
+          runtimeHint: selectedRuntime,
+          ...(rawKey && !ctx.bridge.isNative ? { apiKey: rawKey } : {}),
+          ...(vaultSaved && ctx.bridge.isNative ? { vaultKeyRef: 'byom_api_key' } : {}),
         });
         keyInput.value = '';
         notice = res.status === 'hired'
@@ -138,7 +210,7 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
       })();
     });
 
-    form.append(urlInput, keyInput, keyNote, row);
+    form.append(urlInput, rtRow, keyInput, keyNote, row);
     inner.append(epLabel, form);
 
     if (notice) {
@@ -147,6 +219,92 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
       callout.textContent = notice;
       inner.appendChild(callout);
     }
+
+    // Live Model Swap (lane-quiescent atomic swap with rollback)
+    const swapLabel = document.createElement('h2');
+    swapLabel.className = 'm2-section-label';
+    swapLabel.textContent = 'Live model swap';
+    const swapGroup = document.createElement('div');
+    swapGroup.className = 'm2-group';
+    if (ctx.session.modelProfiles.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'm2-row';
+      const p = document.createElement('span');
+      p.className = 'm2-muted';
+      p.textContent = 'Save a probed endpoint above to swap profiles safely at a lane-quiescent boundary with automatic rollback.';
+      empty.appendChild(p);
+      swapGroup.appendChild(empty);
+    } else {
+      for (const prof of ctx.session.modelProfiles) {
+        const isActive = ctx.session.activeProfileId === prof.id;
+        const r = document.createElement('div');
+        r.className = 'm2-row';
+        const m = document.createElement('div');
+        m.className = 'm2-row-meta';
+        const tt = document.createElement('span');
+        tt.className = 'm2-row-title';
+        tt.textContent = prof.label;
+        const ss = document.createElement('span');
+        ss.className = 'm2-row-sub';
+        ss.textContent = `${prof.baseUrl} · ${prof.providerTier} · thinking ${prof.thinkingEnabled ? 'on' : 'off'}`;
+        m.append(tt, ss);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = isActive ? 'm2-chip' : 'm2-btn';
+        btn.disabled = isActive;
+        btn.textContent = isActive ? 'Active' : 'Swap';
+        btn.addEventListener('click', () => {
+          ctx.bridge.haptic('medium');
+          void ctx.session.swapModelProfile(prof).then((res) => {
+            notice = res.message;
+            ctx.toast(res.ok ? 'Profile switched.' : 'Swap rolled back.');
+            render();
+          });
+        });
+        r.append(m, btn);
+        swapGroup.appendChild(r);
+      }
+    }
+    inner.append(swapLabel, swapGroup);
+
+    // Hardware Spec Recommender + Dual-Projection counts
+    const recLabel = document.createElement('h2');
+    recLabel.className = 'm2-section-label';
+    recLabel.textContent = 'Hardware recommender and dual-projection';
+    const recGroup = document.createElement('div');
+    recGroup.className = 'm2-group';
+    const hwPanel = ctx.session.getHardwarePanelData();
+    const recRow = document.createElement('div');
+    recRow.className = 'm2-row';
+    const recMeta = document.createElement('div');
+    recMeta.className = 'm2-row-meta';
+    const recTitle = document.createElement('span');
+    recTitle.className = 'm2-row-title';
+    recTitle.textContent = `${hwPanel.capabilities.device_memory_gb ? `${hwPanel.capabilities.device_memory_gb} GB RAM detected` : 'RAM estimate unavailable'} · Thinking off default (4B mobile)`;
+    const recSub = document.createElement('span');
+    recSub.className = 'm2-row-sub';
+    recSub.textContent = dualProj
+      ? `Provider tier: ${dualProj.provider_tier} · ${dualProj.withheld_count} withheld · ${dualProj.clinical_count} clinical · ${dualProj.projected_report_entries} projected entries`
+      : 'Computing dual-projection counts…';
+    recMeta.append(recTitle, recSub);
+    const tierBtn = document.createElement('button');
+    tierBtn.type = 'button';
+    tierBtn.className = 'm2-chip';
+    tierBtn.textContent = ctx.session.providerTier === 'strict' ? 'Strict' : 'Permissive';
+    tierBtn.addEventListener('click', () => {
+      const next = ctx.session.providerTier === 'strict' ? 'permissive' : 'strict';
+      ctx.session.setProviderTier(next);
+      ctx.bridge.haptic('selection');
+      void ctx.session.getDualProjectionSummary('status').then((p) => {
+        if (!disposed) {
+          dualProj = p;
+          render();
+        }
+      });
+    });
+    recRow.append(recMeta, tierBtn);
+    recGroup.appendChild(recRow);
+    inner.append(recLabel, recGroup);
 
     // L1-L5 Difficulty Ladder (5-segment instrument bar + active tier readout)
     const ladderLabel = document.createElement('h2');
@@ -228,5 +386,10 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
 
   render();
   root.append(bar, scroll);
-  return { element: root };
+  return {
+    element: root,
+    dispose() {
+      disposed = true;
+    },
+  };
 }

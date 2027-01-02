@@ -2,28 +2,42 @@
 //!
 //! Matches `apps/eye/src/native/bridge.ts` command surface exactly (camelCase JSON).
 //! Rust moves bytes, holds OS handles, senses hardware, and guards secrets.
-//! Never parses story semantics or touches frozen core.
+//! Never parses narrative semantics or touches the frozen core.
 
 mod native_plugin;
+mod packs;
 
-use native_plugin::{desktop_fallback_hardware, ZyloNativeExt};
-use std::sync::Arc;
+use native_plugin::{
+    desktop_fallback_hardware, SafPickResult, VaultStatusInfo, ZyloNativeExt,
+};
+use packs::{ActiveEngineSlot, NeedleTelemetryGuard};
+use std::sync::{Arc, Mutex};
 use tauri::{command, AppHandle, Emitter, Manager, State};
 use tauri_plugin_haptics::{HapticsExt, ImpactFeedbackStyle, NotificationFeedbackType};
 use zylo_caretaker_core::{
-    default_pack_catalog, evaluate_sampler_divergence_probe, execute_http_probe, recommend_models,
-    select_graphics_backend, spawn_sse_stream, validate_indexable_text, AppLifecyclePhase,
-    CheckpointMeta, GithubDeviceChallenge, GraphicsProbeResult, HapticKind, HttpProbeRequest,
-    HttpProbeResponse, LeakGuardVerdict, LifecyclePayload, LocalCaretakerStore,
-    MemoryEncryptedVault, NativeHardwareInfo, PackCatalogEntry, RecommenderReport,
-    SamplerProbeResult, SseChunkEvent, SseOpenRequest, SseRegistry, StoreLockStatus,
-    SyncStatusSnapshot, SystemInsets, ThermalLevel,
+    build_portable_pcm_skill_markdown, classify_wiki_host, evaluate_sampler_divergence_probe,
+    execute_http_probe, fetch_wiki_extract, poll_device_flow_once, push_files_to_private_repo,
+    recommend_models, scan_text_for_secrets, select_graphics_backend, spawn_sse_stream,
+    start_device_flow, suggest_wiki_cadence, validate_indexable_text, AppLifecyclePhase,
+    CheckpointMeta, DeviceFlowPollOutcome, DeviceFlowStart, GithubDeviceChallenge,
+    GraphicsProbeResult, HapticKind, HttpProbeRequest, HttpProbeResponse, LanBroadcastStatus,
+    LanBroadcaster, LeakGuardVerdict, LifecyclePayload, LocalCaretakerStore, MemoryEncryptedVault,
+    NativeHardwareInfo, PackCatalogEntry, PackKind, PackManager, RecommenderReport,
+    RepoPushSummary, SafStagedFilePayload, SafStagingReader, SamplerProbeResult, SseChunkEvent,
+    SseOpenRequest, SseRegistry, StoreLockStatus, SyncStatusSnapshot, SystemInsets, ThermalLevel,
+    WikiCadenceHint, WikiFetchResult, DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_WEB_BASE,
+    DEFAULT_SYNC_REPO_NAME, GITHUB_TOKEN_VAULT_KEY,
 };
 
 struct AppState {
     vault_fallback: MemoryEncryptedVault,
     sse: SseRegistry,
-    catalog: Vec<PackCatalogEntry>,
+    engine_slot: ActiveEngineSlot,
+    lan: LanBroadcaster,
+    gh_client_id: Mutex<Option<String>>,
+    gh_pending: Mutex<Option<DeviceFlowStart>>,
+    gh_repo: Mutex<String>,
+    gh_last_synced: Mutex<Option<String>>,
 }
 
 fn resolve_store(app: &AppHandle) -> Result<LocalCaretakerStore, String> {
@@ -32,6 +46,25 @@ fn resolve_store(app: &AppHandle) -> Result<LocalCaretakerStore, String> {
         .app_local_data_dir()
         .map_err(|e| format!("DATA_DIR_UNAVAILABLE: {e}"))?;
     Ok(LocalCaretakerStore::new(dir))
+}
+
+fn resolve_packs(app: &AppHandle) -> Result<PackManager, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("DATA_DIR_UNAVAILABLE: {e}"))?;
+    Ok(PackManager::new(dir))
+}
+
+fn resolve_saf_reader(app: &AppHandle) -> Result<SafStagingReader, String> {
+    let files_dir = if let Some(p) = app.zylo_native().get_files_dir() {
+        p
+    } else {
+        app.path()
+            .app_local_data_dir()
+            .map_err(|e| format!("DATA_DIR_UNAVAILABLE: {e}"))?
+    };
+    Ok(SafStagingReader::new(files_dir))
 }
 
 fn read_secret_internal(app: &AppHandle, state: &AppState, key_ref: Option<&str>) -> Option<String> {
@@ -47,7 +80,44 @@ fn read_secret_internal(app: &AppHandle, state: &AppState, key_ref: Option<&str>
     state.vault_fallback.get_internal(name).ok().flatten()
 }
 
-// --- Insets, Back, Lifecycle, Motion ---
+fn write_secret_internal(
+    app: &AppHandle,
+    state: &AppState,
+    key: &str,
+    secret: &str,
+) -> Result<bool, String> {
+    if let Some(ok) = app.zylo_native().vault_set(key, secret)? {
+        return Ok(ok);
+    }
+    state.vault_fallback.set(key, secret)
+}
+
+fn has_secret_internal(app: &AppHandle, state: &AppState, key: &str) -> bool {
+    if let Ok(Some(has)) = app.zylo_native().vault_has(key) {
+        return has;
+    }
+    state.vault_fallback.has(key)
+}
+
+fn delete_secret_internal(app: &AppHandle, state: &AppState, key: &str) -> Result<(), String> {
+    if app.zylo_native().vault_delete(key)? {
+        return Ok(());
+    }
+    state.vault_fallback.delete(key)
+}
+
+fn resolve_gh_client_id(state: &AppState) -> Option<String> {
+    if let Ok(guard) = state.gh_client_id.lock() {
+        if let Some(id) = guard.as_ref().filter(|s| !s.trim().is_empty()) {
+            return Some(id.trim().to_string());
+        }
+    }
+    option_env!("ZYLO_GITHUB_CLIENT_ID")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+// --- Insets, Back, Lifecycle, Motion, Haptics, Notifications ---
 
 #[command]
 async fn get_system_insets(app: AppHandle) -> Result<SystemInsets, String> {
@@ -70,7 +140,33 @@ async fn set_motion_tilt_enabled(enabled: bool, app: AppHandle) -> Result<(), St
 }
 
 #[command]
+async fn recenter_motion(app: AppHandle) -> Result<bool, String> {
+    app.zylo_native().recenter_motion()
+}
+
+#[command]
+async fn post_observer_notification(
+    title: String,
+    text: String,
+    app: AppHandle,
+) -> Result<bool, String> {
+    Ok(app.zylo_native().post_observer_notification(&title, &text))
+}
+
+#[command]
+async fn open_external_url(url: String, app: AppHandle) -> Result<bool, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return Ok(false);
+    }
+    Ok(app.zylo_native().open_external_url(trimmed))
+}
+
+#[command]
 async fn haptic_impact(kind: HapticKind, app: AppHandle) -> Result<(), String> {
+    if app.zylo_native().haptic_calibrated(&kind) {
+        return Ok(());
+    }
     let res = match kind {
         HapticKind::Selection => app.haptics().selection_feedback(),
         HapticKind::Light => app.haptics().impact_feedback(ImpactFeedbackStyle::Light),
@@ -83,36 +179,51 @@ async fn haptic_impact(kind: HapticKind, app: AppHandle) -> Result<(), String> {
             .haptics()
             .notification_feedback(NotificationFeedbackType::Warning),
     };
-    if let Err(err) = res {
-        let _ = err;
-    }
+    let _ = res;
     Ok(())
 }
 
 // --- Keystore / Encrypted Vault (Write-Only From JS) ---
 
 #[command]
-async fn vault_set(key: String, secret: String, app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
-    if let Some(ok) = app.zylo_native().vault_set(&key, &secret)? {
-        return Ok(ok);
-    }
-    state.vault_fallback.set(&key, &secret)
+async fn vault_set(
+    key: String,
+    secret: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    write_secret_internal(&app, &state, &key, &secret)
 }
 
 #[command]
-async fn vault_has(key: String, app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
-    if let Some(has) = app.zylo_native().vault_has(&key)? {
-        return Ok(has);
-    }
-    Ok(state.vault_fallback.has(&key))
+async fn vault_has(
+    key: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    Ok(has_secret_internal(&app, &state, &key))
 }
 
 #[command]
-async fn vault_delete(key: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    if app.zylo_native().vault_delete(&key)? {
-        return Ok(());
+async fn vault_delete(
+    key: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    delete_secret_internal(&app, &state, &key)
+}
+
+#[command]
+async fn vault_status(app: AppHandle) -> Result<VaultStatusInfo, String> {
+    if let Some(info) = app.zylo_native().vault_status() {
+        return Ok(info);
     }
-    state.vault_fallback.delete(&key)
+    Ok(VaultStatusInfo {
+        scheme: "memory_aes256_gcm".into(),
+        security_level: "software".into(),
+        strong_box_backed: false,
+        available: true,
+    })
 }
 
 // --- CORS-Free HTTP / SSE (T6 Route Timeouts + FGS Wake-Lock + Replay Buffer) ---
@@ -141,7 +252,10 @@ async fn sse_open(
         .start_foreground_stream("Zylo active stream", "Receiving response on device.");
 
     let emit_res = spawn_sse_stream(req, secret, state.sse.clone(), move |chunk: SseChunkEvent| {
-        let is_terminal = matches!(chunk.kind.as_str(), "done" | "error" | "aborted" | "rate_limited");
+        let is_terminal = matches!(
+            chunk.kind.as_str(),
+            "done" | "error" | "aborted" | "rate_limited"
+        );
         let _ = app_emit.emit("zylo://sse-chunk", &chunk);
         if is_terminal && active_tracker.active_count() <= 1 {
             app_done.zylo_native().stop_foreground_stream();
@@ -165,7 +279,11 @@ async fn sse_replay(
 }
 
 #[command]
-async fn sse_abort(stream_id: String, app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
+async fn sse_abort(
+    stream_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
     let aborted = state.sse.abort(&stream_id);
     let ev = SseChunkEvent {
         stream_id,
@@ -199,7 +317,11 @@ async fn store_list(app: AppHandle) -> Result<Vec<String>, String> {
 }
 
 #[command]
-async fn snapshot_save(name: String, data: String, app: AppHandle) -> Result<CheckpointMeta, String> {
+async fn snapshot_save(
+    name: String,
+    data: String,
+    app: AppHandle,
+) -> Result<CheckpointMeta, String> {
     resolve_store(&app)?.save_checkpoint(&name, &data).await
 }
 
@@ -291,23 +413,75 @@ async fn probe_graphics_backend(
     ))
 }
 
-// --- M3 Honest Empty-State Stubs (Zero Bundled Weights / Zero Fake PCM) ---
+// --- M3 DLC Packs Manager (Empty App, Real Disk Scan, SHA-256 Verified Install) ---
 
 #[command]
-async fn packs_list(state: State<'_, AppState>) -> Result<Vec<PackCatalogEntry>, String> {
-    Ok(state.catalog.clone())
+async fn packs_list(app: AppHandle) -> Result<Vec<PackCatalogEntry>, String> {
+    Ok(resolve_packs(&app)?.list())
 }
 
 #[command]
-async fn packs_install(pack_id: String) -> Result<(), String> {
-    Err(format!(
-        "Pack installation ships in M3 ({pack_id}). No local weights downloaded."
-    ))
+async fn packs_install(
+    pack_id: String,
+    source_url: Option<String>,
+    expected_sha256: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PackCatalogEntry, String> {
+    let mgr = resolve_packs(&app)?;
+    let entry = mgr
+        .list()
+        .into_iter()
+        .find(|p| p.id == pack_id)
+        .ok_or_else(|| format!("PACK_UNKNOWN: {pack_id}"))?;
+    let url = source_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "MANIFEST_URL_REQUIRED: provide a pinned HTTPS release URL and 64-character SHA-256 digest.".to_string()
+        })?;
+    let sha = expected_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "SHA256_REQUIRED: pack installation refuses unverified payloads.".to_string()
+        })?;
+
+    let app_emit = app.clone();
+    mgr.install_verified_url(
+        &entry.id,
+        &entry.version,
+        url,
+        sha,
+        state.engine_slot.as_hook(),
+        move |ev| {
+            let _ = app_emit.emit("zylo://pack-progress", &ev);
+        },
+    )
+    .await
 }
 
 #[command]
-async fn packs_remove(_pack_id: String) -> Result<(), String> {
-    Ok(())
+async fn packs_remove(
+    pack_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    resolve_packs(&app)?
+        .remove(&pack_id, state.engine_slot.as_hook())
+        .await
+}
+
+#[command]
+async fn engine_hook_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({
+        "hookId": state.engine_slot.id(),
+        "localInferenceBundled": false,
+        "panvkBundled": false,
+        "needleTelemetryEnv": NeedleTelemetryGuard::enforced_env_pairs(),
+    }))
 }
 
 #[command]
@@ -315,8 +489,24 @@ async fn tts_stream_scene(
     _speaker_id: String,
     _voice_id: String,
     _text: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
 ) -> Result<(), String> {
-    Err("No local voice pack installed. Scene audio ships in M3.".into())
+    let installed_tts = resolve_packs(&app)?
+        .list()
+        .into_iter()
+        .find(|p| p.kind == PackKind::Tts && p.installed);
+    match installed_tts {
+        Some(pack) if state.engine_slot.is_loaded(&pack.id) => Err(
+            "Audio streaming bridge is loaded but PCM decoding is awaiting runtime activation."
+                .into(),
+        ),
+        Some(pack) => Err(format!(
+            "{} is verified on disk, but no native audio inference hook is bundled in this APK.",
+            pack.title
+        )),
+        None => Err("No local voice pack installed. Install Phonon 31M EN or KittenTTS Nano in Packs.".into()),
+    }
 }
 
 #[command]
@@ -324,80 +514,311 @@ async fn tts_stop() -> Result<(), String> {
     Ok(())
 }
 
+// --- M3 Optional GitHub-Only OAuth Device Flow + Private-Repo Sync + SKILL.md Export ---
+
 #[command]
-async fn sync_status() -> Result<SyncStatusSnapshot, String> {
+async fn sync_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SyncStatusSnapshot, String> {
+    let connected = has_secret_internal(&app, &state, GITHUB_TOKEN_VAULT_KEY);
+    let repo = state
+        .gh_repo
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .filter(|s| !s.is_empty());
+    let last_synced_at = state.gh_last_synced.lock().ok().and_then(|g| g.clone());
     Ok(SyncStatusSnapshot {
-        enabled: false,
-        connected: false,
-        repo: None,
-        last_synced_at: None,
+        enabled: connected,
+        connected,
+        repo,
+        last_synced_at,
         pending_commits: 0,
-        backend: "local_only".into(),
+        backend: if connected {
+            "github_private".into()
+        } else {
+            "local_only".into()
+        },
     })
 }
 
 #[command]
-async fn sync_github_device_start() -> Result<GithubDeviceChallenge, String> {
-    Ok(GithubDeviceChallenge {
-        user_code: String::new(),
-        verification_uri: "https://github.com/login/device".into(),
-        expires_in_sec: 900,
-        supported: false,
-    })
+async fn sync_github_configure(
+    client_id: String,
+    repo_name: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let clean_id = client_id.trim();
+    if clean_id.is_empty() {
+        return Err("CLIENT_ID_REQUIRED".into());
+    }
+    if let Ok(mut guard) = state.gh_client_id.lock() {
+        *guard = Some(clean_id.to_string());
+    }
+    if let Some(repo) = repo_name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        if let Ok(mut guard) = state.gh_repo.lock() {
+            *guard = repo;
+        }
+    }
+    Ok(())
 }
 
 #[command]
-async fn sync_push_now() -> Result<(), String> {
-    Err("Local-only mode. GitHub private sync ships in M3.".into())
+async fn sync_github_device_start(
+    client_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<GithubDeviceChallenge, String> {
+    if let Some(cid) = client_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        if let Ok(mut guard) = state.gh_client_id.lock() {
+            *guard = Some(cid);
+        }
+    }
+    let Some(active_id) = resolve_gh_client_id(&state) else {
+        return Ok(GithubDeviceChallenge {
+            user_code: String::new(),
+            verification_uri: "https://github.com/login/device".into(),
+            expires_in_sec: 900,
+            supported: false,
+        });
+    };
+    let start = start_device_flow(DEFAULT_GITHUB_WEB_BASE, &active_id).await?;
+    let challenge = GithubDeviceChallenge {
+        user_code: start.user_code.clone(),
+        verification_uri: start.verification_uri.clone(),
+        expires_in_sec: start.expires_in_sec,
+        supported: true,
+    };
+    if let Ok(mut guard) = state.gh_pending.lock() {
+        *guard = Some(start);
+    }
+    Ok(challenge)
+}
+
+#[command]
+async fn sync_github_device_poll(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DeviceFlowPollOutcome, String> {
+    let active_id =
+        resolve_gh_client_id(&state).ok_or_else(|| "CLIENT_ID_REQUIRED".to_string())?;
+    let pending = state
+        .gh_pending
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .ok_or_else(|| "DEVICE_FLOW_NOT_STARTED".to_string())?;
+
+    let (outcome, maybe_token) = poll_device_flow_once(
+        DEFAULT_GITHUB_WEB_BASE,
+        &active_id,
+        &pending.device_code,
+        pending.interval_sec,
+    )
+    .await?;
+
+    if let Some(token) = maybe_token {
+        write_secret_internal(&app, &state, GITHUB_TOKEN_VAULT_KEY, &token)?;
+        if let Ok(mut guard) = state.gh_pending.lock() {
+            *guard = None;
+        }
+    } else if outcome.status == "slow_down" {
+        if let Some(next_iv) = outcome.interval_sec {
+            if let Ok(mut guard) = state.gh_pending.lock() {
+                if let Some(p) = guard.as_mut() {
+                    p.interval_sec = next_iv;
+                }
+            }
+        }
+    } else if matches!(outcome.status.as_str(), "denied" | "expired") {
+        if let Ok(mut guard) = state.gh_pending.lock() {
+            *guard = None;
+        }
+    }
+    Ok(outcome)
+}
+
+#[command]
+async fn sync_github_disconnect(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    delete_secret_internal(&app, &state, GITHUB_TOKEN_VAULT_KEY)?;
+    if let Ok(mut guard) = state.gh_pending.lock() {
+        *guard = None;
+    }
+    Ok(())
+}
+
+#[command]
+async fn sync_push_now(
+    repo_name: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<RepoPushSummary, String> {
+    let token = read_secret_internal(&app, &state, Some(GITHUB_TOKEN_VAULT_KEY))
+        .ok_or_else(|| "NOT_CONNECTED: authorize GitHub Device Flow first.".to_string())?;
+    let target_repo = repo_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| state.gh_repo.lock().ok().map(|g| g.clone()))
+        .unwrap_or_else(|| DEFAULT_SYNC_REPO_NAME.to_string());
+
+    let store = resolve_store(&app)?;
+    let keys = store.list().await?;
+    let mut files: Vec<(String, String)> = Vec::new();
+    for key in keys.into_iter().take(200) {
+        if let Some(val) = store.get(&key).await? {
+            if let Some(reason) = scan_text_for_secrets(&val) {
+                return Err(format!("SECRET_SCAN_BLOCKED: {key} ({reason})"));
+            }
+            files.push((format!("store/{key}.json"), val));
+        }
+    }
+    files.push((
+        "SKILL.md".into(),
+        build_portable_pcm_skill_markdown("Zylo Private Ledger"),
+    ));
+
+    let summary =
+        push_files_to_private_repo(DEFAULT_GITHUB_API_BASE, &token, &target_repo, &files).await?;
+    if let Ok(mut guard) = state.gh_last_synced.lock() {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        *guard = Some(format!("unix:{secs}"));
+    }
+    Ok(summary)
+}
+
+#[command]
+async fn sync_export_skill(ledger_name: Option<String>) -> Result<String, String> {
+    Ok(build_portable_pcm_skill_markdown(
+        ledger_name.as_deref().unwrap_or("Zylo Local Ledger"),
+    ))
+}
+
+// --- M3 SAF Content-URI Byte-Copy Pipe ---
+
+#[command]
+async fn saf_pick_documents(app: AppHandle) -> Result<SafPickResult, String> {
+    app.zylo_native().saf_pick_documents()
+}
+
+#[command]
+async fn saf_pick_folder(app: AppHandle) -> Result<SafPickResult, String> {
+    app.zylo_native().saf_pick_folder()
+}
+
+#[command]
+async fn saf_read_staged(
+    staging_id: String,
+    rel_path: String,
+    app: AppHandle,
+) -> Result<SafStagedFilePayload, String> {
+    resolve_saf_reader(&app)?
+        .read_staged(&staging_id, &rel_path)
+        .await
+}
+
+#[command]
+async fn saf_clear_staging(staging_id: String, app: AppHandle) -> Result<(), String> {
+    resolve_saf_reader(&app)?.clear_staging(&staging_id).await
+}
+
+#[command]
+async fn saf_export_text(
+    file_name: String,
+    mime_type: String,
+    content: String,
+    app: AppHandle,
+) -> Result<bool, String> {
+    app.zylo_native()
+        .saf_export_text(&file_name, &mime_type, &content)
+}
+
+// --- M3 Zylo Live LAN Read-Only Broadcast (T2 Byte-Only) + NSD ---
+
+#[command]
+async fn lan_broadcast_start(
+    port: Option<u16>,
+    service_name: Option<String>,
+    vault_token_ref: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LanBroadcastStatus, String> {
+    let bearer = read_secret_internal(&app, &state, vault_token_ref.as_deref());
+    let status = state
+        .lan
+        .start("0.0.0.0", port.unwrap_or(0), bearer)
+        .await?;
+    if let Some(bound_port) = status.port {
+        let name = service_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Zylo Live");
+        let _ = app.zylo_native().lan_nsd_register(name, bound_port);
+    }
+    Ok(status)
+}
+
+#[command]
+async fn lan_broadcast_stop(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LanBroadcastStatus, String> {
+    app.zylo_native().lan_nsd_unregister();
+    Ok(state.lan.stop())
+}
+
+#[command]
+async fn lan_broadcast_status(state: State<'_, AppState>) -> Result<LanBroadcastStatus, String> {
+    Ok(state.lan.status())
+}
+
+#[command]
+async fn lan_broadcast_emit_raw(
+    raw_utf8: String,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    Ok(state.lan.emit_raw_envelope_bytes(&raw_utf8))
+}
+
+#[command]
+async fn lan_discover_start(app: AppHandle) -> Result<bool, String> {
+    Ok(app.zylo_native().lan_nsd_discover())
+}
+
+#[command]
+async fn lan_discover_stop(app: AppHandle) -> Result<(), String> {
+    app.zylo_native().lan_nsd_stop_discover();
+    Ok(())
+}
+
+// --- M3 Opt-In Live Wiki JIT HTTP Fetcher ---
+
+#[command]
+async fn wiki_fetch_extract(api_url: String, query: String) -> Result<WikiFetchResult, String> {
+    fetch_wiki_extract(&api_url, &query).await
+}
+
+#[command]
+async fn wiki_cadence_hint(tier: String, host: Option<String>) -> Result<serde_json::Value, String> {
+    let hint: WikiCadenceHint = suggest_wiki_cadence(&tier);
+    let priority = host.as_deref().map(classify_wiki_host).unwrap_or("primary");
+    Ok(serde_json::json!({
+        "tier": hint.tier,
+        "mode": hint.mode,
+        "minTurnsBetweenFetches": hint.min_turns_between_fetches,
+        "priority": priority,
+    }))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Breadcrumbs to rust_boot.log (Android: /storage/emulated/0/Android/data/dev.zylo.eye/files/)
-    fn breadcrumb(step: &str) {
-        use std::fs::{create_dir_all, OpenOptions};
-        use std::io::Write;
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-
-        let log_line = format!("[{}] {}\n", ts, step);
-        eprintln!("BOOT: {}", step);
-
-        #[cfg(target_os = "android")]
-        {
-            let path = "/storage/emulated/0/Android/data/dev.zylo.eye/files/rust_boot.log";
-            if let Some(parent) = std::path::Path::new(path).parent() {
-                let _ = create_dir_all(parent);
-            }
-            let _ = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .and_then(|mut f| f.write_all(log_line.as_bytes()));
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            if let Some(dir) = dirs::data_local_dir() {
-                let _ = create_dir_all(&dir);
-                let _ = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(dir.join("rust_boot.log"))
-                    .and_then(|mut f| f.write_all(log_line.as_bytes()));
-            }
-        }
-    }
-
-    // Panic hook — writes to rust_panic.log in same dir as rust_boot.log (never panics)
     std::panic::set_hook(Box::new(|info| {
-        use std::fs::{create_dir_all, OpenOptions};
-        use std::io::Write;
-        use std::time::{SystemTime, UNIX_EPOCH};
-
         let msg = match info.payload().downcast_ref::<&str>() {
             Some(s) => *s,
             None => match info.payload().downcast_ref::<String>() {
@@ -405,66 +826,39 @@ pub fn run() {
                 None => "Unknown panic",
             },
         };
-        let location = info.location().map(|l| format!("{}", l)).unwrap_or_else(|| "unknown".into());
-        let payload = format!("PANIC: {} @ {}", msg, location);
-        eprintln!("{}", payload);
-
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-        let log_line = format!("[{}] {}\n", ts, payload);
-
-        #[cfg(target_os = "android")]
-        {
-            let path = "/storage/emulated/0/Android/data/dev.zylo.eye/files/rust_panic.log";
-            if let Some(parent) = std::path::Path::new(path).parent() {
-                let _ = create_dir_all(parent);
-            }
-            let _ = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .and_then(|mut f| f.write_all(log_line.as_bytes()));
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            if let Some(dir) = dirs::data_local_dir() {
-                let _ = create_dir_all(&dir);
-                let _ = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(dir.join("zylo_panic.log"))
-                    .and_then(|mut f| f.write_all(log_line.as_bytes()));
-            }
-        }
+        let location = info
+            .location()
+            .map(|l| format!("{l}"))
+            .unwrap_or_else(|| "unknown".into());
+        eprintln!("zylo panic: {msg} @ {location}");
     }));
 
-    breadcrumb("r1_run_enter");
-
-    let haptics_plugin = tauri_plugin_haptics::init();
-    breadcrumb("r2_builder_ready");
-
-    let native_plugin = native_plugin::init();
-    breadcrumb("r3_setup_enter");
-
-    let builder = tauri::Builder::default()
-        .plugin(haptics_plugin)
-        .plugin(native_plugin)
+    tauri::Builder::default()
+        .plugin(tauri_plugin_haptics::init())
+        .plugin(native_plugin::init())
         .manage(AppState {
             vault_fallback: MemoryEncryptedVault::new(),
             sse: SseRegistry::new(),
-            catalog: default_pack_catalog(),
+            engine_slot: ActiveEngineSlot::default(),
+            lan: LanBroadcaster::new(),
+            gh_client_id: Mutex::new(None),
+            gh_pending: Mutex::new(None),
+            gh_repo: Mutex::new(DEFAULT_SYNC_REPO_NAME.to_string()),
+            gh_last_synced: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             get_system_insets,
             app_exit_allowed,
             set_keep_screen_on,
             set_motion_tilt_enabled,
+            recenter_motion,
+            post_observer_notification,
+            open_external_url,
             haptic_impact,
             vault_set,
             vault_has,
             vault_delete,
+            vault_status,
             http_probe_endpoint,
             sse_open,
             sse_replay,
@@ -485,14 +879,31 @@ pub fn run() {
             packs_list,
             packs_install,
             packs_remove,
+            engine_hook_status,
             tts_stream_scene,
             tts_stop,
             sync_status,
+            sync_github_configure,
             sync_github_device_start,
+            sync_github_device_poll,
+            sync_github_disconnect,
             sync_push_now,
+            sync_export_skill,
+            saf_pick_documents,
+            saf_pick_folder,
+            saf_read_staged,
+            saf_clear_staging,
+            saf_export_text,
+            lan_broadcast_start,
+            lan_broadcast_stop,
+            lan_broadcast_status,
+            lan_broadcast_emit_raw,
+            lan_discover_start,
+            lan_discover_stop,
+            wiki_fetch_extract,
+            wiki_cadence_hint,
         ])
         .setup(|app| {
-            breadcrumb("r4_plugin_reg_ok_or_err");
             let handle = app.handle().clone();
             let _ = handle.emit(
                 "zylo://lifecycle",
@@ -502,11 +913,8 @@ pub fn run() {
                     low_power: Some(false),
                 },
             );
-            breadcrumb("r5_setup_exit");
             Ok(())
-        });
-
-    builder
+        })
         .run(tauri::generate_context!())
         .expect("error while running zylo tauri application");
 }

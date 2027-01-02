@@ -21,6 +21,7 @@ import {
   type ThinkStripResult,
   type VectorSearchHit,
 } from 'zylo-bridge';
+import type { NativeBridge } from '../native/bridge.js';
 
 export {
   FORBIDDEN_LOCAL_THINKING_PARAMS,
@@ -517,6 +518,8 @@ export interface StreamTurnOptions {
   readonly seed?: number;
   readonly allowGatewaySamplerFields?: boolean;
   readonly apiKey?: string;
+  readonly vaultKeyRef?: string;
+  readonly nativeBridge?: NativeBridge;
   readonly extraHeaders?: Readonly<Record<string, string>>;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
@@ -524,6 +527,8 @@ export interface StreamTurnOptions {
   readonly onState?: (ev: StreamStateEvent) => void;
   readonly onVisibleDelta?: (delta: string) => void;
   readonly onRawChunk?: (rawText: string) => void;
+  readonly onNativeStreamId?: (streamId: string) => void;
+  readonly onNativeSeq?: (seq: number) => void;
 }
 
 export interface StreamTurnResult {
@@ -723,6 +728,161 @@ export async function streamRuntimeTurn(options: StreamTurnOptions): Promise<Str
     };
 
     emitState('connecting', false);
+
+    if (options.nativeBridge?.isNative && !options.fetchFn) {
+      const nativeHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: options.runtime === 'ollama' ? 'application/x-ndjson, application/json' : 'text/event-stream, application/json',
+        ...(options.extraHeaders ?? {}),
+        ...(!options.vaultKeyRef && options.apiKey ? { Authorization: `Bearer ${options.apiKey}` } : {}),
+      };
+      let nativeStreamId: string | null = null;
+      let finishResolve: ((ev: { kind: 'done' | 'error' | 'aborted' | 'rate_limited'; data: string; retryAfterMs?: number }) => void) | null = null;
+      const finished = new Promise<{ kind: 'done' | 'error' | 'aborted' | 'rate_limited'; data: string; retryAfterMs?: number }>((resolve) => {
+        finishResolve = resolve;
+      });
+      const seenSeq = new Set<number>();
+      let sawSentinelDone = false;
+
+      const onNativeAbort = (): void => {
+        if (nativeStreamId) {
+          void options.nativeBridge?.sseAbort(nativeStreamId);
+        }
+        finishResolve?.({ kind: 'aborted', data: 'aborted' });
+      };
+      combined.signal.addEventListener('abort', onNativeAbort, { once: true });
+
+      const handleNativeChunk = (ev: {
+        streamId: string;
+        seq: number;
+        kind: 'data' | 'done' | 'error' | 'aborted' | 'rate_limited';
+        data: string;
+        retryAfterMs?: number;
+      }): void => {
+        if (!nativeStreamId || ev.streamId !== nativeStreamId) return;
+        if (ev.seq > 0) {
+          if (seenSeq.has(ev.seq)) return;
+          seenSeq.add(ev.seq);
+          options.onNativeSeq?.(ev.seq);
+        }
+        if (ev.kind === 'data') {
+          if (ttfbMs === null) {
+            ttfbMs = Date.now() - startedAt;
+            emitState('prefill', false);
+          }
+          chunksReceived += 1;
+          framesReceived += 1;
+          const status = processDataPayload(ev.data);
+          if (status.sentinelDone) {
+            sawSentinelDone = true;
+            finishResolve?.({ kind: 'done', data: '' });
+          }
+          return;
+        }
+        finishResolve?.({
+          kind: ev.kind,
+          data: ev.data,
+          ...(ev.retryAfterMs !== undefined ? { retryAfterMs: ev.retryAfterMs } : {}),
+        });
+      };
+
+      const unlisten = options.nativeBridge.onSseChunk(handleNativeChunk);
+
+      try {
+        nativeStreamId = await options.nativeBridge.sseOpen({
+          url: options.url,
+          method: 'POST',
+          body: JSON.stringify(payload),
+          headers: nativeHeaders,
+          ...(options.vaultKeyRef ? { vaultKeyRef: options.vaultKeyRef } : {}),
+          runtime: options.runtime,
+          timeoutMs,
+        });
+        if (!nativeStreamId) {
+          unlisten();
+          combined.signal.removeEventListener('abort', onNativeAbort);
+          // Fall through to fetch if native command unavailable.
+        } else {
+          options.onNativeStreamId?.(nativeStreamId);
+          emitState('prefill', false);
+          // Drain any chunks emitted before sseOpen's invoke promise resolved; seenSeq deduplicates.
+          void options.nativeBridge
+            .sseReplay(nativeStreamId, 0)
+            .then((buffered) => {
+              for (const ev of buffered) handleNativeChunk(ev);
+            })
+            .catch(() => {});
+          const terminal = await finished;
+          if (!sawSentinelDone && terminal.kind === 'done') {
+            for (const frame of sseParser.flush()) {
+              framesReceived += 1;
+              processDataPayload(frame.data);
+            }
+          }
+          const thinking = thinkStripper.finalize();
+          if (terminal.kind === 'done') {
+            emitState('complete', false);
+            return {
+              ok: true,
+              phase: 'complete',
+              runtime: options.runtime,
+              text: thinking.text,
+              raw_text: rawText,
+              thinking,
+              elapsed_ms: Date.now() - startedAt,
+              ttfb_ms: ttfbMs,
+              chunks_received: chunksReceived,
+              frames_received: framesReceived,
+              error_code: null,
+              error_message: null,
+            };
+          }
+          if (terminal.kind === 'aborted' || externalAborted) {
+            emitState('aborted', false, terminal.data || 'aborted');
+            return {
+              ok: false,
+              phase: 'aborted',
+              runtime: options.runtime,
+              text: '',
+              raw_text: rawText,
+              thinking,
+              elapsed_ms: Date.now() - startedAt,
+              ttfb_ms: ttfbMs,
+              chunks_received: chunksReceived,
+              frames_received: framesReceived,
+              error_code: 'ABORTED',
+              error_message: redactSecrets(terminal.data || 'Request aborted.', secrets),
+            };
+          }
+          const isRateLimited = terminal.kind === 'rate_limited';
+          const safeMsg = redactSecrets(
+            isRateLimited
+              ? `HTTP 429 rate limited${terminal.retryAfterMs ? ` (retry after ${terminal.retryAfterMs} ms)` : ''}.`
+              : terminal.data || 'Native SSE stream failed.',
+            secrets,
+          );
+          emitState('error', false, safeMsg);
+          return {
+            ok: false,
+            phase: 'error',
+            runtime: options.runtime,
+            text: '',
+            raw_text: rawText,
+            thinking,
+            elapsed_ms: Date.now() - startedAt,
+            ttfb_ms: ttfbMs,
+            chunks_received: chunksReceived,
+            frames_received: framesReceived,
+            error_code: isRateLimited ? 'RATE_LIMIT_429' : timedOut ? 'TIMEOUT' : 'FETCH_ERROR',
+            error_message: safeMsg,
+          };
+        }
+      } finally {
+        unlisten();
+        combined.signal.removeEventListener('abort', onNativeAbort);
+      }
+    }
+
     const response = await fetchFn(options.url, {
       method: 'POST',
       headers,

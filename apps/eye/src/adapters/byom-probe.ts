@@ -14,6 +14,7 @@ import {
   type FetchLike,
 } from 'zylo-bridge';
 import type { SseRuntimeProfileId } from './sse-client.js';
+import type { NativeBridge } from '../native/bridge.js';
 import { BYOM_PROBE_COPY } from '../ui/observer-copy-b.js';
 
 export type ByomProbeStatus = 'unprobed' | 'probing' | 'hired' | 'rejected';
@@ -21,6 +22,8 @@ export type ByomProbeStatus = 'unprobed' | 'probing' | 'hired' | 'rejected';
 export interface ByomProbeInput {
   readonly baseUrl: string;
   readonly apiKey?: string;
+  readonly vaultKeyRef?: string;
+  readonly nativeBridge?: NativeBridge;
   readonly runtimeHint?: SseRuntimeProfileId;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
@@ -173,6 +176,66 @@ export async function probeByomEndpoint(input: ByomProbeInput): Promise<ByomProb
       : null;
 
   try {
+    if (input.nativeBridge?.isNative && !input.fetchFn) {
+      const nativeHeaders: Record<string, string> = {
+        Accept: 'application/json',
+        ...(!input.vaultKeyRef && input.apiKey ? { Authorization: `Bearer ${input.apiKey}` } : {}),
+      };
+      const nativeResp = await input.nativeBridge.httpProbeEndpoint({
+        url: modelsUrl,
+        ...(input.vaultKeyRef ? { vaultKeyRef: input.vaultKeyRef } : {}),
+        timeoutMs,
+        headers: nativeHeaders,
+      });
+      if (nativeResp) {
+        if (!nativeResp.ok) {
+          const safe = redactSecrets(
+            `HTTP ${nativeResp.status}${nativeResp.bodyPreview ? `: ${nativeResp.bodyPreview.slice(0, 180)}` : ''}`,
+            secrets,
+          );
+          return {
+            status: 'rejected',
+            base_url: parsedUrl.origin + parsedUrl.pathname.replace(/\/+$/, ''),
+            models_url: modelsUrl,
+            runtime,
+            is_loopback: nativeResp.isLoopback,
+            is_ofm_gateway: ofm,
+            models: [],
+            sampler_divergence_required: samplerDivergenceRequired,
+            sampler_policy_note: samplerDivergenceRequired ? BYOM_PROBE_COPY.litert_note : null,
+            http_status: nativeResp.status,
+            error_code: nativeResp.rateLimited ? 'RATE_LIMIT_429' : 'HTTP_ERROR',
+            message: safe,
+            guidance: nativeResp.status === 403 || nativeResp.status === 0 ? BYOM_PROBE_COPY.cors_guidance : null,
+            elapsed_ms: nativeResp.elapsedMs,
+          };
+        }
+        let parsedBody: unknown = {};
+        try {
+          parsedBody = JSON.parse(nativeResp.bodyPreview);
+        } catch {
+          parsedBody = {};
+        }
+        const models = parseModelIds(parsedBody);
+        return {
+          status: 'hired',
+          base_url: parsedUrl.origin + parsedUrl.pathname.replace(/\/+$/, ''),
+          models_url: modelsUrl,
+          runtime,
+          is_loopback: nativeResp.isLoopback,
+          is_ofm_gateway: ofm,
+          models,
+          sampler_divergence_required: samplerDivergenceRequired,
+          sampler_policy_note: samplerDivergenceRequired ? BYOM_PROBE_COPY.litert_note : null,
+          http_status: nativeResp.status,
+          error_code: null,
+          message: `${BYOM_PROBE_COPY.state_hired} Models reported: ${models.length}.`,
+          guidance: null,
+          elapsed_ms: nativeResp.elapsedMs,
+        };
+      }
+    }
+
     const headers: Record<string, string> = {
       Accept: 'application/json',
       ...(input.apiKey ? { Authorization: `Bearer ${input.apiKey}` } : {}),

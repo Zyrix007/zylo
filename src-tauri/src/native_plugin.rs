@@ -4,15 +4,15 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::{
-    plugin::{Builder, TauriPlugin},
-    AppHandle, Emitter, Manager, Runtime,
-};
 #[cfg(target_os = "android")]
 use tauri::ipc::{Channel, InvokeResponseBody};
 #[cfg(target_os = "android")]
 use tauri::plugin::PluginHandle;
-use zylo_caretaker_core::{NativeHardwareInfo, SystemInsets, ThermalLevel};
+use tauri::{
+    plugin::{Builder, TauriPlugin},
+    AppHandle, Emitter, Manager, Runtime,
+};
+use zylo_caretaker_core::{HapticKind, NativeHardwareInfo, SystemInsets, ThermalLevel};
 
 #[cfg(target_os = "android")]
 const ANDROID_PLUGIN_PACKAGE: &str = "dev.zylo.eye";
@@ -26,6 +26,34 @@ pub struct ZyloNativeBridge<R: Runtime> {
     _marker: std::marker::PhantomData<R>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultStatusInfo {
+    pub scheme: String,
+    pub security_level: String,
+    pub strong_box_backed: bool,
+    pub available: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SafPickedFileEntry {
+    pub name: String,
+    pub rel_path: String,
+    pub mime_type: String,
+    pub bytes: u64,
+    pub writable: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SafPickResult {
+    pub staging_id: String,
+    pub files: Vec<SafPickedFileEntry>,
+    pub total_bytes: u64,
+    pub truncated: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BoolReply {
@@ -36,6 +64,12 @@ struct BoolReply {
 #[serde(rename_all = "camelCase")]
 struct SecretReply {
     secret: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PathReply {
+    path: String,
 }
 
 #[derive(Serialize)]
@@ -59,9 +93,47 @@ struct EnabledArg {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct HapticArg<'a> {
+    kind: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct StreamNoticeArg<'a> {
     title: &'a str,
     text: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUrlArg<'a> {
+    url: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SafExportArg<'a> {
+    file_name: &'a str,
+    mime_type: &'a str,
+    content: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LanRegisterArg<'a> {
+    service_name: &'a str,
+    port: u16,
+}
+
+fn haptic_kind_str(kind: &HapticKind) -> &'static str {
+    match kind {
+        HapticKind::Selection => "selection",
+        HapticKind::Light => "light",
+        HapticKind::Medium => "medium",
+        HapticKind::Heavy => "heavy",
+        HapticKind::Success => "success",
+        HapticKind::Warning => "warning",
+    }
 }
 
 impl<R: Runtime> ZyloNativeBridge<R> {
@@ -82,7 +154,9 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn set_keep_screen_on(&self, enabled: bool) -> Result<(), String> {
         #[cfg(target_os = "android")]
         {
-            let Some(handle) = &self.handle else { return Ok(()); };
+            let Some(handle) = &self.handle else {
+                return Ok(());
+            };
             let _: serde_json::Value = handle
                 .run_mobile_plugin("setKeepScreenOn", EnabledArg { enabled })
                 .map_err(|e| e.to_string())?;
@@ -95,7 +169,9 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn set_motion_tilt_enabled(&self, enabled: bool) -> Result<(), String> {
         #[cfg(target_os = "android")]
         {
-            let Some(handle) = &self.handle else { return Ok(()); };
+            let Some(handle) = &self.handle else {
+                return Ok(());
+            };
             let _: serde_json::Value = handle
                 .run_mobile_plugin("setMotionTiltEnabled", EnabledArg { enabled })
                 .map_err(|e| e.to_string())?;
@@ -105,10 +181,50 @@ impl<R: Runtime> ZyloNativeBridge<R> {
         Ok(())
     }
 
+    pub fn recenter_motion(&self) -> Result<bool, String> {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return Ok(false);
+            };
+            let reply: BoolReply = handle
+                .run_mobile_plugin("recenterMotion", ())
+                .map_err(|e| e.to_string())?;
+            return Ok(reply.ok);
+        }
+        #[cfg(not(target_os = "android"))]
+        Ok(false)
+    }
+
+    pub fn haptic_calibrated(&self, kind: &HapticKind) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return false;
+            };
+            return handle
+                .run_mobile_plugin::<BoolReply>(
+                    "hapticCalibrated",
+                    HapticArg {
+                        kind: haptic_kind_str(kind),
+                    },
+                )
+                .map(|r| r.ok)
+                .unwrap_or(false);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = kind;
+            false
+        }
+    }
+
     pub fn app_exit_allowed(&self) -> Result<(), String> {
         #[cfg(target_os = "android")]
         {
-            let Some(handle) = &self.handle else { return Ok(()); };
+            let Some(handle) = &self.handle else {
+                return Ok(());
+            };
             let _: serde_json::Value = handle
                 .run_mobile_plugin("appExitAllowed", ())
                 .map_err(|e| e.to_string())?;
@@ -116,10 +232,51 @@ impl<R: Runtime> ZyloNativeBridge<R> {
         Ok(())
     }
 
+    pub fn post_observer_notification(&self, title: &str, text: &str) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return false;
+            };
+            return handle
+                .run_mobile_plugin::<BoolReply>(
+                    "postObserverNotification",
+                    StreamNoticeArg { title, text },
+                )
+                .map(|r| r.ok)
+                .unwrap_or(false);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (title, text);
+            false
+        }
+    }
+
+    pub fn open_external_url(&self, url: &str) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return false;
+            };
+            return handle
+                .run_mobile_plugin::<BoolReply>("openExternalUrl", OpenUrlArg { url })
+                .map(|r| r.ok)
+                .unwrap_or(false);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = url;
+            false
+        }
+    }
+
     pub fn vault_set(&self, key: &str, secret: &str) -> Result<Option<bool>, String> {
         #[cfg(target_os = "android")]
         {
-            let Some(handle) = &self.handle else { return Ok(None); };
+            let Some(handle) = &self.handle else {
+                return Ok(None);
+            };
             let reply: BoolReply = handle
                 .run_mobile_plugin("vaultSet", VaultSetArg { key, secret })
                 .map_err(|e| e.to_string())?;
@@ -135,7 +292,9 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn vault_has(&self, key: &str) -> Result<Option<bool>, String> {
         #[cfg(target_os = "android")]
         {
-            let Some(handle) = &self.handle else { return Ok(None); };
+            let Some(handle) = &self.handle else {
+                return Ok(None);
+            };
             let reply: BoolReply = handle
                 .run_mobile_plugin("vaultHas", KeyArg { key })
                 .map_err(|e| e.to_string())?;
@@ -151,7 +310,9 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn vault_delete(&self, key: &str) -> Result<bool, String> {
         #[cfg(target_os = "android")]
         {
-            let Some(handle) = &self.handle else { return Ok(false); };
+            let Some(handle) = &self.handle else {
+                return Ok(false);
+            };
             let _: serde_json::Value = handle
                 .run_mobile_plugin("vaultDelete", KeyArg { key })
                 .map_err(|e| e.to_string())?;
@@ -164,12 +325,38 @@ impl<R: Runtime> ZyloNativeBridge<R> {
         }
     }
 
+    pub fn vault_status(&self) -> Option<VaultStatusInfo> {
+        #[cfg(target_os = "android")]
+        {
+            let handle = self.handle.as_ref()?;
+            return handle.run_mobile_plugin("vaultStatus", ()).ok();
+        }
+        #[cfg(not(target_os = "android"))]
+        None
+    }
+
+    pub fn get_files_dir(&self) -> Option<std::path::PathBuf> {
+        #[cfg(target_os = "android")]
+        {
+            let handle = self.handle.as_ref()?;
+            let reply: PathReply = handle.run_mobile_plugin("getFilesDir", ()).ok()?;
+            if reply.path.trim().is_empty() {
+                return None;
+            }
+            return Some(std::path::PathBuf::from(reply.path));
+        }
+        #[cfg(not(target_os = "android"))]
+        None
+    }
+
     /// Strictly Rust-internal reader used only to attach `Authorization: Bearer` headers.
     /// Never exposed via `tauri::generate_handler!`.
     pub fn vault_get_internal(&self, key: &str) -> Result<Option<String>, String> {
         #[cfg(target_os = "android")]
         {
-            let Some(handle) = &self.handle else { return Ok(None); };
+            let Some(handle) = &self.handle else {
+                return Ok(None);
+            };
             let reply: SecretReply = handle
                 .run_mobile_plugin("vaultGetInternal", KeyArg { key })
                 .map_err(|e| e.to_string())?;
@@ -182,10 +369,121 @@ impl<R: Runtime> ZyloNativeBridge<R> {
         }
     }
 
+    pub fn saf_pick_documents(&self) -> Result<SafPickResult, String> {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return Err("SAF_UNAVAILABLE".into());
+            };
+            return handle
+                .run_mobile_plugin("safPickDocuments", ())
+                .map_err(|e| e.to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        Err("SAF_UNAVAILABLE_ON_HOST".into())
+    }
+
+    pub fn saf_pick_folder(&self) -> Result<SafPickResult, String> {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return Err("SAF_UNAVAILABLE".into());
+            };
+            return handle
+                .run_mobile_plugin("safPickFolder", ())
+                .map_err(|e| e.to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        Err("SAF_UNAVAILABLE_ON_HOST".into())
+    }
+
+    pub fn saf_export_text(&self, file_name: &str, mime_type: &str, content: &str) -> Result<bool, String> {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return Err("SAF_UNAVAILABLE".into());
+            };
+            let reply: BoolReply = handle
+                .run_mobile_plugin(
+                    "safExportText",
+                    SafExportArg {
+                        file_name,
+                        mime_type,
+                        content,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            return Ok(reply.ok);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (file_name, mime_type, content);
+            Err("SAF_UNAVAILABLE_ON_HOST".into())
+        }
+    }
+
+    pub fn lan_nsd_register(&self, service_name: &str, port: u16) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return false;
+            };
+            return handle
+                .run_mobile_plugin::<BoolReply>(
+                    "lanNsdRegister",
+                    LanRegisterArg { service_name, port },
+                )
+                .map(|r| r.ok)
+                .unwrap_or(false);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (service_name, port);
+            false
+        }
+    }
+
+    pub fn lan_nsd_unregister(&self) {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return;
+            };
+            let _ = handle.run_mobile_plugin::<serde_json::Value>("lanNsdUnregister", ());
+        }
+    }
+
+    pub fn lan_nsd_discover(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return false;
+            };
+            return handle
+                .run_mobile_plugin::<BoolReply>("lanNsdDiscover", ())
+                .map(|r| r.ok)
+                .unwrap_or(false);
+        }
+        #[cfg(not(target_os = "android"))]
+        false
+    }
+
+    pub fn lan_nsd_stop_discover(&self) {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return;
+            };
+            let _ = handle.run_mobile_plugin::<serde_json::Value>("lanNsdStopDiscover", ());
+        }
+    }
+
     pub fn probe_hardware(&self) -> Result<Option<NativeHardwareInfo>, String> {
         #[cfg(target_os = "android")]
         {
-            let Some(handle) = &self.handle else { return Ok(None); };
+            let Some(handle) = &self.handle else {
+                return Ok(None);
+            };
             let info: NativeHardwareInfo = handle
                 .run_mobile_plugin("probeHardware", ())
                 .map_err(|e| e.to_string())?;
@@ -198,7 +496,9 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn start_foreground_stream(&self, title: &str, text: &str) {
         #[cfg(target_os = "android")]
         {
-            let Some(handle) = &self.handle else { return; };
+            let Some(handle) = &self.handle else {
+                return;
+            };
             let _ = handle.run_mobile_plugin::<serde_json::Value>(
                 "startForegroundStream",
                 StreamNoticeArg { title, text },
@@ -211,9 +511,10 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn stop_foreground_stream(&self) {
         #[cfg(target_os = "android")]
         {
-            let Some(handle) = &self.handle else { return; };
-            let _ = handle
-                .run_mobile_plugin::<serde_json::Value>("stopForegroundStream", ());
+            let Some(handle) = &self.handle else {
+                return;
+            };
+            let _ = handle.run_mobile_plugin::<serde_json::Value>("stopForegroundStream", ());
         }
     }
 }
@@ -253,34 +554,18 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .setup(|app, api| {
             #[cfg(target_os = "android")]
             let bridge = {
-                // Gracefully handle register_android_plugin failure — log to rust_boot.log and continue with stub bridge (handle = None)
-                let handle = match api.register_android_plugin(ANDROID_PLUGIN_PACKAGE, ANDROID_PLUGIN_CLASS) {
-                    Ok(h) => {
-                        bind_android_event_channel(app, &h);
-                        Some(h)
-                    }
-                    Err(e) => {
-                        // Log to rust_boot.log (same path as lib.rs breadcrumbs)
-                        use std::fs::{create_dir_all, OpenOptions};
-                        use std::io::Write;
-                        use std::time::{SystemTime, UNIX_EPOCH};
-                        let ts = SystemTime::now()
-                            .duration_since(UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis();
-                        let log_line = format!("[{}] register_android_plugin_err: {}\n", ts, e);
-                        let path = "/storage/emulated/0/Android/data/dev.zylo.eye/files/rust_boot.log";
-                        if let Some(parent) = std::path::Path::new(path).parent() {
-                            let _ = create_dir_all(parent);
+                let handle =
+                    match api.register_android_plugin(ANDROID_PLUGIN_PACKAGE, ANDROID_PLUGIN_CLASS)
+                    {
+                        Ok(h) => {
+                            bind_android_event_channel(app, &h);
+                            Some(h)
                         }
-                        let _ = OpenOptions::new()
-                            .create(true)
-                            .append(true)
-                            .open(path)
-                            .and_then(|mut f| f.write_all(log_line.as_bytes()));
-                        None
-                    }
-                };
+                        Err(e) => {
+                            eprintln!("zylo-native plugin registration failed: {e}");
+                            None
+                        }
+                    };
                 ZyloNativeBridge { handle }
             };
             #[cfg(not(target_os = "android"))]

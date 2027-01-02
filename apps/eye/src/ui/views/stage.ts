@@ -4,6 +4,9 @@
  * First-class home destination designed for one-handed late-night reading:
  * - Ruleset Manifest badge + quiet Crystallizing World diff strip.
  * - Vertical spine with editable player/character squircle portraits.
+ * - Interactive word-token press-and-hold (380ms + haptic tick + `contextmenu`)
+ *   opening a top-layer 3-option Observer popover (`Pin to note`, `Quote in reply`,
+ *   `Branch from turn`) with native WebView text-callout suppression.
  * - Conditional Scene Audio/TTS rail (HIDDEN completely when no TTS pack installed).
  * - IME-pinned composer + inverted bone-paper send trigger + honest 2px impulse rail.
  * - Empty App default with clear invitation + opt-in zero-token Workbench preview.
@@ -36,10 +39,161 @@ function createAvatar(kind: 'player' | 'character', label: string, onPick: () =>
   return btn;
 }
 
+function populateWordTokens(container: HTMLElement, rawText: string): void {
+  const formatted = smartPunctuation(rawText);
+  const parts = formatted.split(/(\s+)/);
+  for (const part of parts) {
+    if (!part) continue;
+    if (/^\s+$/.test(part)) {
+      container.appendChild(document.createTextNode(part));
+      continue;
+    }
+    const cleanWord = part.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9'’-]+$/g, '') || part;
+    const span = document.createElement('span');
+    span.className = 'm2-word-tok';
+    span.dataset['word'] = cleanWord;
+    span.textContent = part;
+    container.appendChild(span);
+  }
+}
+
 export function mountStageView(ctx: M2ViewContext): M2MountedView {
   const root = document.createElement('section');
   root.className = 'm2-view m2-stage';
-  root.setAttribute('aria-label', 'Reading Room');
+  root.setAttribute('aria-label', ctx.label('Stage'));
+
+  const cleanups: Array<() => void> = [];
+
+  // Shared top-layer 3-option word action popover (`popover="auto"` with viewport-clamped fallback)
+  const wordPopover = document.createElement('div');
+  wordPopover.className = 'm2-word-popover';
+  wordPopover.setAttribute('role', 'menu');
+  wordPopover.setAttribute('aria-label', 'Word actions');
+  wordPopover.setAttribute('popover', 'auto');
+  const supportsPopover = typeof (wordPopover as { showPopover?: () => void }).showPopover === 'function';
+  if (!supportsPopover) {
+    wordPopover.hidden = true;
+  }
+
+  let activeWordEl: HTMLElement | null = null;
+  let activeWordText = '';
+  let activeTurnNumber = 0;
+
+  const closeWordPopover = (): void => {
+    activeWordEl?.classList.remove('is-pressed');
+    activeWordEl = null;
+    if (supportsPopover) {
+      try {
+        (wordPopover as { hidePopover?: () => void }).hidePopover?.();
+      } catch {
+        // Already hidden.
+      }
+    } else {
+      wordPopover.hidden = true;
+    }
+  };
+
+  const popWordLabel = document.createElement('span');
+  popWordLabel.className = 'm2-word-popover-head';
+  popWordLabel.textContent = 'Selected word';
+
+  const popActions = document.createElement('div');
+  popActions.className = 'm2-word-popover-actions';
+
+  const makePopAction = (plainLabel: string, handler: () => void): HTMLButtonElement => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'm2-word-popover-btn';
+    b.setAttribute('role', 'menuitem');
+    b.textContent = ctx.label(plainLabel);
+    b.addEventListener('click', () => {
+      ctx.bridge.haptic('light');
+      handler();
+      closeWordPopover();
+    });
+    return b;
+  };
+
+  const pinBtn = makePopAction('Pin to note', () => {
+    if (!activeWordText) return;
+    ctx.session.pinColdEntry(activeWordText);
+    void ctx.session.storeBundle.pcm
+      .createMemory({
+        content: `Pinned cue from turn ${activeTurnNumber}: "${activeWordText}"`,
+        type: 'working_note',
+        scope: 'project',
+        project_id: ctx.session.projectId,
+        tags: ['pinned', 'stage'],
+      })
+      .catch(() => {
+        // Keep session pin even if persistence rejects.
+      });
+    ctx.toast(`Pinned "${activeWordText}".`);
+  });
+
+  const quoteBtn = makePopAction('Quote in reply', () => {
+    if (!activeWordText) return;
+    const prefix = input.value.trim() ? `${input.value.trim()} ` : '';
+    input.value = `${prefix}"${activeWordText}" `;
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(120, input.scrollHeight)}px`;
+    input.focus();
+  });
+
+  const branchBtn = makePopAction('Branch from turn', () => {
+    try {
+      const nextNum = ctx.session.forks.length + 1;
+      ctx.session.createWhatIfFork(`fork_${nextNum}`, activeTurnNumber > 0 ? activeTurnNumber : undefined);
+      ctx.bridge.haptic('success');
+      ctx.toast(`Forked branch ${nextNum} at turn ${activeTurnNumber || ctx.session.currentTurn}.`);
+    } catch (err) {
+      ctx.toast(err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  popActions.append(pinBtn, quoteBtn, branchBtn);
+  wordPopover.append(popWordLabel, popActions);
+
+  const openWordMenu = (wordEl: HTMLElement, word: string, x: number, y: number, turnNum: number): void => {
+    activeWordEl?.classList.remove('is-pressed');
+    activeWordEl = wordEl;
+    activeWordEl.classList.add('is-pressed');
+    activeWordText = word;
+    activeTurnNumber = turnNum;
+    popWordLabel.textContent = `"${word}"`;
+
+    if (supportsPopover) {
+      try {
+        (wordPopover as { showPopover?: () => void }).showPopover?.();
+      } catch {
+        wordPopover.hidden = false;
+      }
+    } else {
+      wordPopover.hidden = false;
+    }
+
+    const vw = globalThis.innerWidth || 390;
+    const vh = globalThis.innerHeight || 844;
+    const rect = wordEl.getBoundingClientRect();
+    const anchorX = Number.isFinite(x) && x > 0 ? x : rect.left + rect.width * 0.5;
+    const anchorY = Number.isFinite(y) && y > 0 ? y : rect.top;
+    const menuW = 216;
+    const menuH = 186;
+    const left = Math.max(12, Math.min(vw - menuW - 12, anchorX - menuW * 0.5));
+    const top = anchorY > menuH + 88 ? anchorY - menuH - 14 : Math.min(vh - menuH - 24, anchorY + 26);
+    wordPopover.style.left = `${Math.round(left)}px`;
+    wordPopover.style.top = `${Math.round(top)}px`;
+  };
+
+  if (!supportsPopover) {
+    const onDocDown = (ev: PointerEvent): void => {
+      if (!wordPopover.hidden && !wordPopover.contains(ev.target as Node)) {
+        closeWordPopover();
+      }
+    };
+    document.addEventListener('pointerdown', onDocDown);
+    cleanups.push(() => document.removeEventListener('pointerdown', onDocDown));
+  }
 
   // Top App Bar
   const bar = document.createElement('header');
@@ -59,7 +213,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   brand.className = 'm2-topbar-titles';
   const title = document.createElement('h1');
   title.className = 'm2-title';
-  title.textContent = ctx.session.baseMap.title || 'Stage';
+  title.textContent = ctx.session.baseMap.title || ctx.label('Stage');
   const sub = document.createElement('span');
   sub.className = 'm2-subtitle';
   const manifestRaw = String((ctx.session.manifest as { preset_id?: string }).preset_id ?? 'sandbox').replace(/_/g, ' ').trim();
@@ -74,7 +228,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   const saveBtn = document.createElement('button');
   saveBtn.type = 'button';
   saveBtn.className = 'm2-icon-btn';
-  saveBtn.setAttribute('aria-label', 'Save snapshot');
+  saveBtn.setAttribute('aria-label', ctx.label('Save snapshot'));
   const saveIcon = createZyloIcon('save', { size: 18 });
   saveBtn.appendChild(saveIcon);
   saveBtn.addEventListener('click', () => {
@@ -155,6 +309,72 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
     audioBar.append(playAudioBtn, stopAudioBtn, audioMeta);
   }
 
+  // Attach delegated press-and-hold + contextmenu on narration prose paragraphs
+  const attachWordMenuGesture = (proseEl: HTMLElement, turnNum: number): void => {
+    let holdTimer: ReturnType<typeof setTimeout> | null = null;
+    let startX = 0;
+    let startY = 0;
+    let pendingWordEl: HTMLElement | null = null;
+
+    const clearHold = (): void => {
+      if (holdTimer !== null) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      pendingWordEl = null;
+    };
+
+    const onDown = (ev: PointerEvent): void => {
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>('.m2-word-tok');
+      if (!target) return;
+      clearHold();
+      pendingWordEl = target;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      holdTimer = setTimeout(() => {
+        const wordEl = pendingWordEl;
+        holdTimer = null;
+        if (!wordEl) return;
+        const word = wordEl.dataset['word'] ?? wordEl.textContent?.trim() ?? '';
+        if (!word) return;
+        ctx.bridge.haptic('medium');
+        openWordMenu(wordEl, word, startX, startY, turnNum);
+      }, 380);
+    };
+
+    const onMove = (ev: PointerEvent): void => {
+      if (holdTimer !== null && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) {
+        clearHold();
+      }
+    };
+
+    const onContext = (ev: MouseEvent): void => {
+      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>('.m2-word-tok');
+      if (!target) return;
+      ev.preventDefault();
+      clearHold();
+      const word = target.dataset['word'] ?? target.textContent?.trim() ?? '';
+      if (!word) return;
+      ctx.bridge.haptic('light');
+      openWordMenu(target, word, ev.clientX, ev.clientY, turnNum);
+    };
+
+    proseEl.addEventListener('pointerdown', onDown);
+    proseEl.addEventListener('pointermove', onMove);
+    proseEl.addEventListener('pointerup', clearHold);
+    proseEl.addEventListener('pointercancel', clearHold);
+    proseEl.addEventListener('contextmenu', onContext);
+    cleanups.push(() => {
+      clearHold();
+      proseEl.removeEventListener('pointerdown', onDown);
+      proseEl.removeEventListener('pointermove', onMove);
+      proseEl.removeEventListener('pointerup', clearHold);
+      proseEl.removeEventListener('pointercancel', clearHold);
+      proseEl.removeEventListener('contextmenu', onContext);
+    });
+  };
+
   const renderTurns = (target: HTMLElement): void => {
     target.innerHTML = '';
     if (ctx.turns.length === 0) {
@@ -175,7 +395,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
 
       const h = document.createElement('h2');
       h.className = 'm2-empty-title';
-      h.textContent = 'Empty ledger ready';
+      h.textContent = ctx.label('Empty ledger ready');
       const p = document.createElement('p');
       p.className = 'm2-empty-copy';
       p.textContent = 'Connect a local or API model in Settings, or load the zero-token preview scene to inspect the reading room.';
@@ -185,7 +405,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
       const wbBtn = document.createElement('button');
       wbBtn.type = 'button';
       wbBtn.className = 'm2-btn m2-btn-primary';
-      wbBtn.textContent = 'Load preview scene';
+      wbBtn.textContent = ctx.label('Load preview scene');
       wbBtn.addEventListener('click', () => {
         ctx.bridge.haptic('medium');
         ctx.toggleWorkbench();
@@ -194,7 +414,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
       const modelsBtn = document.createElement('button');
       modelsBtn.type = 'button';
       modelsBtn.className = 'm2-btn';
-      modelsBtn.textContent = 'Models and seals';
+      modelsBtn.textContent = ctx.label('Models and seals');
       modelsBtn.addEventListener('click', () => {
         ctx.bridge.haptic('selection');
         ctx.pushRoute('models');
@@ -246,7 +466,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
       head.className = 'm2-turn-head';
       const who = document.createElement('span');
       who.className = 'm2-turn-speaker';
-      who.textContent = turn.speaker ?? (turn.kind === 'system' ? 'Ledger' : turn.kind === 'input' ? media.playerName : media.characterName);
+      who.textContent = turn.speaker ?? (turn.kind === 'system' ? ctx.label('Ledger') : turn.kind === 'input' ? media.playerName : media.characterName);
       if (turn.kind === 'narration' && idx === ctx.turns.length - 1) {
         const pin = document.createElement('span');
         pin.className = 'm2-speaker-dot';
@@ -260,13 +480,25 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
 
       const prose = document.createElement('p');
       prose.className = turn.kind === 'system' ? 'm2-turn-system-text' : turn.kind === 'input' ? 'm2-turn-input-text' : 'm2-turn-prose';
-      prose.textContent = smartPunctuation(turn.body);
+      const turnMatch = turn.meta.match(/Turn\s+(\d+)/i);
+      const turnNum = turnMatch ? Number(turnMatch[1]) : ctx.session.currentTurn;
+      if (turn.kind === 'narration') {
+        populateWordTokens(prose, turn.body);
+        attachWordMenuGesture(prose, turnNum);
+      } else {
+        prose.textContent = smartPunctuation(turn.body);
+      }
       content.append(head, prose);
 
       if (turn.kind === 'narration' && idx === ctx.turns.length - 1) {
+        const hint = document.createElement('span');
+        hint.className = 'm2-word-hint';
+        hint.textContent = 'Hold any word to pin, cite, or fork.';
+        content.appendChild(hint);
+
         const actRow = document.createElement('div');
         actRow.className = 'm2-turn-actions';
-        for (const [label, fn] of [
+        for (const [plainLabel, fn] of [
           ['Continue', () => ctx.dispatchPrompt('Continue the scene.')],
           ['Reroll', () => ctx.dispatchPrompt('Generate an alternate beat from the same state.')],
           ['Branch', () => {
@@ -274,7 +506,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
               const nextNum = ctx.session.forks.length + 1;
               ctx.session.createWhatIfFork(`fork_${nextNum}`);
               ctx.bridge.haptic('success');
-              ctx.toast(`Created Branch ${nextNum}.`);
+              ctx.toast(`Created branch ${nextNum}.`);
             } catch (err) {
               ctx.toast(err instanceof Error ? err.message : String(err));
             }
@@ -283,7 +515,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
           const b = document.createElement('button');
           b.type = 'button';
           b.className = 'm2-chip';
-          b.textContent = label;
+          b.textContent = ctx.label(plainLabel);
           b.addEventListener('click', () => {
             ctx.bridge.haptic('light');
             fn();
@@ -377,7 +609,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   const dryBtn = document.createElement('button');
   dryBtn.type = 'button';
   dryBtn.className = 'm2-util-link';
-  dryBtn.textContent = 'Dry-run';
+  dryBtn.textContent = ctx.label('Dry-run');
   dryBtn.addEventListener('click', () => {
     ctx.bridge.haptic('selection');
     void ctx.runDryRun(input.value.trim() || 'Inspect active scene state.');
@@ -387,7 +619,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   rbBtn.className = 'm2-util-link';
   const hasRollback = ctx.session.snapshots.length > 0;
   rbBtn.disabled = !hasRollback;
-  rbBtn.textContent = 'Rollback';
+  rbBtn.textContent = ctx.label('Rollback');
   rbBtn.addEventListener('click', () => {
     const latest = ctx.session.snapshots[ctx.session.snapshots.length - 1];
     if (!latest) return;
@@ -408,11 +640,12 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   utilRow.append(dryBtn, rbBtn, probeLink);
   composerDock.appendChild(utilRow);
 
-  root.append(bar, scroll, composerDock);
+  root.append(bar, scroll, composerDock, wordPopover);
 
   // Scroll-linked subtle top bar separation (no JS scroll library)
   const onScroll = (): void => {
     bar.dataset['scrolled'] = scroll.scrollTop > 8 ? 'true' : 'false';
+    closeWordPopover();
   };
   scroll.addEventListener('scroll', onScroll, { passive: true });
 
@@ -433,6 +666,8 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
     },
     dispose() {
       scroll.removeEventListener('scroll', onScroll);
+      closeWordPopover();
+      for (const fn of cleanups) fn();
     },
   };
 }

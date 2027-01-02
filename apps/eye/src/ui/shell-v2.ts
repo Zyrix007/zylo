@@ -14,6 +14,7 @@
  */
 import { appendOverlayEntry, createBaseMap, createCurrentReport, resolveRulesetManifest } from 'zylo-core';
 import { EyeSession } from '../adapters/engine-session.js';
+import { TauriPcmStore } from '../adapters/tauri-pcm-store.js';
 import { probeEyeHardware } from '../adapters/hardware.js';
 import { attachEdgeSwipeBack } from '../gestures/edge-back.js';
 import { EyeFallbackController } from '../graphics/fallback-controller.js';
@@ -22,7 +23,9 @@ import { createNativeBridge, type NativeBridge } from '../native/bridge.js';
 import { bindNativeInsetsAndLifecycle } from '../native/insets.js';
 import { createHubPulseOverlay } from './hub-pulse.js';
 import { mountVoidNodeLayer, type VoidNodeLayerController } from './hub.js';
+import { lexiconLabel } from './lexicon.js';
 import { getSceneBackground } from './media-slots.js';
+import { mountOnboardingView } from './onboarding.js';
 import { applyBlueNoiseDither, scoreFuzzy } from './text-format.js';
 import { createToastController } from './toast.js';
 import { buildBlackoutKnotsMarkup } from './vines.js';
@@ -150,6 +153,9 @@ function loadPrefs(reducedDefault: boolean): M2Prefs {
             : 'auto',
         textScale: p.textScale === 1.15 || p.textScale === 1.3 ? p.textScale : 1,
         audioCues: Boolean(p.audioCues),
+        observerLexicon: typeof p.observerLexicon === 'boolean' ? p.observerLexicon : true,
+        onboardingDone: Boolean(p.onboardingDone),
+        onboardingTrack: p.onboardingTrack === 'guided' ? 'guided' : 'clinical',
       };
     }
   } catch {
@@ -164,6 +170,9 @@ function loadPrefs(reducedDefault: boolean): M2Prefs {
     rendererPref: 'auto',
     textScale: 1,
     audioCues: false,
+    observerLexicon: true,
+    onboardingDone: false,
+    onboardingTrack: 'clinical',
   };
 }
 
@@ -612,6 +621,10 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   hubPulseHost.className = 'm2-hub-pulse-layer';
   hubPulseHost.setAttribute('aria-hidden', 'true');
 
+  const onboardingHost = document.createElement('div');
+  onboardingHost.className = 'm2-onboarding-host';
+  onboardingHost.hidden = true;
+
   rootEl.append(
     bgStage,
     sceneBg,
@@ -627,6 +640,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     toastHost,
     liveFallback,
     grainVeil,
+    onboardingHost,
   );
   applyBlueNoiseDither(rootEl);
 
@@ -724,6 +738,43 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     if (row) row.appendChild(pin);
   }
 
+  const label = (plain: string): string => lexiconLabel(plain, prefs.observerLexicon);
+
+  let disposeOnboarding: (() => void) | null = null;
+  const openOnboarding = (): void => {
+    disposeOnboarding?.();
+    onboardingHost.innerHTML = '';
+    onboardingHost.hidden = false;
+    rootEl.dataset['onboarding'] = 'true';
+    bgCtrl?.setApertureTarget(0.32);
+    disposeOnboarding = mountOnboardingView(onboardingHost, session?.pureHarness ?? true, {
+      onComplete(result) {
+        prefs.onboardingDone = true;
+        prefs.onboardingTrack = result.track;
+        savePrefs();
+        if (session) session.pureHarness = result.pureHarness;
+        delete rootEl.dataset['onboarding'];
+        onboardingHost.hidden = true;
+        onboardingHost.innerHTML = '';
+        disposeOnboarding = null;
+        bridge.haptic('success');
+        if (!bootOpened) {
+          runColdBootWake();
+        } else {
+          bgCtrl?.setApertureTarget(1);
+          fireWireBurst('hub');
+        }
+      },
+      onHighlightNode(nodeId) {
+        bgCtrl?.setHoveredNode(nodeId);
+        hubPulse.setActiveNode(nodeId);
+      },
+      onPreviewAperture(openAmount) {
+        bgCtrl?.setApertureTarget(Math.max(0.28, Math.min(1, 0.28 + openAmount * 0.72)));
+      },
+    });
+  };
+
   const syncHubReadouts = (): void => {
     if (!session) return;
     const isConnected = session.lastProbe?.status === 'hired';
@@ -732,18 +783,28 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     const snapCount = session.snapshots.length;
 
     const descriptors: Record<string, string> = {
-      hub: turns.length > 0 ? `Turn ${session.currentTurn} · Resume` : workbenchActive ? 'Preview ready' : 'Empty ledger',
+      hub: turns.length > 0 ? `Turn ${session.currentTurn} · Resume` : workbenchActive ? 'Preview ready' : label('Empty ledger ready'),
       worlds: workbenchActive ? session.baseMap.title || 'Meridian Relay' : pluralize(worldCount, 'index', 'indexes'),
       characters: pluralize(charCount, 'profile'),
       bridge: isConnected ? (session.lastProbe?.models[0] ?? 'Connected') : 'Unprobed',
       replay: pluralize(snapCount, 'snapshot'),
       settings: `${syncSummary} · ${installedPackCount === 0 ? '0 packs' : pluralize(installedPackCount, 'pack')}`,
     };
+    const plaqueTitles: Record<string, string> = {
+      hub: label('Play'),
+      worlds: label('Worlds'),
+      characters: label('Cast'),
+      bridge: label('Models and seals'),
+      replay: label('Ledger'),
+      settings: label('Settings'),
+    };
 
     for (const [id, text] of Object.entries(descriptors)) {
       const cap = voidNodesCtrl.getCapsuleElement(id);
       const codeEl = cap?.querySelector<HTMLElement>('.eye-capsule-code');
       if (codeEl) codeEl.textContent = text;
+      const lblEl = cap?.querySelector<HTMLElement>('.eye-capsule-label');
+      if (lblEl && plaqueTitles[id]) lblEl.textContent = plaqueTitles[id]!;
     }
 
     hubStatus.textContent = workbenchActive
@@ -754,6 +815,9 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   };
 
   let bgCtrl: EyeFallbackController | null = null;
+  let recenterAll: () => void = () => {
+    void bridge.recenterMotion();
+  };
 
   let syncMotionSensor: () => void = () => {};
   const updateBackdrop = (): void => {
@@ -781,12 +845,17 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     const shouldLowPower = lifecyclePaused || streaming || (route === 'stage' && turns.length > 0);
     bgCtrl?.setPresenceOpacity(opacity);
     bgCtrl?.setLowPower(shouldLowPower);
+    if (route !== 'hub' || prefs.reducedMotion || bgCtrl?.mode === 'plain_text') {
+      hubPulseHost.style.transform = '';
+      nodesLayer.style.transform = '';
+    }
     syncMotionSensor();
   };
 
   const syncPrefsToDom = (): void => {
     rootEl.dataset['reducedMotion'] = String(prefs.reducedMotion);
     rootEl.dataset['playSerif'] = String(prefs.playSerif);
+    rootEl.dataset['lexicon'] = prefs.observerLexicon ? 'observer' : 'plain';
     rootEl.style.setProperty('--eye-ink-lum', `${prefs.inkLuminance}%`);
     rootEl.style.setProperty('--eye-font-scale', String(prefs.textScale));
     if (bgCtrl) {
@@ -802,6 +871,13 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     rootEl.dataset['surface'] = cur;
     rootEl.dataset['subview'] = String(subview);
     for (const btn of Array.from(nav.querySelectorAll<HTMLButtonElement>('.m2-nav-btn'))) {
+      const tabId = btn.dataset['tab'] as M2TabId | undefined;
+      const tabSpec = NAV_TABS.find((t) => t.id === tabId);
+      const lblEl = btn.querySelector<HTMLElement>('.m2-nav-label');
+      if (lblEl && tabSpec) {
+        lblEl.textContent = label(tabSpec.label);
+        btn.setAttribute('aria-label', label(tabSpec.label));
+      }
       const on = activeTab !== null && btn.dataset['tab'] === activeTab;
       btn.dataset['active'] = String(on);
       if (on) btn.setAttribute('aria-current', 'page');
@@ -856,6 +932,26 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     }
   };
 
+  // Capture-phase WebGL context recovery so transient GPU/driver loss restores WebGL2 instead of sticking on plain_text
+  let contextRecoverTimer: ReturnType<typeof setTimeout> | null = null;
+  const onWebglLost = (ev: Event): void => {
+    ev.preventDefault();
+    rootEl.dataset['renderer'] = 'plain_text';
+  };
+  const onWebglRestored = (): void => {
+    if (contextRecoverTimer !== null) clearTimeout(contextRecoverTimer);
+    contextRecoverTimer = setTimeout(() => {
+      contextRecoverTimer = null;
+      if (prefs.rendererPref !== 'plain_text') {
+        bgCtrl?.setPreference(prefs.rendererPref);
+        syncPrefsToDom();
+        updateBackdrop();
+      }
+    }, 180);
+  };
+  bgStage.addEventListener('webglcontextlost', onWebglLost, true);
+  bgStage.addEventListener('webglcontextrestored', onWebglRestored, true);
+
   // Initialize living 3-plane WebGL2/Canvas2D engine at full aperture (wake mask drives real-time reveal)
   try {
     bgCtrl = new EyeFallbackController(bgStage, {
@@ -871,6 +967,10 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
         if (pupil) {
           pupil.setAttribute('cx', (24 + px * 2.4).toFixed(2));
           pupil.setAttribute('cy', (17 + py * 1.4).toFixed(2));
+        }
+        if (!prefs.reducedMotion && currentRoute() === 'hub' && bgCtrl?.mode !== 'plain_text') {
+          hubPulseHost.style.transform = `translate3d(${(px * 15).toFixed(2)}px, ${(py * 11).toFixed(2)}px, 0)`;
+          nodesLayer.style.transform = `translate3d(${(px * 8.5).toFixed(2)}px, ${(py * 5.5).toFixed(2)}px, 0)`;
         }
       },
       onProjectedNodes: (nodes, width, height) => {
@@ -925,10 +1025,14 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
       turns,
       streaming,
       workbenchActive,
+      label,
+      openOnboarding,
+      recenterMotion: () => recenterAll(),
       setPrefs(patch) {
         Object.assign(prefs, patch);
         savePrefs();
         syncPrefsToDom();
+        syncNavUi();
         if (patch.rendererPref) bgCtrl?.setPreference(patch.rendererPref);
         updateBackdrop();
       },
@@ -1337,20 +1441,178 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     requestAnimationFrame(() => input.focus());
   };
 
-  // Living 3D parallax (pointer drag / move + passive Android deviceorientation)
+  // Living 3D parallax + inertial drag/wheel physics + passive gyro tilt
+  let gyroX = 0;
+  let gyroY = 0;
+  let dragX = 0;
+  let dragY = 0;
+  let velX = 0;
+  let velY = 0;
+  let dragActive = false;
+  let dragPointerId: number | null = null;
+  let lastPtrX = 0;
+  let lastPtrY = 0;
+  let lastPtrTs = 0;
+  let inertiaRaf: number | null = null;
+  let lastBrandTapMs = 0;
+
+  const applyCombinedParallax = (): void => {
+    const tx = Math.max(-1, Math.min(1, gyroX + dragX));
+    const ty = Math.max(-1, Math.min(1, gyroY + dragY));
+    bgCtrl?.setParallaxTarget(tx, ty);
+  };
+
+  const stopInertia = (): void => {
+    if (inertiaRaf !== null) {
+      cancelAnimationFrame(inertiaRaf);
+      inertiaRaf = null;
+    }
+  };
+
+  const startInertiaCoast = (): void => {
+    stopInertia();
+    if (prefs.reducedMotion || lifecyclePaused || typeof requestAnimationFrame !== 'function') {
+      dragX = 0;
+      dragY = 0;
+      velX = 0;
+      velY = 0;
+      applyCombinedParallax();
+      return;
+    }
+    let lastTs = performance.now();
+    const tick = (now: number): void => {
+      if (dragActive || prefs.reducedMotion || lifecyclePaused) {
+        inertiaRaf = null;
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      // Exponential velocity damping + soft spring return toward resting gyro target
+      const damping = Math.exp(-5.4 * dt);
+      const springK = 3.2;
+      velX = (velX - dragX * springK * dt) * damping;
+      velY = (velY - dragY * springK * dt) * damping;
+      dragX = Math.max(-1, Math.min(1, dragX + velX * dt));
+      dragY = Math.max(-1, Math.min(1, dragY + velY * dt));
+      applyCombinedParallax();
+      if (Math.hypot(dragX, dragY) < 0.004 && Math.hypot(velX, velY) < 0.006) {
+        dragX = 0;
+        dragY = 0;
+        velX = 0;
+        velY = 0;
+        applyCombinedParallax();
+        inertiaRaf = null;
+        return;
+      }
+      inertiaRaf = requestAnimationFrame(tick);
+    };
+    inertiaRaf = requestAnimationFrame(tick);
+  };
+
+  recenterAll = (): void => {
+    gyroX = 0;
+    gyroY = 0;
+    dragX = 0;
+    dragY = 0;
+    velX = 0;
+    velY = 0;
+    stopInertia();
+    applyCombinedParallax();
+    void bridge.recenterMotion().then((ok) => {
+      if (ok) {
+        toastCtrl.show('Tilt center recalibrated.', {
+          reducedMotion: prefs.reducedMotion,
+          liveFallbackEl: liveFallback,
+        });
+      }
+    });
+  };
+
+  const onHubPointerDown = (ev: PointerEvent): void => {
+    if (currentRoute() !== 'hub' || prefs.reducedMotion || lifecyclePaused) return;
+    const tgt = ev.target as HTMLElement | null;
+    if (tgt?.closest('button, a, input, textarea, [role="dialog"], .m2-onboarding-host')) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    stopInertia();
+    dragActive = true;
+    dragPointerId = ev.pointerId;
+    lastPtrX = ev.clientX;
+    lastPtrY = ev.clientY;
+    lastPtrTs = performance.now();
+    velX = 0;
+    velY = 0;
+    try {
+      rootEl.setPointerCapture(ev.pointerId);
+    } catch {
+      // Capture unsupported on synthetic events.
+    }
+  };
+
   const onPointerMove = (ev: PointerEvent): void => {
     if (prefs.reducedMotion || lifecyclePaused) return;
     const w = rootEl.clientWidth || 390;
     const h = rootEl.clientHeight || 844;
-    const nx = Math.max(-1, Math.min(1, (ev.clientX / w) * 2 - 1));
-    const ny = Math.max(-1, Math.min(1, (ev.clientY / h) * 2 - 1));
-    bgCtrl?.setParallaxTarget(nx, ny);
     rootEl.style.setProperty('--mx', `${((ev.clientX / w) * 100).toFixed(1)}%`);
     rootEl.style.setProperty('--my', `${((ev.clientY / h) * 100).toFixed(1)}%`);
+    if (dragActive && ev.pointerId === dragPointerId) {
+      const now = performance.now();
+      const dt = Math.max(0.004, (now - lastPtrTs) / 1000);
+      const dxNorm = ((ev.clientX - lastPtrX) / (w * 0.42));
+      const dyNorm = ((ev.clientY - lastPtrY) / (h * 0.42));
+      dragX = Math.max(-1, Math.min(1, dragX + dxNorm));
+      dragY = Math.max(-1, Math.min(1, dragY + dyNorm));
+      velX = velX * 0.35 + (dxNorm / dt) * 0.65;
+      velY = velY * 0.35 + (dyNorm / dt) * 0.65;
+      lastPtrX = ev.clientX;
+      lastPtrY = ev.clientY;
+      lastPtrTs = now;
+      applyCombinedParallax();
+      return;
+    }
+    if (ev.pointerType === 'mouse' && currentRoute() === 'hub') {
+      dragX = Math.max(-0.65, Math.min(0.65, ((ev.clientX / w) * 2 - 1) * 0.65));
+      dragY = Math.max(-0.65, Math.min(0.65, ((ev.clientY / h) * 2 - 1) * 0.65));
+      applyCombinedParallax();
+    }
   };
+
+  const onHubPointerUp = (ev: PointerEvent): void => {
+    if (!dragActive || ev.pointerId !== dragPointerId) return;
+    dragActive = false;
+    dragPointerId = null;
+    try {
+      rootEl.releasePointerCapture(ev.pointerId);
+    } catch {
+      // Ignore release mismatch.
+    }
+    startInertiaCoast();
+  };
+
   const onPointerLeave = (): void => {
-    bgCtrl?.setParallaxTarget(0, 0);
+    if (!dragActive) startInertiaCoast();
   };
+
+  const onHubWheel = (ev: WheelEvent): void => {
+    if (currentRoute() !== 'hub' || prefs.reducedMotion || lifecyclePaused) return;
+    ev.preventDefault();
+    const scale = 0.0022;
+    dragX = Math.max(-1, Math.min(1, dragX + ev.deltaX * scale));
+    dragY = Math.max(-1, Math.min(1, dragY + ev.deltaY * scale));
+    velX += ev.deltaX * 0.006;
+    velY += ev.deltaY * 0.006;
+    applyCombinedParallax();
+    startInertiaCoast();
+  };
+
+  const onBrandDoubleTap = (): void => {
+    const now = performance.now();
+    if (now - lastBrandTapMs < 320) {
+      recenterAll();
+    }
+    lastBrandTapMs = now;
+  };
+  brandBtn.addEventListener('pointerup', onBrandDoubleTap, { passive: true });
+
   let nativeTiltActive = false;
   let lastMotionEnabled: boolean | null = null;
   syncMotionSensor = (): void => {
@@ -1364,16 +1626,22 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   const onDeviceOrientation = (ev: DeviceOrientationEvent): void => {
     if (nativeTiltActive || prefs.reducedMotion || lifecyclePaused || ev.gamma === null || ev.beta === null) return;
     if (currentRoute() === 'stage' && turns.length > 0) return;
-    const gx = Math.max(-1, Math.min(1, ev.gamma / 28));
-    const gy = Math.max(-1, Math.min(1, (ev.beta - 42) / 28));
-    bgCtrl?.setParallaxTarget(gx, gy);
+    gyroX = Math.max(-1, Math.min(1, ev.gamma / 22));
+    gyroY = Math.max(-1, Math.min(1, (ev.beta - 42) / 22));
+    applyCombinedParallax();
   };
+  rootEl.addEventListener('pointerdown', onHubPointerDown, { passive: true });
   rootEl.addEventListener('pointermove', onPointerMove, { passive: true });
+  rootEl.addEventListener('pointerup', onHubPointerUp, { passive: true });
+  rootEl.addEventListener('pointercancel', onHubPointerUp, { passive: true });
   rootEl.addEventListener('pointerleave', onPointerLeave, { passive: true });
+  rootEl.addEventListener('wheel', onHubWheel, { passive: false });
   const detachMotionTilt = bridge.onMotionTilt((tilt) => {
     nativeTiltActive = true;
     if (prefs.reducedMotion || lifecyclePaused || (currentRoute() === 'stage' && turns.length > 0)) return;
-    bgCtrl?.setParallaxTarget(tilt.gx, tilt.gy);
+    gyroX = tilt.gx;
+    gyroY = tilt.gy;
+    applyCombinedParallax();
     rootEl.style.setProperty('--eye-tilt-x', tilt.gx.toFixed(3));
     rootEl.style.setProperty('--eye-tilt-y', tilt.gy.toFixed(3));
   });
@@ -1385,11 +1653,33 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     globalThis.addEventListener?.('deviceorientation', onDeviceOrientation, { passive: true });
   }
 
-  // Native insets, lifecycle & back hooks
+  // Native insets, lifecycle & back hooks (+ foreground SSE replay + Observer thermal notice)
+  let lastThermalNotified: string | null = null;
   const detachNative = bindNativeInsetsAndLifecycle(rootEl, bridge, (payload) => {
+    const wasPaused = lifecyclePaused;
     lifecyclePaused = payload.state !== 'foreground';
     if (lifecyclePaused) {
       void bridge.ttsStop();
+      stopInertia();
+    } else if (wasPaused) {
+      void session?.replayActiveNativeStream();
+    }
+    if (
+      (payload.thermal === 'serious' || payload.thermal === 'critical') &&
+      payload.thermal !== lastThermalNotified
+    ) {
+      lastThermalNotified = payload.thermal;
+      const msg =
+        payload.thermal === 'critical'
+          ? 'Device temperature critical. Lowering graphics load.'
+          : 'Device running warm. Adaptive pacing active.';
+      toastCtrl.show(msg, {
+        reducedMotion: prefs.reducedMotion,
+        liveFallbackEl: liveFallback,
+      });
+      void bridge.postObserverNotification('Zylo thermal notice', msg);
+    } else if (payload.thermal === 'nominal') {
+      lastThermalNotified = null;
     }
     syncPrefsToDom();
     updateBackdrop();
@@ -1479,17 +1769,26 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     syncHubReadouts();
   });
 
-  // Boot cleanly onto the living filament Hub (Empty App default — zero bundled canon)
+  // Boot cleanly onto onboarding (first launch) or the living filament Hub (Empty App default)
   syncPrefsToDom();
   syncNavUi();
   updateBackdrop();
-  runColdBootWake();
+  if (!prefs.onboardingDone) {
+    openOnboarding();
+  } else {
+    runColdBootWake();
+  }
 
   if (session) {
     syncHubReadouts();
     if (pendingRoute) mountRoute('tab');
   } else {
-    void EyeSession.create({ projectId: 'proj_local_eye' }).then((created: EyeSession) => {
+    const pcmStore = new TauriPcmStore(bridge);
+    void EyeSession.create({
+      projectId: 'proj_local_eye',
+      pcm: pcmStore,
+      nativeBridge: bridge,
+    }).then((created: EyeSession) => {
       session = created;
       syncHubReadouts();
       if (pendingRoute) mountRoute('tab');
@@ -1498,9 +1797,19 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
 
   return () => {
     if (portalTimer !== null) clearTimeout(portalTimer);
+    if (contextRecoverTimer !== null) clearTimeout(contextRecoverTimer);
+    stopInertia();
+    disposeOnboarding?.();
+    bgStage.removeEventListener('webglcontextlost', onWebglLost, true);
+    bgStage.removeEventListener('webglcontextrestored', onWebglRestored, true);
     window.removeEventListener('keydown', onKeyDown);
+    rootEl.removeEventListener('pointerdown', onHubPointerDown);
     rootEl.removeEventListener('pointermove', onPointerMove);
+    rootEl.removeEventListener('pointerup', onHubPointerUp);
+    rootEl.removeEventListener('pointercancel', onHubPointerUp);
     rootEl.removeEventListener('pointerleave', onPointerLeave);
+    rootEl.removeEventListener('wheel', onHubWheel);
+    brandBtn.removeEventListener('pointerup', onBrandDoubleTap);
     if (canGyro) globalThis.removeEventListener?.('deviceorientation', onDeviceOrientation);
     brandBtn.removeEventListener('click', onBrandClick);
     hubCmdBtn.removeEventListener('click', onHubCmdClick);

@@ -1,12 +1,12 @@
 /**
- * M2 Packs View (`apps/eye/src/ui/views/packs.ts`)
+ * M3 Packs View (`apps/eye/src/ui/views/packs.ts`)
  *
- * Darkroom Instrument pure-data DLC Pack Manager per
- * `mem_deployment_recalibration_github_skill_sync` v8.
- * Strictly Empty App posture: zero weights bundled in APK; downloads require
- * Tauri v2 Android shell + SHA-256 verification before atomic rename.
+ * Pure-data DLC Pack Manager (Empty App posture: zero weights bundled).
+ * Includes live `zylo://pack-progress` bars, SHA-256 verification badge,
+ * Needle 3 hard-disabled telemetry indicator, 3D Stage Packs (.glb),
+ * local AI engine-hook slot readout, and verified HTTPS manifest installer.
  */
-import type { PackCatalogEntry } from '../../native/bridge.js';
+import type { EngineHookStatus, PackCatalogEntry, PackProgressEvent } from '../../native/bridge.js';
 import { createZyloIcon } from '../zylo-icons.js';
 import type { M2MountedView, M2ViewContext } from './types.js';
 
@@ -17,7 +17,7 @@ function formatMb(bytes: number): string {
 export function mountPacksView(ctx: M2ViewContext): M2MountedView {
   const root = document.createElement('section');
   root.className = 'm2-view m2-subview';
-  root.setAttribute('aria-label', 'Packs');
+  root.setAttribute('aria-label', ctx.label('Packs'));
 
   const bar = document.createElement('header');
   bar.className = 'm2-topbar';
@@ -31,7 +31,7 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
   titles.className = 'm2-topbar-titles';
   const h1 = document.createElement('h1');
   h1.className = 'm2-title';
-  h1.textContent = 'Packs';
+  h1.textContent = ctx.label('Packs');
   const sub = document.createElement('span');
   sub.className = 'm2-subtitle';
   sub.textContent = 'Optional local data packs (zero bundled)';
@@ -50,16 +50,106 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
     ? 'No local packs installed. Downloads stream into app data storage and verify SHA-256 before activation.'
     : 'Browser preview. Pack installation runs in the Tauri v2 Android shell so weights never touch the base bundle.';
 
+  const hookCard = document.createElement('div');
+  hookCard.className = 'm2-group';
+  const progressMap = new Map<string, PackProgressEvent>();
+  let currentPacks: PackCatalogEntry[] = [];
+  let selectedPackId = 'pack_archivist_needle3';
+
   const listHost = document.createElement('div');
   listHost.className = 'm2-pack-list';
 
+  // Pinned HTTPS release installer (avoids hardcoding unverified mirrors)
+  const customLabel = document.createElement('h2');
+  customLabel.className = 'm2-section-label';
+  customLabel.textContent = 'Install pinned HTTPS manifest';
+  const customForm = document.createElement('form');
+  customForm.className = 'm2-group m2-form-pad';
+
+  const packSelect = document.createElement('select');
+  packSelect.className = 'm2-input';
+  packSelect.setAttribute('aria-label', 'Target pack');
+  packSelect.addEventListener('change', () => {
+    selectedPackId = packSelect.value;
+  });
+
+  const urlInput = document.createElement('input');
+  urlInput.type = 'url';
+  urlInput.className = 'm2-input';
+  urlInput.placeholder = 'https://releases.example/pack.bin';
+  urlInput.setAttribute('aria-label', 'HTTPS pack URL');
+
+  const shaInput = document.createElement('input');
+  shaInput.type = 'text';
+  shaInput.className = 'm2-input';
+  shaInput.placeholder = '64-character SHA-256 hex digest';
+  shaInput.setAttribute('aria-label', 'Expected SHA-256 digest');
+
+  const customFoot = document.createElement('div');
+  customFoot.className = 'm2-btn-row';
+  const installBtn = document.createElement('button');
+  installBtn.type = 'submit';
+  installBtn.className = 'm2-btn m2-btn-primary';
+  installBtn.textContent = ctx.bridge.isNative ? 'Download and verify' : 'Requires Android shell';
+  installBtn.disabled = !ctx.bridge.isNative;
+  customFoot.appendChild(installBtn);
+
+  customForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const url = urlInput.value.trim();
+    const sha = shaInput.value.trim();
+    if (!url || !/^[a-fA-F0-9]{64}$/.test(sha)) {
+      ctx.toast('Enter a valid HTTPS URL and 64-character SHA-256 digest.');
+      return;
+    }
+    ctx.bridge.haptic('medium');
+    void ctx.bridge.packsInstall(selectedPackId, { sourceUrl: url, expectedSha256: sha }).then(async (res) => {
+      ctx.toast(res.message);
+      currentPacks = await ctx.bridge.packsList();
+      renderPacks(currentPacks);
+    });
+  });
+
+  customForm.append(packSelect, urlInput, shaInput, customFoot);
+
+  const renderHook = (st: EngineHookStatus): void => {
+    hookCard.innerHTML = '';
+    const row = document.createElement('div');
+    row.className = 'm2-row';
+    const meta = document.createElement('div');
+    meta.className = 'm2-row-meta';
+    const t = document.createElement('span');
+    t.className = 'm2-row-title';
+    t.textContent = `Local AI engine hook · ${st.hookId === 'none' ? 'Empty slot' : st.hookId}`;
+    const s = document.createElement('span');
+    s.className = 'm2-row-sub';
+    s.textContent = `PanVK bundled: ${st.panvkBundled ? 'Yes' : 'No'} · Telemetry: ${st.needleTelemetryEnv.map(([k, v]) => `${k}=${v}`).join(', ')}`;
+    meta.append(t, s);
+    const badge = document.createElement('span');
+    badge.className = 'm2-badge is-cyan';
+    badge.textContent = 'Empty app';
+    row.append(meta, badge);
+    hookCard.appendChild(row);
+  };
+
   const renderPacks = (packs: PackCatalogEntry[]): void => {
+    currentPacks = packs;
+    packSelect.innerHTML = '';
+    for (const p of packs) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = `${p.title} (${formatMb(p.sizeBytes)})`;
+      opt.selected = p.id === selectedPackId;
+      packSelect.appendChild(opt);
+    }
+
     const installedCount = packs.filter((p) => p.installed).length;
     if (ctx.bridge.isNative) {
       statusNote.textContent = installedCount === 0
         ? 'No local packs installed. Base APK stays empty-app clean.'
-        : `${installedCount} local ${installedCount === 1 ? 'pack' : 'packs'} installed.`;
+        : `${installedCount} local ${installedCount === 1 ? 'pack' : 'packs'} verified on disk.`;
     }
+
     listHost.innerHTML = '';
     for (const p of packs) {
       const card = document.createElement('div');
@@ -74,13 +164,22 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
       title.textContent = p.title;
       const spec = document.createElement('span');
       spec.className = 'm2-row-sub m2-mono-num';
-      spec.textContent = `${formatMb(p.sizeBytes)} · v${p.version}`;
+      spec.textContent = `${formatMb(p.sizeBytes)} · v${p.version} · sha:${p.sha256Prefix}`;
       meta.append(title, spec);
 
+      const badgeRow = document.createElement('div');
+      badgeRow.className = 'm2-btn-row';
       const license = document.createElement('span');
       license.className = 'm2-badge';
       license.textContent = p.spdxLicense;
-      head.append(meta, license);
+      badgeRow.appendChild(license);
+      if (p.id === 'pack_archivist_needle3') {
+        const tel = document.createElement('span');
+        tel.className = 'm2-badge is-gold';
+        tel.textContent = 'Telemetry off';
+        badgeRow.appendChild(tel);
+      }
+      head.append(meta, badgeRow);
 
       const desc = document.createElement('p');
       desc.className = 'm2-pack-desc';
@@ -90,43 +189,70 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
       fence.className = 'm2-pack-fence';
       fence.textContent = p.licenseFence;
 
+      card.append(head, desc, fence);
+
+      const prog = progressMap.get(p.id);
+      if (prog && (prog.stage === 'downloading' || prog.stage === 'verifying')) {
+        const track = document.createElement('div');
+        track.className = 'm2-progress-track';
+        const fill = document.createElement('div');
+        fill.className = 'm2-progress-fill';
+        const pct = prog.totalBytes > 0 ? Math.min(100, Math.round((prog.downloadedBytes / prog.totalBytes) * 100)) : 25;
+        fill.style.width = `${pct}%`;
+        track.appendChild(fill);
+        card.appendChild(track);
+      }
+
       const foot = document.createElement('div');
       foot.className = 'm2-btn-row';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = p.installed ? 'm2-btn' : 'm2-btn m2-btn-primary';
-      btn.textContent = p.installed ? 'Remove' : ctx.bridge.isNative ? 'Download' : 'Requires Android shell';
+      btn.textContent = p.installed ? 'Remove' : ctx.bridge.isNative ? 'Pin URL above' : 'Requires Android shell';
       btn.disabled = !p.installed && !ctx.bridge.isNative;
       btn.addEventListener('click', () => {
         ctx.bridge.haptic('medium');
-        const op = p.installed ? ctx.bridge.packsRemove(p.id) : ctx.bridge.packsInstall(p.id);
-        void op.then(async (res) => {
-          ctx.toast(res.message);
-          renderPacks(await ctx.bridge.packsList());
-        });
+        if (p.installed) {
+          void ctx.bridge.packsRemove(p.id).then(async (res) => {
+            ctx.toast(res.message);
+            renderPacks(await ctx.bridge.packsList());
+          });
+        } else {
+          selectedPackId = p.id;
+          packSelect.value = p.id;
+          urlInput.focus();
+          ctx.toast('Provide a pinned HTTPS URL and SHA-256 digest to install.');
+        }
       });
       foot.appendChild(btn);
+      card.appendChild(foot);
 
-      card.append(head, desc, fence, foot);
       listHost.appendChild(card);
     }
   };
 
   let disposed = false;
-  const packTitles = new Map<string, string>();
-  void ctx.bridge.packsList().then((packs) => {
-    for (const p of packs) packTitles.set(p.id, p.title);
-    if (!disposed) renderPacks(packs);
+  void Promise.all([ctx.bridge.packsList(), ctx.bridge.engineHookStatus()]).then(([packs, hook]) => {
+    if (disposed) return;
+    renderHook(hook);
+    renderPacks(packs);
   });
 
   const detachProgress = ctx.bridge.onPackProgress((ev) => {
-    if (!disposed && ev.stage === 'downloading' && ev.totalBytes > 0) {
-      const label = packTitles.get(ev.packId) ?? ev.packId.replace(/^pack_/i, '').replace(/_/g, ' ');
-      statusNote.textContent = `Downloading ${label}: ${formatMb(ev.downloadedBytes)} / ${formatMb(ev.totalBytes)}`;
+    if (disposed) return;
+    progressMap.set(ev.packId, ev);
+    if (ev.stage === 'downloading' && ev.totalBytes > 0) {
+      const pTitle = currentPacks.find((p) => p.id === ev.packId)?.title ?? ev.packId;
+      statusNote.textContent = `Downloading ${pTitle}: ${formatMb(ev.downloadedBytes)} / ${formatMb(ev.totalBytes)}`;
+    } else if (ev.stage === 'verifying') {
+      statusNote.textContent = 'Verifying SHA-256 digest before activation.';
+    } else if (ev.stage === 'error' && ev.message) {
+      statusNote.textContent = ev.message;
     }
+    renderPacks(currentPacks);
   });
 
-  inner.append(statusNote, listHost);
+  inner.append(statusNote, hookCard, listHost, customLabel, customForm);
   root.append(bar, scroll);
 
   return {

@@ -83,10 +83,48 @@ import {
   type StreamTurnResult,
 } from './sse-client.js';
 import { BLIND_MODE_SPEC_REF, createEyeStoreBundle, type EyeStoreBundle } from './store.js';
+import { importCleanRoomPayload, type SimpleImportedWorld } from './saf-import.js';
+import type {
+  NativeBridge,
+  SafPickResult,
+  WikiCadenceHint,
+  WikiFetchResult,
+} from '../native/bridge.js';
+import type { PcmStore } from 'zylo-core';
 
 export type EyeFontScale = 1 | 1.15 | 1.3;
 export type EyeSurfaceId = 'onboarding' | 'hub' | 'play' | 'lifecycle';
 export type EyeOnboardingTrack = 'clinical' | 'guided';
+
+export interface EyeModelProfile {
+  readonly id: string;
+  readonly label: string;
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly runtime: SseRuntimeProfileId;
+  readonly providerTier: ProviderContentTier;
+  readonly vaultKeyRef?: string;
+  readonly litertVersion?: string;
+  readonly thinkingEnabled?: boolean;
+}
+
+export interface ModelSwapResult {
+  readonly ok: boolean;
+  readonly rolledBack: boolean;
+  readonly requiresSessionRecreate: boolean;
+  readonly activeProfileId: string | null;
+  readonly message: string;
+  readonly probe?: ByomProbeResult;
+}
+
+export interface WikiBindingState {
+  readonly apiUrl: string;
+  readonly label: string;
+  readonly priority: 'primary' | 'fallback';
+  readonly cadence: WikiCadenceHint;
+  readonly lastFetchedTurn: number | null;
+  readonly fetchedTitles: readonly string[];
+}
 
 export interface EyeSnapshotRecord {
   readonly snapshot_id: string;
@@ -139,6 +177,8 @@ export interface EyeSessionInitOptions {
   readonly manifest?: ZyloRulesetManifest;
   readonly baseMap?: BaseMap;
   readonly currentReport?: CurrentReport;
+  readonly pcm?: PcmStore;
+  readonly nativeBridge?: NativeBridge;
   readonly preferredVectorBackend?: 'indexeddb' | 'opfs' | 'memory';
   readonly pureHarness?: boolean;
   readonly fontScale?: EyeFontScale;
@@ -192,6 +232,7 @@ export class EyeSession {
   readonly projectId: string;
   readonly taskId: string;
   readonly storeBundle: EyeStoreBundle;
+  readonly nativeBridge: NativeBridge | null;
 
   manifest: ZyloRulesetManifest;
   baseMap: BaseMap;
@@ -213,6 +254,10 @@ export class EyeSession {
   lastDryRun: BridgeTurnResult | null = null;
   lastStreamState: StreamStateEvent | null = null;
   activeEndpointKey: string | null = null;
+  activeVaultKeyRef: string | null = null;
+  modelProfiles: EyeModelProfile[] = [];
+  activeProfileId: string | null = null;
+  wikiBinding: WikiBindingState | null = null;
   snapshots: EyeSnapshotRecord[] = [];
   forks: WhatIfForkResult[] = [];
   promotions: BaseMapPromotionResult[] = [];
@@ -221,6 +266,8 @@ export class EyeSession {
   modelSwitchCount = 0;
 
   private activeAbort: AbortController | null = null;
+  private activeNativeStreamId: string | null = null;
+  private lastNativeSeq = 0;
   private episodeCounter = 0;
   private snapshotCounter = 0;
   private seqCounter = 0;
@@ -229,6 +276,7 @@ export class EyeSession {
     this.projectId = opts.projectId ?? 'proj_zylo-phase2-eye';
     this.taskId = opts.taskId ?? 'task_p2_m1_eye_web_ui';
     this.storeBundle = storeBundle;
+    this.nativeBridge = opts.nativeBridge ?? null;
     this.manifest = opts.manifest ?? resolveRulesetManifestForTier(DEFAULT_DIFFICULTY_TIER);
     this.baseMap = opts.baseMap ?? createDefaultEmptyBaseMap(this.projectId);
     this.currentReport = opts.currentReport ?? createCurrentReport(this.baseMap);
@@ -240,6 +288,7 @@ export class EyeSession {
 
   static async create(opts: EyeSessionInitOptions = {}): Promise<EyeSession> {
     const bundle = await createEyeStoreBundle({
+      ...(opts.pcm ? { pcm: opts.pcm } : {}),
       preferredVectorBackend: opts.preferredVectorBackend ?? 'memory',
     });
     const session = new EyeSession(bundle, opts);
@@ -564,6 +613,7 @@ export class EyeSession {
   async probeEndpoint(input: {
     baseUrl: string;
     apiKey?: string;
+    vaultKeyRef?: string;
     runtimeHint?: SseRuntimeProfileId;
     fetchFn?: FetchLike;
     timeoutMs?: number;
@@ -571,6 +621,8 @@ export class EyeSession {
     const result = await probeByomEndpoint({
       baseUrl: input.baseUrl,
       ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
+      ...(input.vaultKeyRef !== undefined ? { vaultKeyRef: input.vaultKeyRef } : {}),
+      ...(this.nativeBridge ? { nativeBridge: this.nativeBridge } : {}),
       ...(input.runtimeHint !== undefined ? { runtimeHint: input.runtimeHint } : {}),
       ...(input.fetchFn !== undefined ? { fetchFn: input.fetchFn } : {}),
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
@@ -578,8 +630,191 @@ export class EyeSession {
     this.lastProbe = result;
     if (result.status === 'hired') {
       this.activeEndpointKey = input.apiKey ?? null;
+      this.activeVaultKeyRef = input.vaultKeyRef ?? null;
     }
     return result;
+  }
+
+  // --- Live Model Swap (Lane-Quiescent Boundary + Atomic Write + Rollback) ---
+
+  async swapModelProfile(
+    next: EyeModelProfile,
+    opts?: { readonly fetchFn?: FetchLike; readonly skipProbe?: boolean },
+  ): Promise<ModelSwapResult> {
+    // 1. Drain / abort any active stream so swap happens on a lane-quiescent boundary.
+    this.cancelActiveStream();
+    const prevProfiles = [...this.modelProfiles];
+    const prevActiveId = this.activeProfileId;
+    const prevTier = this.providerTier;
+    const prevProbe = this.lastProbe;
+    const prevKeyRef = this.activeVaultKeyRef;
+
+    const isPre020Litert =
+      next.runtime === 'litert_lm' &&
+      Boolean(next.litertVersion && /^0\.(?:[0-9]|1[0-9])(?:\.|$)/.test(next.litertVersion.trim()));
+
+    let probeRes: ByomProbeResult | undefined;
+    if (!opts?.skipProbe) {
+      probeRes = await this.probeEndpoint({
+        baseUrl: next.baseUrl,
+        ...(next.vaultKeyRef ? { vaultKeyRef: next.vaultKeyRef } : {}),
+        runtimeHint: next.runtime,
+        ...(opts?.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+      });
+      if (probeRes.status !== 'hired') {
+        // Atomic rollback to previous profile
+        this.modelProfiles = prevProfiles;
+        this.activeProfileId = prevActiveId;
+        this.providerTier = prevTier;
+        this.lastProbe = prevProbe;
+        this.activeVaultKeyRef = prevKeyRef;
+        this.rollbackCount += 1;
+        return {
+          ok: false,
+          rolledBack: true,
+          requiresSessionRecreate: false,
+          activeProfileId: prevActiveId,
+          message: `Swap rolled back: probe rejected (${probeRes.error_code ?? 'HTTP_ERROR'}).`,
+          probe: probeRes,
+        };
+      }
+    }
+
+    const updated = this.modelProfiles.filter((p) => p.id !== next.id);
+    updated.push({
+      ...next,
+      thinkingEnabled: next.runtime === 'litert_lm' ? Boolean(next.thinkingEnabled) : (next.thinkingEnabled ?? true),
+    });
+    this.modelProfiles = updated;
+    this.activeProfileId = next.id;
+    this.providerTier = next.providerTier;
+    this.activeVaultKeyRef = next.vaultKeyRef ?? null;
+    this.modelSwitchCount += 1;
+
+    if (this.nativeBridge) {
+      await this.nativeBridge.storePut(
+        'model_profiles_v1',
+        JSON.stringify({ activeProfileId: this.activeProfileId, profiles: this.modelProfiles }),
+      );
+    }
+
+    return {
+      ok: true,
+      rolledBack: false,
+      requiresSessionRecreate: isPre020Litert,
+      activeProfileId: next.id,
+      message: isPre020Litert
+        ? `Switched to ${next.label}. Recreate session recommended for LiteRT-LM < 0.20.`
+        : `Switched to ${next.label}.`,
+      ...(probeRes ? { probe: probeRes } : {}),
+    };
+  }
+
+  // --- Clean-Room World Import (SAF / File Picker) ---
+
+  async importWorldPayload(input: {
+    readonly fileName: string;
+    readonly encoding: 'utf8' | 'base64';
+    readonly data: string;
+  }): Promise<SimpleImportedWorld> {
+    const imported = importCleanRoomPayload(input);
+    this.baseMap = imported.baseMap;
+    this.manifest = imported.manifest;
+    this.currentReport = createCurrentReport(this.baseMap);
+    this.blindGateProgress = createBlindGateProgress(this.manifest);
+    this.unlockedRevealIds = [];
+    this.currentTurn = 0;
+    if (Object.keys(this.baseMap.nodes).length > 0) {
+      await this.storeBundle.indexBaseMap(this.baseMap);
+    }
+    return imported;
+  }
+
+  async importFromSafPick(pick: SafPickResult): Promise<readonly SimpleImportedWorld[]> {
+    if (!this.nativeBridge) return [];
+    const results: SimpleImportedWorld[] = [];
+    try {
+      for (const file of pick.files) {
+        const staged = await this.nativeBridge.safReadStaged(pick.stagingId, file.relPath);
+        if (!staged) continue;
+        try {
+          const imported = await this.importWorldPayload({
+            fileName: file.name,
+            encoding: staged.encoding,
+            data: staged.data,
+          });
+          results.push(imported);
+        } catch {
+          // Skip individual unsupported files in batch folders.
+        }
+      }
+    } finally {
+      await this.nativeBridge.safClearStaging(pick.stagingId);
+    }
+    return results;
+  }
+
+  // --- Optional Late-Stage Live Wiki JIT Adapter (Feeds BaseMap, Zero Second Engine) ---
+
+  async bindWikiSource(apiUrl: string, label?: string): Promise<WikiBindingState> {
+    const parsed = new URL(apiUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('Wiki endpoint requires https:// URL.');
+    }
+    const tier = this.getActiveTier();
+    const cadence = this.nativeBridge
+      ? await this.nativeBridge.wikiCadenceHint(tier, parsed.hostname)
+      : {
+          tier,
+          mode: tier === 'L1' || tier === 'L2' ? 'manual' : tier === 'L4' || tier === 'L5' ? 'strict_verify' : 'arc_beats',
+          minTurnsBetweenFetches: tier === 'L1' || tier === 'L2' ? 12 : tier === 'L4' || tier === 'L5' ? 1 : 4,
+          priority: parsed.hostname.endsWith('wikipedia.org') ? 'fallback' : 'primary',
+        } satisfies WikiCadenceHint;
+
+    this.wikiBinding = {
+      apiUrl: apiUrl.trim(),
+      label: label?.trim() || parsed.hostname,
+      priority: cadence.priority,
+      cadence,
+      lastFetchedTurn: null,
+      fetchedTitles: [],
+    };
+    return this.wikiBinding;
+  }
+
+  async ingestWikiExtract(result: WikiFetchResult): Promise<number> {
+    const slug = result.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'entry';
+    const nodeId = `node_wiki_${slug}`;
+    const nextNodes = {
+      ...this.baseMap.nodes,
+      [nodeId]: {
+        node_id: nodeId,
+        kind: 'world_fact' as const,
+        target_path: `wiki/${slug}`,
+        title: result.title,
+        data: {
+          summary: result.extract,
+          source_url: result.sourceUrl,
+          priority: result.priority,
+          truncated: result.truncated,
+        },
+        structural: false,
+        tags: ['wiki', result.priority],
+      },
+    };
+    this.baseMap = createBaseMap({
+      ...this.baseMap,
+      nodes: nextNodes,
+    });
+    if (this.wikiBinding) {
+      this.wikiBinding = {
+        ...this.wikiBinding,
+        lastFetchedTurn: this.currentTurn,
+        fetchedTitles: [...new Set([...this.wikiBinding.fetchedTitles, result.title])],
+      };
+    }
+    await this.storeBundle.indexBaseMap(this.baseMap);
+    return Object.keys(this.baseMap.nodes).length;
   }
 
   // --- Zero-Token Dry-Run & Replay (B6: zero network, zero tokens) ---
@@ -622,13 +857,32 @@ export class EyeSession {
     this.storeBundle.replay.reset();
   }
 
-  // --- Live Streaming SSE Turn (B3: real state events + AbortController cancel) ---
+  // --- Live Streaming SSE Turn (B3: real state events + AbortController + native replay) ---
 
   cancelActiveStream(): boolean {
-    if (!this.activeAbort) return false;
-    this.activeAbort.abort();
-    this.activeAbort = null;
-    return true;
+    let didCancel = false;
+    if (this.activeNativeStreamId && this.nativeBridge) {
+      void this.nativeBridge.sseAbort(this.activeNativeStreamId);
+      this.activeNativeStreamId = null;
+      this.lastNativeSeq = 0;
+      didCancel = true;
+    }
+    if (this.activeAbort) {
+      this.activeAbort.abort();
+      this.activeAbort = null;
+      didCancel = true;
+    }
+    return didCancel;
+  }
+
+  async replayActiveNativeStream(): Promise<number> {
+    if (!this.activeNativeStreamId || !this.nativeBridge?.isNative) return 0;
+    const missed = await this.nativeBridge.sseReplay(this.activeNativeStreamId, this.lastNativeSeq);
+    if (missed.length > 0) {
+      const last = missed[missed.length - 1]!;
+      if (last.seq > this.lastNativeSeq) this.lastNativeSeq = last.seq;
+    }
+    return missed.length;
   }
 
   async runLiveStreamTurn(options: {
@@ -637,6 +891,7 @@ export class EyeSession {
     model: string;
     promptText: string;
     apiKey?: string;
+    vaultKeyRef?: string;
     timeoutMs?: number;
     fetchFn?: FetchLike;
     onState?: (ev: StreamStateEvent) => void;
@@ -657,6 +912,7 @@ export class EyeSession {
       activeCharacterIds: this.activeCharacterIds,
     });
     const dry = await this.runDryRunTurn(options.promptText);
+    const keyRef = options.vaultKeyRef ?? this.activeVaultKeyRef ?? undefined;
     try {
       const res = await streamRuntimeTurn({
         url: options.url,
@@ -666,9 +922,18 @@ export class EyeSession {
         userPrompt: options.promptText,
         vectorHits: dry.vector_context.hits,
         ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : this.activeEndpointKey ? { apiKey: this.activeEndpointKey } : {}),
+        ...(keyRef ? { vaultKeyRef: keyRef } : {}),
+        ...(this.nativeBridge ? { nativeBridge: this.nativeBridge } : {}),
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
         ...(options.fetchFn !== undefined ? { fetchFn: options.fetchFn } : {}),
         signal: ctrl.signal,
+        onNativeStreamId: (sid) => {
+          this.activeNativeStreamId = sid;
+          this.lastNativeSeq = 0;
+        },
+        onNativeSeq: (seq) => {
+          if (seq > this.lastNativeSeq) this.lastNativeSeq = seq;
+        },
         onState: (ev) => {
           this.lastStreamState = ev;
           options.onState?.(ev);
@@ -679,6 +944,7 @@ export class EyeSession {
       return res;
     } finally {
       if (this.activeAbort === ctrl) this.activeAbort = null;
+      this.activeNativeStreamId = null;
     }
   }
 
@@ -707,7 +973,7 @@ export class EyeSession {
         lane: 'standard',
         min_memory_gb: 6,
         compatible: ram === 0 ? false : ram >= 6,
-        note: 'Recommended when memory >= 6 GB.',
+        note: 'Recommended when memory >= 6 GB (Thinking OFF by default for 4B GPU).',
       },
       {
         label: 'Mid Local (4B-8B Q4, Permissive)',

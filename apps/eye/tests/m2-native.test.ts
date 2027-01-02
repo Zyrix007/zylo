@@ -118,5 +118,14 @@ describe('M2 OS-Native Redesign — Tauri v2 bridge, edge-back physics, and CSS 
     assert.ok(html.includes('mountM2NativeApp'));
     assert.ok(html.includes('./dist/ui/shell-v2.js'), 'index.html must load shell-v2.js directly for lean active bundle');
     assert.ok(html.includes('m2-native.css'));
+
+    const shellTs = fs.readFileSync(path.join(EYE_ROOT, 'src', 'ui', 'shell-v2.ts'), 'utf8');
+    const modelsTs = fs.readFileSync(path.join(EYE_ROOT, 'src', 'ui', 'views', 'models.ts'), 'utf8');
+    assert.ok(shellTs.includes('createHubPulseOverlay'), 'shell-v2.ts must mount hub-pulse overlay');
+    assert.ok(css.includes('.m2-wire-pulse.is-gold') && css.includes('.m2-wire-pulse.is-cyan'), 'CSS must define simultaneous gold + cyan pulses');
+    assert.ok(css.includes('.m2-wake-iris'), 'CSS must define cold-boot optical iris overlay');
+    assert.ok(css.includes('mix-blend-mode: screen'), 'Hub field must use screen blend lift to pop white wires');
+    assert.ok(modelsTs.includes('formatSpecLabel') && modelsTs.includes('formatEndpointStatus'), 'models.ts must format raw internal IDs and enums');
+    assert.ok(!modelsTs.includes('`Compatibility seals · ${ctx.session.getBlindSpecRef()}`'), 'models.ts must not render raw mem_decision-* ref');
   });
 });

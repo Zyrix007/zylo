@@ -139,8 +139,8 @@ export function mountWorldsView(ctx: M2ViewContext): M2MountedView {
     ctx.session.forks.forEach((fork, idx) => {
       list.push({
         id: fork.fork_id,
-        title: fork.fork_id.replace(/_/g, ' '),
-        subtitle: `What-if branch ${idx + 1}`,
+        title: /^fork_(\d+)$/i.test(fork.fork_id) ? `Branch ${idx + 1}` : fork.fork_id.replace(/_/g, ' '),
+        subtitle: 'What-if branch',
         status: 'forked',
         entryCount: fork.report.entries.length,
         tags: ['forked', 'branch'],

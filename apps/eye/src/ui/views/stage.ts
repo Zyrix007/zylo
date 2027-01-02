@@ -62,9 +62,10 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   title.textContent = ctx.session.baseMap.title || 'Stage';
   const sub = document.createElement('span');
   sub.className = 'm2-subtitle';
-  const manifestName = String((ctx.session.manifest as { preset_id?: string }).preset_id ?? 'sandbox');
+  const manifestRaw = String((ctx.session.manifest as { preset_id?: string }).preset_id ?? 'sandbox').replace(/_/g, ' ').trim();
+  const manifestName = manifestRaw ? manifestRaw.charAt(0).toUpperCase() + manifestRaw.slice(1) : 'Sandbox';
   const diffCount = ctx.session.currentReport.entries.length;
-  sub.textContent = `${manifestName.replace(/_/g, ' ')} · ${pluralize(diffCount, 'entry', 'entries')}`;
+  sub.textContent = `${manifestName} · ${pluralize(diffCount, 'entry', 'entries')}`;
   brand.append(title, sub);
 
   const actions = document.createElement('div');
@@ -81,9 +82,10 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
     ctx.fireWireBurst('replay');
     animateZyloIconVerb(saveBtn, 'save', { reducedMotion: ctx.prefs.reducedMotion });
     const snap = ctx.session.saveSnapshot();
+    const label = snap.snapshot_id.replace(/^snap_/i, 'checkpoint ');
     saveBtn.dataset['flash'] = 'true';
     setTimeout(() => { delete saveBtn.dataset['flash']; }, 900);
-    ctx.toast(`Saved ${snap.snapshot_id}.`);
+    ctx.toast(`Saved ${label}.`);
   });
 
   const cmdBtn = document.createElement('button');

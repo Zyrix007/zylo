@@ -45,6 +45,22 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
     render();
   });
 
+  const formatSpecLabel = (raw: string): string => {
+    const cleaned = raw
+      .replace(/^mem_decision[-_]/i, '')
+      .replace(/@(v\d+)$/i, ' $1')
+      .replace(/[-_]+/g, ' ')
+      .trim();
+    return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : 'Standard';
+  };
+
+  const formatEndpointStatus = (status: string | undefined): string => {
+    if (!status) return 'Unprobed';
+    if (status === 'hired') return 'Connected';
+    const text = status.replace(/[-_]+/g, ' ').trim();
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  };
+
   const render = (): void => {
     inner.innerHTML = '';
     const lp = ctx.session.lastProbe;
@@ -52,7 +68,7 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
     // Endpoint & Keystore vault
     const epLabel = document.createElement('h2');
     epLabel.className = 'm2-section-label';
-    epLabel.textContent = `Endpoint · ${lp ? lp.status : 'unprobed'}`;
+    epLabel.textContent = `Endpoint · ${formatEndpointStatus(lp?.status)}`;
 
     const form = document.createElement('form');
     form.className = 'm2-group m2-form-pad';
@@ -166,7 +182,8 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
     const ladderReadout = document.createElement('p');
     ladderReadout.className = 'm2-ladder-readout';
     if (activeSpec) {
-      ladderReadout.textContent = `${activeSpec.tier} · ${activeSpec.label} — crystallization: ${activeSpec.crystallization.policy}`;
+      const policyLabel = activeSpec.crystallization.policy.replace(/_/g, ' ');
+      ladderReadout.textContent = `${activeSpec.tier} · ${activeSpec.label} — crystallization: ${policyLabel}`;
     }
     ladderGroup.append(ladderRow, ladderReadout);
     inner.append(ladderLabel, ladderGroup);
@@ -174,7 +191,7 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
     // Blind Seals summary
     const sealLabel = document.createElement('h2');
     sealLabel.className = 'm2-section-label';
-    sealLabel.textContent = `Compatibility seals · ${ctx.session.getBlindSpecRef()}`;
+    sealLabel.textContent = `Compatibility seals · ${formatSpecLabel(ctx.session.getBlindSpecRef())}`;
     const sealGroup = document.createElement('div');
     sealGroup.className = 'm2-group';
     const audit = ctx.session.getBlindGateAudit();

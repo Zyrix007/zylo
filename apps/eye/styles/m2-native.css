@@ -123,7 +123,8 @@
     isolation: isolate;
   }
 
-  /* Living 3-plane WebGL2/Canvas2D field — CSS stays at opacity 1 (single opacity source inside controller). */
+  /* Living 3-plane WebGL2/Canvas2D field — CSS stays at opacity 1 (single opacity source inside controller).
+   * Screen-blended contrast lift makes the frozen white filament strands pop cleanly against #060709 obsidian. */
   .m2-ambient-stage {
     position: fixed;
     inset: 0;
@@ -133,10 +134,232 @@
     transition: opacity 280ms var(--m2-move);
   }
 
+  .m2-shell[data-surface="hub"] .m2-ambient-stage {
+    filter: brightness(1.44) contrast(1.18) saturate(1.12);
+    mix-blend-mode: screen;
+  }
+
+  .m2-shell:not([data-surface="hub"]) .m2-ambient-stage {
+    filter: brightness(1.16) contrast(1.08);
+  }
+
   .m2-ambient-stage canvas {
     display: block;
     width: 100%;
     height: 100%;
+  }
+
+  /* Live projected Hub filament wire overlay & simultaneous gold + cyan pulses (sits below plaques) */
+  .m2-hub-pulse-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    overflow: hidden;
+    transition: opacity 240ms var(--m2-enter);
+  }
+
+  .m2-hub-pulse-layer * {
+    pointer-events: none;
+  }
+
+  .m2-hub-wires {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .m2-core-aura {
+    transform-box: fill-box;
+    transform-origin: center;
+    opacity: 0.72;
+  }
+
+  .m2-wire-halo {
+    stroke: rgba(248, 246, 241, 0.10);
+    stroke-width: 3.4;
+    stroke-linecap: round;
+  }
+
+  .m2-wire-halo.is-spoke {
+    stroke: rgba(248, 246, 241, 0.15);
+    stroke-width: 4.4;
+  }
+
+  .m2-wire-silk {
+    stroke: rgba(248, 246, 241, 0.30);
+    stroke-width: 1.05;
+    stroke-linecap: round;
+    transition: stroke 180ms ease, stroke-opacity 180ms ease;
+  }
+
+  .m2-wire-silk.is-spoke {
+    stroke: rgba(250, 248, 244, 0.48);
+    stroke-width: 1.3;
+  }
+
+  .m2-wire-silk.is-hot {
+    stroke: rgba(255, 253, 249, 0.82);
+    stroke-width: 1.55;
+  }
+
+  .m2-wire-twin {
+    stroke: rgba(242, 239, 233, 0.16);
+    stroke-width: 0.8;
+    stroke-linecap: round;
+  }
+
+  .m2-wire-twin.is-spoke {
+    stroke: rgba(248, 246, 241, 0.24);
+    stroke-width: 0.95;
+  }
+
+  .m2-wire-pulse {
+    stroke-linecap: round;
+    stroke-dasharray: 18 82;
+    stroke-dashoffset: 0;
+    opacity: 0.9;
+  }
+
+  .m2-wire-pulse.is-gold {
+    stroke: #f0b354;
+    stroke-width: 1.65;
+    filter: drop-shadow(0 0 4px rgba(240, 179, 84, 0.65));
+  }
+
+  .m2-wire-pulse.is-gold.is-spoke {
+    stroke-width: 2.05;
+    stroke-dasharray: 22 78;
+  }
+
+  .m2-wire-pulse.is-cyan {
+    stroke: #3ae6ff;
+    stroke-width: 1.5;
+    stroke-dasharray: 16 84;
+    filter: drop-shadow(0 0 4px rgba(58, 230, 255, 0.6));
+  }
+
+  .m2-wire-pulse.is-cyan.is-spoke {
+    stroke-width: 1.85;
+    stroke-dasharray: 20 80;
+  }
+
+  .m2-wire-pulse.is-hot {
+    stroke-width: 2.4;
+    opacity: 1;
+  }
+
+  .m2-anchor-ring {
+    stroke: rgba(248, 246, 241, 0.24);
+    stroke-width: 1;
+    stroke-dasharray: 4 5;
+    transition: stroke 160ms ease, opacity 160ms ease;
+  }
+
+  .m2-hub-anchor.is-pupil .m2-anchor-ring {
+    stroke: rgba(248, 246, 241, 0.36);
+    stroke-dasharray: 2 4;
+  }
+
+  .m2-hub-anchor.is-hot .m2-anchor-ring {
+    stroke: rgba(255, 252, 246, 0.72);
+  }
+
+  .m2-anchor-arc {
+    stroke-linecap: round;
+    transform-box: view-box;
+    transform-origin: 0 0;
+  }
+
+  .m2-anchor-arc.is-gold {
+    stroke: rgba(240, 179, 84, 0.68);
+    stroke-width: 1.4;
+    stroke-dasharray: 22 78;
+  }
+
+  .m2-anchor-arc.is-cyan {
+    stroke: rgba(58, 230, 255, 0.62);
+    stroke-width: 1.25;
+    stroke-dasharray: 18 82;
+  }
+
+  .m2-burst-ring {
+    opacity: 0;
+    transform-box: fill-box;
+    transform-origin: center;
+    transform: scale(1);
+    stroke-width: 1.8;
+  }
+
+  .m2-burst-ring.is-gold {
+    stroke: #f0b354;
+    filter: drop-shadow(0 0 8px rgba(240, 179, 84, 0.6));
+  }
+
+  .m2-burst-ring.is-cyan {
+    stroke: #3ae6ff;
+    filter: drop-shadow(0 0 8px rgba(58, 230, 255, 0.55));
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .m2-shell[data-surface="hub"] .m2-wire-pulse.is-gold {
+      animation: m2-pulse-forward 4.8s linear infinite;
+    }
+    .m2-shell[data-surface="hub"] .m2-wire-pulse.is-cyan {
+      animation: m2-pulse-reverse 5.2s linear infinite;
+    }
+    .m2-shell[data-surface="hub"] .m2-core-aura.is-gold {
+      animation: m2-aura-breathe 5.8s ease-in-out infinite;
+    }
+    .m2-shell[data-surface="hub"] .m2-core-aura.is-cyan {
+      animation: m2-aura-breathe 6.4s ease-in-out infinite reverse;
+    }
+    .m2-shell[data-surface="hub"] .m2-anchor-arc.is-gold {
+      animation: m2-orbit-cw 18s linear infinite;
+    }
+    .m2-shell[data-surface="hub"] .m2-anchor-arc.is-cyan {
+      animation: m2-orbit-ccw 22s linear infinite;
+    }
+    .m2-shell[data-surface="hub"] .m2-reticle-cyan-arc {
+      transform-origin: 24px 17px;
+      animation: m2-orbit-ccw 14s linear infinite;
+    }
+    .m2-hub-burst-layer.is-firing .m2-burst-ring.is-gold {
+      animation: m2-burst-expand 860ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .m2-hub-burst-layer.is-firing .m2-burst-ring.is-cyan {
+      animation: m2-burst-expand 900ms cubic-bezier(0.16, 1, 0.3, 1) 80ms forwards;
+    }
+  }
+
+  @keyframes m2-pulse-forward {
+    from { stroke-dashoffset: 100; }
+    to { stroke-dashoffset: -100; }
+  }
+
+  @keyframes m2-pulse-reverse {
+    from { stroke-dashoffset: -100; }
+    to { stroke-dashoffset: 100; }
+  }
+
+  @keyframes m2-aura-breathe {
+    0%, 100% { transform: scale(0.9); opacity: 0.48; }
+    50% { transform: scale(1.12); opacity: 0.92; }
+  }
+
+  @keyframes m2-orbit-cw {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  @keyframes m2-orbit-ccw {
+    from { transform: rotate(360deg); }
+    to { transform: rotate(0deg); }
+  }
+
+  @keyframes m2-burst-expand {
+    0% { transform: scale(1); opacity: 0.85; stroke-width: 2.2; }
+    100% { transform: scale(11.5); opacity: 0; stroke-width: 0.6; }
   }
 
   .m2-scene-backdrop {
@@ -162,19 +385,50 @@
     background: radial-gradient(ellipse 90% 80% at 50% 35%, rgba(6, 7, 9, 0.56), rgba(6, 7, 9, 0.94));
   }
 
-  /* Almond eyelid aperture mask (darkroom obsidian + warm tungsten wake seam) */
+  /* Almond eyelid aperture mask (darkroom obsidian + dual gold/cyan ignition seam) */
   .m2-aperture-layer {
     position: fixed;
     inset: 0;
-    z-index: 5;
+    z-index: 60;
     pointer-events: none;
+    opacity: 0;
     transition: opacity 260ms var(--m2-enter);
+  }
+
+  .m2-aperture-layer[data-wake="active"] {
+    pointer-events: auto;
+    transition: none;
+  }
+
+  .m2-aperture-layer.is-open,
+  .m2-aperture-layer[data-wake="done"] {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .m2-aperture-svg {
     display: block;
     width: 100%;
     height: 100%;
+  }
+
+  /* Aspect-safe optical iris calibration overlay (driven in real time by wake controller) */
+  .m2-wake-iris {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: 240px;
+    height: 240px;
+    z-index: 61;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.56);
+    will-change: transform, opacity;
+  }
+
+  .m2-aperture-layer.is-open .m2-wake-iris,
+  .m2-aperture-layer[data-wake="done"] .m2-wake-iris {
+    opacity: 0 !important;
   }
 
   /* Optical corner rangefinder frame (slight counter-parallax for layered depth) */
@@ -423,12 +677,15 @@
     min-height: 66px;
     padding: 12px 16px;
     background: var(--m2-lens-elevated);
-    border-color: rgba(229, 169, 76, 0.44);
+    border-color: rgba(240, 179, 84, 0.48);
+    border-right-color: rgba(58, 230, 255, 0.36);
+    border-bottom-color: rgba(58, 230, 255, 0.32);
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.18),
-      inset 0 -1px 0 rgba(229, 169, 76, 0.14),
-      0 18px 44px rgba(0, 0, 0, 0.64),
-      0 0 32px rgba(229, 169, 76, 0.12);
+      inset 0 1px 0 rgba(255, 255, 255, 0.20),
+      inset 0 -1px 0 rgba(58, 230, 255, 0.14),
+      -8px -6px 28px rgba(240, 179, 84, 0.11),
+      10px 8px 30px rgba(58, 230, 255, 0.09),
+      0 18px 44px rgba(0, 0, 0, 0.66);
   }
 
   .eye-void-capsule[data-active="true"] {
@@ -1928,6 +2185,7 @@
 
   .m2-shell:not([data-surface="hub"]) .m2-hub-header,
   .m2-shell:not([data-surface="hub"]) .m2-hub-header *,
+  .m2-shell:not([data-surface="hub"]) .m2-hub-pulse-layer,
   .m2-shell:not([data-surface="hub"]) .eye-nodes-layer,
   .m2-shell:not([data-surface="hub"]) .eye-void-capsule,
   .m2-shell:not([data-surface="hub"]) .eye-hub-vines,
@@ -1936,19 +2194,26 @@
     pointer-events: none !important;
   }
 
+  .m2-shell:not([data-surface="hub"]) .m2-hub-pulse-layer * {
+    animation-play-state: paused !important;
+  }
+
   .m2-shell[data-surface="hub"] .m2-hub-header,
+  .m2-shell[data-surface="hub"] .m2-hub-pulse-layer,
   .m2-shell[data-surface="hub"] .eye-nodes-layer,
   .m2-shell[data-surface="hub"] .eye-hub-vines,
   .m2-shell[data-surface="hub"] .eye-hub-hint {
     opacity: 1;
   }
 
-  .m2-shell[data-renderer="plain_text"] .eye-hub-vines {
+  .m2-shell[data-renderer="plain_text"] .eye-hub-vines,
+  .m2-shell[data-renderer="plain_text"] .m2-hub-pulse-layer {
     display: none;
   }
 
   .m2-shell[data-blackout="true"] .m2-hub-header,
   .m2-shell[data-blackout="true"] .m2-hub-header *,
+  .m2-shell[data-blackout="true"] .m2-hub-pulse-layer,
   .m2-shell[data-blackout="true"] .eye-nodes-layer,
   .m2-shell[data-blackout="true"] .eye-hub-vines,
   .m2-shell[data-blackout="true"] .eye-hub-hint,
@@ -2000,7 +2265,9 @@
       background: rgba(24, 29, 38, 0.76);
     }
     .eye-void-capsule.is-pupil:hover {
-      border-color: rgba(229, 169, 76, 0.65);
+      border-color: rgba(240, 179, 84, 0.68);
+      border-right-color: rgba(58, 230, 255, 0.54);
+      border-bottom-color: rgba(58, 230, 255, 0.48);
       background: rgba(28, 33, 44, 0.84);
     }
     .m2-btn:hover:not(:disabled) {
@@ -2065,7 +2332,7 @@
     }
   }
 
-  /* Respect prefers-reduced-motion AND in-app toggle while preserving opacity/color feedback */
+  /* Respect prefers-reduced-motion AND in-app toggle while preserving crisp static white wires */
   @media (prefers-reduced-motion: reduce) {
     .m2-view,
     .m2-nav-btn,
@@ -2097,8 +2364,24 @@
     }
     .m2-portal-streak.is-active,
     .pulse-wide-bloom,
-    .pulse-soft-wire {
+    .pulse-soft-wire,
+    .m2-wire-pulse,
+    .m2-core-aura,
+    .m2-anchor-arc,
+    .m2-reticle-cyan-arc,
+    .m2-burst-ring {
       animation: none !important;
+    }
+    .m2-wire-pulse.is-gold {
+      stroke-dashoffset: 18;
+      opacity: 0.42;
+    }
+    .m2-wire-pulse.is-cyan {
+      stroke-dashoffset: 68;
+      opacity: 0.36;
+    }
+    .m2-wake-iris {
+      display: none;
     }
     .m2-impulse-bar {
       animation: none;
@@ -2135,8 +2418,27 @@
 
   .m2-shell[data-reduced-motion="true"] .m2-portal-streak.is-active,
   .m2-shell[data-reduced-motion="true"] .pulse-wide-bloom,
-  .m2-shell[data-reduced-motion="true"] .pulse-soft-wire {
+  .m2-shell[data-reduced-motion="true"] .pulse-soft-wire,
+  .m2-shell[data-reduced-motion="true"] .m2-wire-pulse,
+  .m2-shell[data-reduced-motion="true"] .m2-core-aura,
+  .m2-shell[data-reduced-motion="true"] .m2-anchor-arc,
+  .m2-shell[data-reduced-motion="true"] .m2-reticle-cyan-arc,
+  .m2-shell[data-reduced-motion="true"] .m2-burst-ring {
     animation: none !important;
+  }
+
+  .m2-shell[data-reduced-motion="true"] .m2-wire-pulse.is-gold {
+    stroke-dashoffset: 18;
+    opacity: 0.42;
+  }
+
+  .m2-shell[data-reduced-motion="true"] .m2-wire-pulse.is-cyan {
+    stroke-dashoffset: 68;
+    opacity: 0.36;
+  }
+
+  .m2-shell[data-reduced-motion="true"] .m2-wake-iris {
+    display: none;
   }
 
   .m2-shell[data-reduced-motion="true"] .m2-impulse-bar {

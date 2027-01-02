@@ -113,13 +113,16 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
   };
 
   let disposed = false;
+  const packTitles = new Map<string, string>();
   void ctx.bridge.packsList().then((packs) => {
+    for (const p of packs) packTitles.set(p.id, p.title);
     if (!disposed) renderPacks(packs);
   });
 
   const detachProgress = ctx.bridge.onPackProgress((ev) => {
     if (!disposed && ev.stage === 'downloading' && ev.totalBytes > 0) {
-      statusNote.textContent = `Downloading ${ev.packId}: ${formatMb(ev.downloadedBytes)} / ${formatMb(ev.totalBytes)}`;
+      const label = packTitles.get(ev.packId) ?? ev.packId.replace(/^pack_/i, '').replace(/_/g, ' ');
+      statusNote.textContent = `Downloading ${label}: ${formatMb(ev.downloadedBytes)} / ${formatMb(ev.totalBytes)}`;
     }
   });
 

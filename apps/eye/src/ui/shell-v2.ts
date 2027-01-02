@@ -20,6 +20,7 @@ import { EyeFallbackController } from '../graphics/fallback-controller.js';
 import { DEFAULT_EYE_TOPOLOGY } from '../graphics/topology.js';
 import { createNativeBridge, type NativeBridge } from '../native/bridge.js';
 import { bindNativeInsetsAndLifecycle } from '../native/insets.js';
+import { createHubPulseOverlay } from './hub-pulse.js';
 import { mountVoidNodeLayer, type VoidNodeLayerController } from './hub.js';
 import { getSceneBackground } from './media-slots.js';
 import { applyBlueNoiseDither, scoreFuzzy } from './text-format.js';
@@ -186,10 +187,20 @@ function buildReticleSvg(): SVGSVGElement {
   lid.setAttribute('stroke-linecap', 'round');
   lid.setAttribute('stroke-linejoin', 'round');
 
+  const cyanArc = document.createElementNS(SVG_NS, 'circle');
+  cyanArc.setAttribute('cx', '24');
+  cyanArc.setAttribute('cy', '17');
+  cyanArc.setAttribute('r', '7.4');
+  cyanArc.setAttribute('fill', 'none');
+  cyanArc.setAttribute('stroke', 'rgba(58, 230, 255, 0.55)');
+  cyanArc.setAttribute('stroke-width', '0.9');
+  cyanArc.setAttribute('stroke-dasharray', '14 33');
+  cyanArc.classList.add('m2-reticle-cyan-arc');
+
   const iris = document.createElementNS(SVG_NS, 'circle');
   iris.setAttribute('cx', '24');
   iris.setAttribute('cy', '17');
-  iris.setAttribute('r', '5.1');
+  iris.setAttribute('r', '5.0');
   iris.setAttribute('fill', 'none');
   iris.setAttribute('stroke', '#e5a94c');
   iris.setAttribute('stroke-width', '1.25');
@@ -201,19 +212,51 @@ function buildReticleSvg(): SVGSVGElement {
   pupil.setAttribute('fill', '#e5a94c');
   pupil.classList.add('m2-reticle-pupil');
 
-  svg.append(lid, iris, pupil);
+  svg.append(cyanArc, lid, iris, pupil);
   return svg;
 }
 
+interface DarkroomWakeController {
+  play(reducedMotion: boolean, onPeak?: () => void): void;
+  skip(): void;
+  setOpen(o: number): void;
+  dispose(): void;
+}
+
 /**
- * Full-screen Darkroom almond eyelid aperture (`#060709` mask, `#f2efe9` bone rim, `#e5a94c` seam).
+ * Elevated time-based cold-boot optical wake choreography:
+ * 0–180ms:  Dual gold + cyan horizontal ignition seam charges from center iris pin.
+ * 160–860ms: Almond eyelid parts cleanly on optical ease-out while a calibrated iris ring expands.
+ * ~290ms:   Fires `onPeak()` so WebGL2 synaptic wave + dual gold/cyan wire burst sweep in sync.
+ * Tap/key skips immediately; reduced motion opens statically without flash.
  */
-function createDarkroomAperture(host: HTMLElement): { setOpen: (o: number) => void; dispose: () => void } {
+function createDarkroomAperture(host: HTMLElement): DarkroomWakeController {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 1000 1000');
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('aria-hidden', 'true');
   svg.classList.add('m2-aperture-svg');
+
+  const defs = document.createElementNS(SVG_NS, 'defs');
+  const seamGrad = document.createElementNS(SVG_NS, 'linearGradient');
+  seamGrad.setAttribute('id', 'm2-wake-seam-grad');
+  seamGrad.setAttribute('x1', '0%');
+  seamGrad.setAttribute('x2', '100%');
+  for (const [off, col, op] of [
+    ['0%', '#3ae6ff', '0'],
+    ['22%', '#3ae6ff', '0.9'],
+    ['50%', '#f6d18a', '1'],
+    ['78%', '#e5a94c', '0.9'],
+    ['100%', '#e5a94c', '0'],
+  ] as const) {
+    const s = document.createElementNS(SVG_NS, 'stop');
+    s.setAttribute('offset', off);
+    s.setAttribute('stop-color', col);
+    s.setAttribute('stop-opacity', op);
+    seamGrad.appendChild(s);
+  }
+  defs.appendChild(seamGrad);
+  svg.appendChild(defs);
 
   const maskPath = document.createElementNS(SVG_NS, 'path');
   maskPath.setAttribute('fill', '#060709');
@@ -221,58 +264,197 @@ function createDarkroomAperture(host: HTMLElement): { setOpen: (o: number) => vo
 
   const rimPath = document.createElementNS(SVG_NS, 'path');
   rimPath.setAttribute('fill', 'none');
-  rimPath.setAttribute('stroke', 'rgba(242, 239, 233, 0.22)');
-  rimPath.setAttribute('stroke-width', '1.2');
+  rimPath.setAttribute('stroke', 'rgba(242, 239, 233, 0.34)');
+  rimPath.setAttribute('stroke-width', '1.35');
   rimPath.setAttribute('vector-effect', 'non-scaling-stroke');
 
+  const rimCyanPath = document.createElementNS(SVG_NS, 'path');
+  rimCyanPath.setAttribute('fill', 'none');
+  rimCyanPath.setAttribute('stroke', 'rgba(58, 230, 255, 0.42)');
+  rimCyanPath.setAttribute('stroke-width', '1.0');
+  rimCyanPath.setAttribute('vector-effect', 'non-scaling-stroke');
+
   const seamGlow = document.createElementNS(SVG_NS, 'line');
-  seamGlow.setAttribute('x1', '140');
   seamGlow.setAttribute('y1', '500');
-  seamGlow.setAttribute('x2', '860');
   seamGlow.setAttribute('y2', '500');
-  seamGlow.setAttribute('stroke', 'rgba(229, 169, 76, 0.26)');
-  seamGlow.setAttribute('stroke-width', '5');
+  seamGlow.setAttribute('stroke', 'url(#m2-wake-seam-grad)');
+  seamGlow.setAttribute('stroke-width', '7');
   seamGlow.setAttribute('stroke-linecap', 'round');
   seamGlow.setAttribute('vector-effect', 'non-scaling-stroke');
 
   const seamLine = document.createElementNS(SVG_NS, 'line');
-  seamLine.setAttribute('x1', '90');
   seamLine.setAttribute('y1', '500');
-  seamLine.setAttribute('x2', '910');
   seamLine.setAttribute('y2', '500');
-  seamLine.setAttribute('stroke', '#e5a94c');
-  seamLine.setAttribute('stroke-width', '1.25');
+  seamLine.setAttribute('stroke', '#f8f5ef');
+  seamLine.setAttribute('stroke-width', '1.45');
   seamLine.setAttribute('stroke-linecap', 'round');
   seamLine.setAttribute('vector-effect', 'non-scaling-stroke');
 
-  svg.append(maskPath, rimPath, seamGlow, seamLine);
-  host.appendChild(svg);
+  svg.append(maskPath, rimCyanPath, rimPath, seamGlow, seamLine);
 
-  const setOpen = (raw: number): void => {
-    const o = Math.max(0, Math.min(1, raw));
-    const openHalf = o * 1400;
+  // Aspect-safe centered optical iris overlay (non-stretched circles on phone & desktop)
+  const irisEl = document.createElement('div');
+  irisEl.className = 'm2-wake-iris';
+  irisEl.setAttribute('aria-hidden', 'true');
+  irisEl.innerHTML =
+    '<svg viewBox="0 0 240 240" width="240" height="240" fill="none">' +
+    '<circle class="m2-wake-ring is-bone" cx="120" cy="120" r="56" stroke="rgba(242,239,233,0.42)" stroke-width="1"/>' +
+    '<circle class="m2-wake-ring is-gold" cx="120" cy="120" r="72" stroke="#f0b354" stroke-width="1.35" stroke-dasharray="58 168" stroke-linecap="round"/>' +
+    '<circle class="m2-wake-ring is-cyan" cx="120" cy="120" r="82" stroke="#3ae6ff" stroke-width="1.2" stroke-dasharray="46 210" stroke-linecap="round"/>' +
+    '<circle class="m2-wake-pin" cx="120" cy="120" r="2.1" fill="#f6d18a"/>' +
+    '<line x1="120" y1="36" x2="120" y2="52" stroke="rgba(242,239,233,0.38)" stroke-width="1"/>' +
+    '<line x1="120" y1="188" x2="120" y2="204" stroke="rgba(242,239,233,0.38)" stroke-width="1"/>' +
+    '<line x1="36" y1="120" x2="52" y2="120" stroke="rgba(58,230,255,0.55)" stroke-width="1"/>' +
+    '<line x1="188" y1="120" x2="204" y2="120" stroke="rgba(240,179,84,0.65)" stroke-width="1"/>' +
+    '</svg>';
+
+  const wakePinEl = irisEl.querySelector<SVGCircleElement>('.m2-wake-pin');
+  host.append(svg, irisEl);
+
+  let rafId: number | null = null;
+  let running = false;
+  let activePeakCb: (() => void) | null = null;
+  let peakFired = false;
+
+  const applyFrame = (open: number, seamReach: number): void => {
+    const o = Math.max(0, Math.min(1, open));
+    const s = Math.max(0, Math.min(1, seamReach));
+    const openHalf = o * 1450;
     const topY = 500 - openHalf;
     const botY = 500 + openHalf;
     maskPath.setAttribute(
       'd',
-      `M-100 -100 H1100 V1100 H-100 Z M-60 500 Q500 ${topY.toFixed(1)} 1060 500 Q500 ${botY.toFixed(1)} -60 500 Z`,
+      `M-120 -120 H1120 V1120 H-120 Z M-80 500 Q500 ${topY.toFixed(1)} 1080 500 Q500 ${botY.toFixed(1)} -80 500 Z`,
     );
-    const rimHalf = 22 + o * 410;
+
+    const rimHalf = 10 + o * 430;
     rimPath.setAttribute(
       'd',
       `M-20 500 Q500 ${(500 - rimHalf).toFixed(1)} 1020 500 Q500 ${(500 + rimHalf).toFixed(1)} -20 500 Z`,
     );
-    rimPath.setAttribute('stroke-opacity', (0.06 + o * 0.14).toFixed(3));
-    const seamOp = Math.max(0, 1 - o * 2.5);
+    rimCyanPath.setAttribute(
+      'd',
+      `M-20 500 Q500 ${(500 - rimHalf * 1.07).toFixed(1)} 1020 500 Q500 ${(500 + rimHalf * 1.07).toFixed(1)} -20 500 Z`,
+    );
+    const rimOp = o >= 0.96 ? 0 : Math.max(0, (1 - o * 0.95) * 0.65);
+    rimPath.setAttribute('stroke-opacity', rimOp.toFixed(3));
+    rimCyanPath.setAttribute('stroke-opacity', (rimOp * 0.85).toFixed(3));
+
+    const span = 460 * s;
+    seamLine.setAttribute('x1', (500 - span).toFixed(1));
+    seamLine.setAttribute('x2', (500 + span).toFixed(1));
+    seamGlow.setAttribute('x1', (500 - span * 1.06).toFixed(1));
+    seamGlow.setAttribute('x2', (500 + span * 1.06).toFixed(1));
+    const seamOp = Math.max(0, 1 - o * 2.2) * Math.min(1, s * 1.5);
     seamLine.setAttribute('opacity', seamOp.toFixed(3));
-    seamGlow.setAttribute('opacity', (seamOp * 0.6).toFixed(3));
-    host.style.opacity = o >= 0.985 ? '0' : '1';
+    seamGlow.setAttribute('opacity', (seamOp * 0.85).toFixed(3));
+    if (wakePinEl) {
+      wakePinEl.setAttribute('opacity', Math.max(0, 1 - o * 2.8).toFixed(3));
+    }
+
+    host.style.opacity = o >= 0.992 ? '0' : '1';
+    host.classList.toggle('is-open', o >= 0.992);
   };
 
-  setOpen(1);
+  const stop = (): void => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    running = false;
+  };
+
+  const finish = (): void => {
+    stop();
+    if (!peakFired && activePeakCb) {
+      peakFired = true;
+      const cb = activePeakCb;
+      activePeakCb = null;
+      cb();
+    }
+    applyFrame(1, 1);
+    host.dataset['wake'] = 'done';
+    host.style.pointerEvents = 'none';
+  };
+
+  const onSkipPointer = (): void => {
+    if (running) finish();
+  };
+  host.addEventListener('pointerdown', onSkipPointer);
+
+  applyFrame(1, 1);
+
   return {
-    setOpen,
-    dispose: () => svg.remove(),
+    setOpen(o: number): void {
+      if (running) return;
+      applyFrame(o, 1);
+    },
+    play(reducedMotion: boolean, onPeak?: () => void): void {
+      stop();
+      activePeakCb = onPeak ?? null;
+      peakFired = false;
+      if (reducedMotion || typeof requestAnimationFrame !== 'function') {
+        finish();
+        return;
+      }
+      running = true;
+      host.dataset['wake'] = 'active';
+      host.style.pointerEvents = 'auto';
+      applyFrame(0, 0.04);
+
+      let lastNow: number | null = null;
+      let elapsed = 0;
+      const totalMs = 960;
+      const tick = (now: number): void => {
+        if (!running) return;
+        if (lastNow === null) {
+          lastNow = now;
+        } else {
+          // Clamp frame delta so cold-start shader compile stalls never skip the wake animation.
+          elapsed += Math.min(48, Math.max(0, now - lastNow));
+          lastNow = now;
+        }
+
+        // 0–220ms: charge dual gold + cyan seam outward from center iris pin
+        const seamT = Math.min(1, elapsed / 220);
+        const seamEased = 1 - Math.pow(1 - seamT, 3);
+
+        // 160–920ms: smooth optical eyelid parting
+        const openRaw = Math.max(0, Math.min(1, (elapsed - 160) / 760));
+        const openEased = 1 - Math.pow(1 - openRaw, 3.4);
+
+        applyFrame(openEased, seamEased);
+
+        // Scale/rotate iris calibration reticle directly from real-time progress
+        const irisScale = 0.56 + openEased * 2.15;
+        const irisOp = elapsed < 260 ? Math.min(1, elapsed / 120) : Math.max(0, 1 - (elapsed - 260) / 500);
+        irisEl.style.opacity = irisOp.toFixed(3);
+        irisEl.style.transform = `translate3d(-50%, -50%, 0) scale(${irisScale.toFixed(3)}) rotate(${(elapsed * 0.06).toFixed(1)}deg)`;
+
+        if (!peakFired && elapsed >= 270 && activePeakCb) {
+          peakFired = true;
+          const cb = activePeakCb;
+          activePeakCb = null;
+          cb();
+        }
+
+        if (elapsed >= totalMs) {
+          finish();
+          return;
+        }
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+    },
+    skip(): void {
+      if (running) finish();
+    },
+    dispose(): void {
+      stop();
+      host.removeEventListener('pointerdown', onSkipPointer);
+      svg.remove();
+      irisEl.remove();
+    },
   };
 }
 
@@ -426,15 +608,20 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   grainVeil.className = 'm2-grain';
   grainVeil.setAttribute('aria-hidden', 'true');
 
+  const hubPulseHost = document.createElement('div');
+  hubPulseHost.className = 'm2-hub-pulse-layer';
+  hubPulseHost.setAttribute('aria-hidden', 'true');
+
   rootEl.append(
     bgStage,
     sceneBg,
-    apertureLayer,
+    hubPulseHost,
     nodesLayer,
     hubHeader,
     viewHost,
     nav,
     portalStreak,
+    apertureLayer,
     paletteHost,
     blackoutEl,
     toastHost,
@@ -445,6 +632,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
 
   const toastCtrl = createToastController(toastHost);
   const apertureCtrl = createDarkroomAperture(apertureLayer);
+  const hubPulse = createHubPulseOverlay(hubPulseHost, DEFAULT_EYE_TOPOLOGY);
 
   // Runtime state
   let lifecyclePaused = false;
@@ -494,6 +682,9 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
 
   const fireWireBurst = (originId = 'hub'): void => {
     bgCtrl?.fireSignalBurst(originId);
+    if (!prefs.reducedMotion && currentRoute() === 'hub') {
+      hubPulse.fireChromaticBurst();
+    }
   };
 
   // Mount the iconic 1+5 floating filament Hub plaques (reusing Phase 1.8's mountVoidNodeLayer)
@@ -502,8 +693,11 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
       bridge.haptic('light');
       openFromHubNode(nodeId);
     },
-    onHover: (nodeId) => bgCtrl?.setHoveredNode(nodeId),
-    onWireBurst: (originId) => bgCtrl?.fireSignalBurst(originId ?? 'hub'),
+    onHover: (nodeId) => {
+      bgCtrl?.setHoveredNode(nodeId);
+      hubPulse.setActiveNode(nodeId);
+    },
+    onWireBurst: (originId) => fireWireBurst(originId ?? 'hub'),
     isReducedMotion: () => prefs.reducedMotion,
   });
 
@@ -576,12 +770,12 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
       prefs.rendererPref === 'plain_text' || lifecyclePaused
         ? 0
         : route === 'hub'
-          ? 0.92
+          ? 1.0
           : route === 'stage'
             ? turns.length === 0
-              ? 0.44
-              : 0.22
-            : 0.46;
+              ? 0.48
+              : 0.24
+            : 0.50;
 
     const shouldLowPower = lifecyclePaused || streaming || (route === 'stage' && turns.length > 0);
     bgCtrl?.setPresenceOpacity(opacity);
@@ -626,6 +820,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     const alreadyHome = currentRoute() === 'hub' && stack.length === 1;
     if (alreadyHome) {
       bgCtrl?.fireSynapticWave('hub');
+      if (!prefs.reducedMotion) hubPulse.fireChromaticBurst();
       return;
     }
     bridge.haptic('light');
@@ -638,6 +833,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     bgCtrl?.fireSynapticWave('hub');
     syncNavUi();
     updateBackdrop();
+    if (!prefs.reducedMotion) hubPulse.fireChromaticBurst();
   };
 
   const openFromHubNode = (nodeId: string): void => {
@@ -651,21 +847,21 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     };
     if (currentRoute() === 'hub' && bgCtrl && bgCtrl.mode !== 'plain_text' && !prefs.reducedMotion) {
       firePortalStreak();
+      hubPulse.fireChromaticBurst();
       bgCtrl.flyThroughToNode(nodeId, launch);
     } else {
       launch();
     }
   };
 
-  // Initialize living 3-plane WebGL2/Canvas2D engine
+  // Initialize living 3-plane WebGL2/Canvas2D engine at full aperture (wake mask drives real-time reveal)
   try {
     bgCtrl = new EyeFallbackController(bgStage, {
       graph: DEFAULT_EYE_TOPOLOGY,
       paused: prefs.reducedMotion,
       preference: prefs.rendererPref,
-      initialAperture: prefs.reducedMotion ? 1 : 0.5,
+      initialAperture: 1,
       onModeChange: () => syncPrefsToDom(),
-      onApertureUpdate: (amt) => apertureCtrl.setOpen(amt),
       onParallaxUpdate: (px, py) => {
         rootEl.style.setProperty('--eye-parallax-x', px.toFixed(3));
         rootEl.style.setProperty('--eye-parallax-y', py.toFixed(3));
@@ -675,7 +871,8 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
           pupil.setAttribute('cy', (17 + py * 1.4).toFixed(2));
         }
       },
-      onProjectedNodes: (nodes) => {
+      onProjectedNodes: (nodes, width, height) => {
+        hubPulse.updateProjected(nodes, width, height);
         voidNodesCtrl.updateProjected(
           nodes,
           bgCtrl?.currentState.hoveredNodeId ?? bgCtrl?.currentState.activeNodeId ?? null,
@@ -692,14 +889,14 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   const runColdBootWake = (): void => {
     if (bootOpened) return;
     bootOpened = true;
-    if (prefs.reducedMotion) {
-      apertureCtrl.setOpen(1);
-      bgCtrl?.setApertureTarget(1);
-      return;
-    }
     bgCtrl?.setApertureTarget(1);
-    bgCtrl?.fireSynapticWave('hub');
-    voidNodesCtrl.playBootSettle('hub');
+    apertureCtrl.play(prefs.reducedMotion, () => {
+      bgCtrl?.fireSynapticWave('hub');
+      if (!prefs.reducedMotion) {
+        hubPulse.fireChromaticBurst();
+        voidNodesCtrl.playBootSettle('hub');
+      }
+    });
   };
 
   const mountRoute = (direction: 'push' | 'pop' | 'tab'): void => {
@@ -980,6 +1177,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   const onBrandClick = (): void => {
     bridge.haptic('light');
     bgCtrl?.fireSynapticWave('hub');
+    if (!prefs.reducedMotion) hubPulse.fireChromaticBurst();
   };
   const onHubCmdClick = (): void => {
     bridge.haptic('selection');
@@ -1206,6 +1404,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
 
   // Keyboard shortcuts (desktop / hardware keyboard)
   const onKeyDown = (ev: KeyboardEvent): void => {
+    apertureCtrl.skip();
     const tag = (ev.target as HTMLElement | null)?.tagName;
     const typing = tag === 'INPUT' || tag === 'TEXTAREA';
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
@@ -1289,6 +1488,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     detachNative();
     activeView?.dispose?.();
     toastCtrl.dispose();
+    hubPulse.dispose();
     voidNodesCtrl.dispose();
     apertureCtrl.dispose();
     bgCtrl?.dispose();

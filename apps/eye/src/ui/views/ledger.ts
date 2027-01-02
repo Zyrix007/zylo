@@ -124,6 +124,9 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
       group.appendChild(empty);
     } else {
       [...ctx.session.snapshots].reverse().forEach((s, idx) => {
+        const snapLabel = /^snap_(\w+)$/i.test(s.snapshot_id)
+          ? `Checkpoint ${s.snapshot_id.replace(/^snap_/i, '')}`
+          : s.snapshot_id.replace(/_/g, ' ');
         const row = document.createElement('button');
         row.type = 'button';
         row.className = 'm2-row m2-row-btn';
@@ -134,7 +137,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
         meta.className = 'm2-row-meta';
         const t = document.createElement('span');
         t.className = 'm2-row-title';
-        t.textContent = s.snapshot_id;
+        t.textContent = snapLabel;
         const subLine = document.createElement('span');
         subLine.className = 'm2-row-sub';
         subLine.textContent = `Turn ${formatCount(s.turn)} · ${formatRelativeTime(s.saved_at)}`;
@@ -147,7 +150,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
           ctx.session.rollbackToSnapshot(s.snapshot_id);
           ctx.bridge.haptic('medium');
           ctx.fireWireBurst('replay');
-          ctx.toast(`Restored ${s.snapshot_id}.`);
+          ctx.toast(`Restored ${snapLabel}.`);
           render();
         });
         group.appendChild(row);
@@ -168,11 +171,12 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
     forkBtn.textContent = 'Create what-if branch';
     forkBtn.addEventListener('click', () => {
       try {
-        const id = `fork_${ctx.session.forks.length + 1}`;
+        const nextNum = ctx.session.forks.length + 1;
+        const id = `fork_${nextNum}`;
         ctx.session.createWhatIfFork(id);
         ctx.bridge.haptic('success');
         ctx.fireWireBurst('worlds');
-        ctx.toast(`Created ${id}. Parent preserved.`);
+        ctx.toast(`Created Branch ${nextNum}. Parent preserved.`);
         render();
       } catch (err) {
         ctx.toast(err instanceof Error ? err.message : String(err));
@@ -214,14 +218,14 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
       m.className = 'm2-row-meta';
       const tt = document.createElement('span');
       tt.className = 'm2-row-title';
-      tt.textContent = f.fork_id;
+      tt.textContent = /^fork_(\d+)$/i.test(f.fork_id) ? `Branch ${idx + 1}` : f.fork_id.replace(/_/g, ' ');
       const ss = document.createElement('span');
       ss.className = 'm2-row-sub';
       ss.textContent = pluralize(f.report.entries.length, 'entry', 'entries');
       m.append(tt, ss);
       const b = document.createElement('span');
       b.className = 'm2-badge';
-      b.textContent = `Branch ${idx + 1}`;
+      b.textContent = 'Alternate';
       r.append(d, m, b);
       tlGroup.appendChild(r);
     });
@@ -294,7 +298,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
         tt.textContent = c.name;
         const ss = document.createElement('span');
         ss.className = 'm2-row-sub';
-        ss.textContent = `${c.character_id} · ${c.voice || 'neutral voice'}`;
+        ss.textContent = c.voice || 'Neutral voice';
         m.append(tt, ss);
         const tag = document.createElement('span');
         tag.className = `m2-badge${active ? ' is-active' : ''}`;

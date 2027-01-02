@@ -185,6 +185,59 @@ class MainActivity : TauriActivity() {
         breadcrumb("9_thermal_ok")
     }
 
+    override fun onStart() {
+        super.onStart()
+        breadcrumb("10_onStart")
+    }
+
+    override fun onResume() {
+        breadcrumb("11_onResume")
+        super.onResume()
+        try {
+            ZyloNativePlugin.instance?.dispatchLifecycle("foreground", currentThermalName(), isLowPower())
+            ZyloNativePlugin.instance?.onHostResume()
+        } catch (t: Throwable) {
+            breadcrumb("11_onResume_CRASH: ${t.message}")
+            Log.w(TAG, "onResume hook failed: ${t.message}")
+        }
+    }
+
+    override fun onWebViewCreate(webView: android.webkit.WebView) {
+        breadcrumb("12_onWebViewCreate")
+        super.onWebViewCreate(webView)
+        try {
+            // Verify ZyloMotionSensor / ZyloNativePlugin aren't touching webView prematurely
+            ZyloNativePlugin.instance?.emitEvent("zylo://webview-ready", org.json.JSONObject())
+        } catch (t: Throwable) {
+            breadcrumb("12_onWebViewCreate_CRASH: ${t.message}")
+            Log.w(TAG, "onWebViewCreate hook failed: ${t.message}")
+        }
+    }
+
+    override fun onPause() {
+        try {
+            ZyloNativePlugin.instance?.onHostPause()
+            ZyloNativePlugin.instance?.dispatchLifecycle("paused", currentThermalName(), isLowPower())
+        } catch (t: Throwable) {
+            Log.w(TAG, "onPause hook failed: ${t.message}")
+        }
+        super.onPause()
+    }
+
+    override fun onStop() {
+        try {
+            ZyloNativePlugin.instance?.dispatchLifecycle("stopped", currentThermalName(), isLowPower())
+        } catch (t: Throwable) {
+            Log.w(TAG, "onStop hook failed: ${t.message}")
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        unregisterThermalListener()
+        super.onDestroy()
+    }
+
     fun allowAppExit() {
         runOnUiThread {
             allowingExit = true

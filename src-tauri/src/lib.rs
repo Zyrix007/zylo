@@ -353,10 +353,51 @@ async fn sync_push_now() -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Panic hook — writes to app storage + stderr (visible in logcat if accessible, survives crash)
-    std::panic::set_hook(Box::new(|info| {
-        use std::fs::OpenOptions;
+    // Breadcrumbs to rust_boot.log (Android: /storage/emulated/0/Android/data/dev.zylo.eye/files/)
+    fn breadcrumb(step: &str) {
+        use std::fs::{create_dir_all, OpenOptions};
         use std::io::Write;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+
+        let log_line = format!("[{}] {}\n", ts, step);
+        eprintln!("BOOT: {}", step);
+
+        #[cfg(target_os = "android")]
+        {
+            let path = "/storage/emulated/0/Android/data/dev.zylo.eye/files/rust_boot.log";
+            if let Some(parent) = std::path::Path::new(path).parent() {
+                let _ = create_dir_all(parent);
+            }
+            let _ = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .and_then(|mut f| f.write_all(log_line.as_bytes()));
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            if let Some(dir) = dirs::data_local_dir() {
+                let _ = create_dir_all(&dir);
+                let _ = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join("rust_boot.log"))
+                    .and_then(|mut f| f.write_all(log_line.as_bytes()));
+            }
+        }
+    }
+
+    // Panic hook — writes to rust_panic.log in same dir as rust_boot.log (never panics)
+    std::panic::set_hook(Box::new(|info| {
+        use std::fs::{create_dir_all, OpenOptions};
+        use std::io::Write;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
         let msg = match info.payload().downcast_ref::<&str>() {
             Some(s) => *s,
             None => match info.payload().downcast_ref::<String>() {
@@ -367,18 +408,49 @@ pub fn run() {
         let location = info.location().map(|l| format!("{}", l)).unwrap_or_else(|| "unknown".into());
         let payload = format!("PANIC: {} @ {}", msg, location);
         eprintln!("{}", payload);
-        if let Some(dir) = dirs::data_local_dir() {
+
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let log_line = format!("[{}] {}\n", ts, payload);
+
+        #[cfg(target_os = "android")]
+        {
+            let path = "/storage/emulated/0/Android/data/dev.zylo.eye/files/rust_panic.log";
+            if let Some(parent) = std::path::Path::new(path).parent() {
+                let _ = create_dir_all(parent);
+            }
             let _ = OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(dir.join("zylo_panic.log"))
-                .and_then(|mut f| writeln!(f, "{}", payload));
+                .open(path)
+                .and_then(|mut f| f.write_all(log_line.as_bytes()));
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            if let Some(dir) = dirs::data_local_dir() {
+                let _ = create_dir_all(&dir);
+                let _ = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join("zylo_panic.log"))
+                    .and_then(|mut f| f.write_all(log_line.as_bytes()));
+            }
         }
     }));
 
+    breadcrumb("r1_run_enter");
+
+    let haptics_plugin = tauri_plugin_haptics::init();
+    breadcrumb("r2_builder_ready");
+
+    let native_plugin = native_plugin::init();
+    breadcrumb("r3_setup_enter");
+
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_haptics::init())
-        .plugin(native_plugin::init())
+        .plugin(haptics_plugin)
+        .plugin(native_plugin)
         .manage(AppState {
             vault_fallback: MemoryEncryptedVault::new(),
             sse: SseRegistry::new(),
@@ -420,6 +492,7 @@ pub fn run() {
             sync_push_now,
         ])
         .setup(|app| {
+            breadcrumb("r4_plugin_reg_ok_or_err");
             let handle = app.handle().clone();
             let _ = handle.emit(
                 "zylo://lifecycle",
@@ -429,6 +502,7 @@ pub fn run() {
                     low_power: Some(false),
                 },
             );
+            breadcrumb("r5_setup_exit");
             Ok(())
         });
 

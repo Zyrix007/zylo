@@ -21,7 +21,7 @@ const ANDROID_PLUGIN_CLASS: &str = "ZyloNativePlugin";
 
 pub struct ZyloNativeBridge<R: Runtime> {
     #[cfg(target_os = "android")]
-    handle: PluginHandle<R>,
+    handle: Option<PluginHandle<R>>,
     #[cfg(not(target_os = "android"))]
     _marker: std::marker::PhantomData<R>,
 }
@@ -68,10 +68,12 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn get_system_insets(&self) -> Result<SystemInsets, String> {
         #[cfg(target_os = "android")]
         {
-            return self
-                .handle
+            let Some(handle) = &self.handle else {
+                return Ok(SystemInsets::default());
+            };
+            handle
                 .run_mobile_plugin("getSystemInsets", ())
-                .map_err(|e| e.to_string());
+                .map_err(|e| e.to_string())
         }
         #[cfg(not(target_os = "android"))]
         Ok(SystemInsets::default())
@@ -80,8 +82,8 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn set_keep_screen_on(&self, enabled: bool) -> Result<(), String> {
         #[cfg(target_os = "android")]
         {
-            let _: serde_json::Value = self
-                .handle
+            let Some(handle) = &self.handle else { return Ok(()); };
+            let _: serde_json::Value = handle
                 .run_mobile_plugin("setKeepScreenOn", EnabledArg { enabled })
                 .map_err(|e| e.to_string())?;
         }
@@ -93,8 +95,8 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn set_motion_tilt_enabled(&self, enabled: bool) -> Result<(), String> {
         #[cfg(target_os = "android")]
         {
-            let _: serde_json::Value = self
-                .handle
+            let Some(handle) = &self.handle else { return Ok(()); };
+            let _: serde_json::Value = handle
                 .run_mobile_plugin("setMotionTiltEnabled", EnabledArg { enabled })
                 .map_err(|e| e.to_string())?;
         }
@@ -106,8 +108,8 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn app_exit_allowed(&self) -> Result<(), String> {
         #[cfg(target_os = "android")]
         {
-            let _: serde_json::Value = self
-                .handle
+            let Some(handle) = &self.handle else { return Ok(()); };
+            let _: serde_json::Value = handle
                 .run_mobile_plugin("appExitAllowed", ())
                 .map_err(|e| e.to_string())?;
         }
@@ -117,8 +119,8 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn vault_set(&self, key: &str, secret: &str) -> Result<Option<bool>, String> {
         #[cfg(target_os = "android")]
         {
-            let reply: BoolReply = self
-                .handle
+            let Some(handle) = &self.handle else { return Ok(None); };
+            let reply: BoolReply = handle
                 .run_mobile_plugin("vaultSet", VaultSetArg { key, secret })
                 .map_err(|e| e.to_string())?;
             return Ok(Some(reply.ok));
@@ -133,8 +135,8 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn vault_has(&self, key: &str) -> Result<Option<bool>, String> {
         #[cfg(target_os = "android")]
         {
-            let reply: BoolReply = self
-                .handle
+            let Some(handle) = &self.handle else { return Ok(None); };
+            let reply: BoolReply = handle
                 .run_mobile_plugin("vaultHas", KeyArg { key })
                 .map_err(|e| e.to_string())?;
             return Ok(Some(reply.ok));
@@ -149,8 +151,8 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn vault_delete(&self, key: &str) -> Result<bool, String> {
         #[cfg(target_os = "android")]
         {
-            let _: serde_json::Value = self
-                .handle
+            let Some(handle) = &self.handle else { return Ok(false); };
+            let _: serde_json::Value = handle
                 .run_mobile_plugin("vaultDelete", KeyArg { key })
                 .map_err(|e| e.to_string())?;
             return Ok(true);
@@ -167,8 +169,8 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn vault_get_internal(&self, key: &str) -> Result<Option<String>, String> {
         #[cfg(target_os = "android")]
         {
-            let reply: SecretReply = self
-                .handle
+            let Some(handle) = &self.handle else { return Ok(None); };
+            let reply: SecretReply = handle
                 .run_mobile_plugin("vaultGetInternal", KeyArg { key })
                 .map_err(|e| e.to_string())?;
             return Ok(reply.secret);
@@ -183,8 +185,8 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn probe_hardware(&self) -> Result<Option<NativeHardwareInfo>, String> {
         #[cfg(target_os = "android")]
         {
-            let info: NativeHardwareInfo = self
-                .handle
+            let Some(handle) = &self.handle else { return Ok(None); };
+            let info: NativeHardwareInfo = handle
                 .run_mobile_plugin("probeHardware", ())
                 .map_err(|e| e.to_string())?;
             return Ok(Some(info));
@@ -196,7 +198,8 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn start_foreground_stream(&self, title: &str, text: &str) {
         #[cfg(target_os = "android")]
         {
-            let _ = self.handle.run_mobile_plugin::<serde_json::Value>(
+            let Some(handle) = &self.handle else { return; };
+            let _ = handle.run_mobile_plugin::<serde_json::Value>(
                 "startForegroundStream",
                 StreamNoticeArg { title, text },
             );
@@ -208,8 +211,8 @@ impl<R: Runtime> ZyloNativeBridge<R> {
     pub fn stop_foreground_stream(&self) {
         #[cfg(target_os = "android")]
         {
-            let _ = self
-                .handle
+            let Some(handle) = &self.handle else { return; };
+            let _ = handle
                 .run_mobile_plugin::<serde_json::Value>("stopForegroundStream", ());
         }
     }
@@ -250,8 +253,34 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .setup(|app, api| {
             #[cfg(target_os = "android")]
             let bridge = {
-                let handle = api.register_android_plugin(ANDROID_PLUGIN_PACKAGE, ANDROID_PLUGIN_CLASS)?;
-                bind_android_event_channel(app, &handle);
+                // Gracefully handle register_android_plugin failure — log to rust_boot.log and continue with stub bridge (handle = None)
+                let handle = match api.register_android_plugin(ANDROID_PLUGIN_PACKAGE, ANDROID_PLUGIN_CLASS) {
+                    Ok(h) => {
+                        bind_android_event_channel(app, &h);
+                        Some(h)
+                    }
+                    Err(e) => {
+                        // Log to rust_boot.log (same path as lib.rs breadcrumbs)
+                        use std::fs::{create_dir_all, OpenOptions};
+                        use std::io::Write;
+                        use std::time::{SystemTime, UNIX_EPOCH};
+                        let ts = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis();
+                        let log_line = format!("[{}] register_android_plugin_err: {}\n", ts, e);
+                        let path = "/storage/emulated/0/Android/data/dev.zylo.eye/files/rust_boot.log";
+                        if let Some(parent) = std::path::Path::new(path).parent() {
+                            let _ = create_dir_all(parent);
+                        }
+                        let _ = OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(path)
+                            .and_then(|mut f| f.write_all(log_line.as_bytes()));
+                        None
+                    }
+                };
                 ZyloNativeBridge { handle }
             };
             #[cfg(not(target_os = "android"))]

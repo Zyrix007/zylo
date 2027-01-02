@@ -353,6 +353,29 @@ async fn sync_push_now() -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Panic hook — writes to app storage + stderr (visible in logcat if accessible, survives crash)
+    std::panic::set_hook(Box::new(|info| {
+        use std::fs::OpenOptions;
+        use std::io::Write;
+        let msg = match info.payload().downcast_ref::<&str>() {
+            Some(s) => *s,
+            None => match info.payload().downcast_ref::<String>() {
+                Some(s) => s.as_str(),
+                None => "Unknown panic",
+            },
+        };
+        let location = info.location().map(|l| format!("{}", l)).unwrap_or_else(|| "unknown".into());
+        let payload = format!("PANIC: {} @ {}", msg, location);
+        eprintln!("{}", payload);
+        if let Some(dir) = dirs::data_local_dir() {
+            let _ = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("zylo_panic.log"))
+                .and_then(|mut f| writeln!(f, "{}", payload));
+        }
+    }));
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_haptics::init())
         .plugin(native_plugin::init())

@@ -34,7 +34,42 @@ class MainActivity : TauriActivity() {
     private var backCallback: OnBackPressedCallback? = null
     private var allowingExit = false
 
+    private fun breadcrumb(step: String) {
+        try {
+            val f = File(getExternalFilesDir(null), "boot.log")
+            FileWriter(f, true).use { it.write("${SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())} $step\n") }
+        } catch (_: Throwable) { }
+    }
+
+    private fun showCrashOnScreen(throwable: Throwable, prefix: String) {
+        runOnUiThread {
+            try {
+                val scroll = ScrollView(this@MainActivity)
+                val tv = TextView(this@MainActivity).apply {
+                    text = "$prefix Crashed\n\n" +
+                            "Time: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}\n" +
+                            "Exception: ${throwable::class.java.name}\n" +
+                            "Message: ${throwable.message}\n\n" +
+                            throwable.stackTrace.joinToString("\n") { "  at $it" }
+                    textSize = 14f
+                    setTextColor(Color.parseColor("#F2EFE9"))
+                    setBackgroundColor(Color.parseColor("#060709"))
+                    gravity = Gravity.START
+                    setPadding(48, 48, 48, 48)
+                }
+                scroll.addView(tv)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                )
+                setContentView(scroll, lp)
+            } catch (_: Throwable) { }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        breadcrumb("1_onCreate_start")
+
         // Install global uncaught exception handler FIRST — captures any native/JNI crash
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -52,31 +87,7 @@ class MainActivity : TauriActivity() {
             } catch (_: Throwable) { /* ignore file write failure */ }
 
             // Fallback: show crash on-screen if WebView hasn't taken over yet
-            runOnUiThread {
-                try {
-                    val scroll = ScrollView(this@MainActivity)
-                    val tv = TextView(this@MainActivity).apply {
-                        text = "Zylo Eye Crashed\n\n" +
-                                "Time: $timestamp\n" +
-                                "Thread: ${thread.name}\n" +
-                                "Exception: ${throwable::class.java.name}\n" +
-                                "Message: ${throwable.message}\n\n" +
-                                "Stack trace saved to:\n$crashFile\n\n" +
-                                throwable.stackTrace.joinToString("\n") { "  at $it" }
-                        textSize = 14f
-                        setTextColor(Color.WHITE)
-                        setBackgroundColor(Color.parseColor("#060709"))
-                        gravity = Gravity.START
-                        setPadding(48, 48, 48, 48)
-                    }
-                    scroll.addView(tv)
-                    val lp = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.MATCH_PARENT
-                    )
-                    setContentView(scroll, lp)
-                } catch (_: Throwable) { /* ignore UI fallback failure */ }
-            }
+            showCrashOnScreen(throwable, "Zylo Eye")
         }
 
         try {
@@ -88,17 +99,28 @@ class MainActivity : TauriActivity() {
             Log.w(TAG, "enableEdgeToEdge failed: ${t.message}")
         }
 
-        super.onCreate(savedInstanceState)
+        try {
+            breadcrumb("2_super_onCreate_start")
+            super.onCreate(savedInstanceState)
+            breadcrumb("3_super_onCreate_ok")
+        } catch (t: Throwable) {
+            breadcrumb("3_super_onCreate_CRASH")
+            showCrashOnScreen(t, "Zylo Eye")
+            return
+        }
 
         // Zero white flash during cold start / WebView init
         try {
+            breadcrumb("4_bg_setup_start")
             window.decorView.setBackgroundColor(Color.parseColor("#060709"))
             window.setBackgroundDrawableResource(R.color.zylo_obsidian)
+            breadcrumb("5_bg_setup_ok")
         } catch (t: Throwable) {
             Log.w(TAG, "window obsidian background setup failed: ${t.message}")
         }
 
         try {
+            breadcrumb("6_insets_start")
             ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
                 try {
                     val density = view.resources.displayMetrics.density.coerceAtLeast(1f)
@@ -138,6 +160,7 @@ class MainActivity : TauriActivity() {
         } catch (t: Throwable) {
             Log.w(TAG, "window insets listener registration failed: ${t.message}")
         }
+        breadcrumb("7_insets_ok")
 
         try {
             val cb = object : OnBackPressedCallback(true) {
@@ -156,8 +179,10 @@ class MainActivity : TauriActivity() {
         } catch (t: Throwable) {
             Log.w(TAG, "back callback registration failed: ${t.message}")
         }
+        breadcrumb("8_back_callback_ok")
 
         registerThermalListener()
+        breadcrumb("9_thermal_ok")
     }
 
     fun allowAppExit() {

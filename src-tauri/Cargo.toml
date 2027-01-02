@@ -28,6 +28,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.40", features = ["fs", "rt", "sync", "time", "macros"] }
 uuid = { version = "1.8", features = ["v4", "serde"] }
+dirs = "6.0"
 
 # Desktop-only Stronghold vault; strictly cfg-gated off Android to protect <= 25 MB APK budget.
 [target.'cfg(not(target_os = "android"))'.dependencies]

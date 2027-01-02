@@ -32,6 +32,7 @@ function patchGradle(gradlePath) {
   txt = txt.replace(/minSdk\s*=\s*\d+/, 'minSdk = 24');
 
   // Ensure uncompressed 16 KB-aligned native libs + no Google encrypted dependency block
+  // Disable R8/minify for debug APK so we rule out stripped Kotlin/Tauri classes
   const marker = '// ZYLO_M2_PACKAGING';
   if (!txt.includes(marker)) {
     const extra = `
@@ -46,12 +47,18 @@ android {
         includeInApk = false
         includeInBundle = false
     }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
+    }
 }
 `;
     txt += extra;
   }
   fs.writeFileSync(gradlePath, txt, 'utf8');
-  console.log(`Patched ${gradlePath} (compileSdk=36, targetSdk=36, minSdk=24, useLegacyPackaging=false)`);
+  console.log(`Patched ${gradlePath} (compileSdk=36, targetSdk=36, minSdk=24, useLegacyPackaging=false, minify=false)`);
 }
 
 function ensureAppDeps(gradlePath) {

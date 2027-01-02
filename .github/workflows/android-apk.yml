@@ -106,16 +106,22 @@ jobs:
       - name: Run pure-Rust caretaker-core unit tests
         run: cargo test --manifest-path src-tauri/caretaker-core/Cargo.toml
 
+      - name: Install @tauri-apps/cli globally
+        run: |
+          npm install -g @tauri-apps/cli@^2
+          which tauri
+          tauri --version
+
       - name: Initialize Tauri Android project & apply overlay
         run: |
           rm -rf gen/android
-          npx -y @tauri-apps/cli@^2 android init --ci --skip-targets-install
+          tauri android init --ci --skip-targets-install
           node scripts/configure-android-project.mjs
         working-directory: src-tauri
 
       - name: Build arm64-v8a release APK (split-per-abi, LTO+strip, 16 KB aligned)
         run: |
-          npx -y @tauri-apps/cli@^2 android build --target aarch64 --apk --split-per-abi --ci
+          tauri android build --target aarch64 --apk --split-per-abi --ci
         working-directory: src-tauri
         env:
           RUSTFLAGS: '-C link-arg=-Wl,-z,max-page-size=16384'

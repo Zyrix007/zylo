@@ -78,6 +78,87 @@ function ensureAppDeps(gradlePath) {
   }
 }
 
+function findFiles(dir, fileName, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) findFiles(full, fileName, out);
+    else if (ent.isFile() && ent.name === fileName) out.push(full);
+  }
+  return out;
+}
+
+function patchBuildTasks() {
+  const buildSrcDir = path.join(GEN_ANDROID, 'buildSrc');
+  const buildTasks = findFiles(buildSrcDir, 'BuildTask.kt');
+  if (buildTasks.length === 0) {
+    console.log(`No BuildTask.kt found under ${buildSrcDir}`);
+    return;
+  }
+
+  for (const file of buildTasks) {
+    const original = fs.readFileSync(file, 'utf8');
+    let txt = original;
+
+    const relevantBefore = original
+      .split('\n')
+      .map((line, i) => `${i + 1}: ${line}`)
+      .filter((l) => /executable|runTauriCli|listOf\(|mutableListOf\(|"npm"|"npx"|"tauri"/.test(l))
+      .join('\n');
+    console.log(`Inspecting ${file} before patch:\n${relevantBefore}`);
+
+    // If BuildTask.kt invokes npm/npx/node or passes "run", "tauri" (with optional "--"),
+    // rewrite it to call the globally installed `tauri` binary directly so Gradle never
+    // requires a `"tauri"` script in the frozen root package.json.
+    const callsNpmLike =
+      /val\s+executable\s*=\s*(?:"""|")[^"]*(?:npm|npx|node)(?:\.cmd|\.exe)?(?:"""|")/i.test(txt) ||
+      /(?:mutable)?[Ll]istOf\s*\([^)]*"run"[^)]*"tauri"/.test(txt);
+
+    if (callsNpmLike) {
+      txt = txt.replace(
+        /val\s+executable\s*=\s*(?:"""([^"]*)"""|"([^"]*)")/g,
+        (match, tripleVal, singleVal) => {
+          const val = tripleVal ?? singleVal ?? '';
+          if (/(?:^|[\\/])(?:npm|npx|node)(?:\.cmd|\.exe)?$/i.test(val)) {
+            return 'val executable = """tauri"""';
+          }
+          return match;
+        }
+      );
+
+      txt = txt.replace(
+        /((?:val\s+|var\s+)?args(?:\s*:\s*[^=]+)?\s*=\s*(?:mutable)?[Ll]istOf\s*\()([^)]*)(\))/g,
+        (match, prefix, rawItems, suffix) => {
+          if (!rawItems.includes('"android"')) return match;
+          const items = rawItems.match(/"(?:\\.|[^"\\])*"/g);
+          if (!items) return match;
+          const unquoted = items.map((s) => s.slice(1, -1));
+          const androidIdx = unquoted.indexOf('android');
+          if (androidIdx <= 0) return match;
+          const prefixTokens = unquoted.slice(0, androidIdx);
+          if (prefixTokens.some((t) => t === 'run' || t === 'tauri' || t === '--' || t.includes('@tauri-apps/cli'))) {
+            const trimmed = items.slice(androidIdx).join(', ');
+            return `${prefix}${trimmed}${suffix}`;
+          }
+          return match;
+        }
+      );
+    }
+
+    if (txt !== original) {
+      fs.writeFileSync(file, txt, 'utf8');
+      const relevantAfter = txt
+        .split('\n')
+        .map((line, i) => `${i + 1}: ${line}`)
+        .filter((l) => /executable|runTauriCli|listOf\(|mutableListOf\(|"npm"|"npx"|"tauri"/.test(l))
+        .join('\n');
+      console.log(`Patched ${file}:\n${relevantAfter}`);
+    } else {
+      console.log(`No BuildTask.kt rewrite needed for ${file}`);
+    }
+  }
+}
+
 function main() {
   if (!fs.existsSync(GEN_ANDROID)) {
     throw new Error(`Generated Android project not found at ${GEN_ANDROID}. Run 'tauri android init --ci' first.`);
@@ -90,6 +171,7 @@ function main() {
     patchGradle(appGradle);
     ensureAppDeps(appGradle);
   }
+  patchBuildTasks();
   console.log('Android overlay applied cleanly.');
 }
 

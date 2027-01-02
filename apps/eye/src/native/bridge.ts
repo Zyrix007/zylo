@@ -25,7 +25,50 @@ export interface SystemInsets {
 }
 
 export type AppLifecyclePhase = 'foreground' | 'paused' | 'stopped';
-export type ThermalLevel = 'nominal' | 'fair' | 'serious' | 'critical';
+export type ThermalLevel = 'nominal' | 'fair' | 'serious' | 'critical' | 'unknown';
+
+export interface MotionTiltPayload {
+  readonly gx: number;
+  readonly gy: number;
+  readonly sensor: 'game_rotation_vector' | 'accelerometer' | 'none';
+  readonly timestampMs: number;
+}
+
+export interface SseOpenRequest {
+  readonly url: string;
+  readonly method?: 'GET' | 'POST';
+  readonly body?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly vaultKeyRef?: string;
+  readonly runtime?: string;
+  readonly timeoutMs?: number;
+}
+
+export interface SseChunkEvent {
+  readonly streamId: string;
+  readonly seq: number;
+  readonly kind: 'data' | 'done' | 'error' | 'aborted' | 'rate_limited';
+  readonly data: string;
+  readonly retryAfterMs?: number;
+}
+
+export interface HttpProbeRequest {
+  readonly url: string;
+  readonly vaultKeyRef?: string;
+  readonly timeoutMs?: number;
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+export interface HttpProbeResponse {
+  readonly url: string;
+  readonly status: number;
+  readonly ok: boolean;
+  readonly isLoopback: boolean;
+  readonly rateLimited: boolean;
+  readonly retryAfterMs?: number;
+  readonly bodyPreview: string;
+  readonly elapsedMs: number;
+}
 
 export interface LifecyclePayload {
   readonly state: AppLifecyclePhase;
@@ -177,10 +220,22 @@ export interface NativeBridge {
   signalExitAllowed(): Promise<void>;
   onLifecycle(cb: (payload: LifecyclePayload) => void): () => void;
   setKeepScreenOn(enabled: boolean): Promise<void>;
+  onMotionTilt(cb: (payload: MotionTiltPayload) => void): () => void;
+  setMotionTiltEnabled(enabled: boolean): Promise<void>;
   haptic(kind: HapticKind): void;
   vaultSet(key: string, secret: string): Promise<boolean>;
   vaultHas(key: string): Promise<boolean>;
   vaultDelete(key: string): Promise<void>;
+  httpProbeEndpoint(req: HttpProbeRequest): Promise<HttpProbeResponse | null>;
+  sseOpen(req: SseOpenRequest): Promise<string | null>;
+  sseReplay(streamId: string, afterSeq: number): Promise<SseChunkEvent[]>;
+  sseAbort(streamId: string): Promise<boolean>;
+  onSseChunk(cb: (ev: SseChunkEvent) => void): () => void;
+  storeGet(key: string): Promise<string | null>;
+  storePut(key: string, value: string): Promise<boolean>;
+  storeList(): Promise<string[]>;
+  snapshotSave(name: string, data: string): Promise<boolean>;
+  snapshotRestore(name: string): Promise<string | null>;
   probeHardware(): Promise<NativeHardwareInfo>;
   packsList(): Promise<PackCatalogEntry[]>;
   packsInstall(packId: string): Promise<{ ok: boolean; message: string }>;
@@ -355,6 +410,30 @@ export function createNativeBridge(options: NativeBridgeOptions = {}): NativeBri
       void keepScreenOn;
     },
 
+    onMotionTilt(cb): () => void {
+      return createSafeUnlisten(tauri, 'zylo://motion-tilt', (payload) => {
+        if (!payload || typeof payload !== 'object') return;
+        const p = payload as Partial<MotionTiltPayload>;
+        if (typeof p.gx === 'number' && typeof p.gy === 'number' && Number.isFinite(p.gx) && Number.isFinite(p.gy)) {
+          cb({
+            gx: Math.max(-1, Math.min(1, p.gx)),
+            gy: Math.max(-1, Math.min(1, p.gy)),
+            sensor: p.sensor === 'game_rotation_vector' || p.sensor === 'accelerometer' ? p.sensor : 'none',
+            timestampMs: typeof p.timestampMs === 'number' ? p.timestampMs : Date.now(),
+          });
+        }
+      });
+    },
+
+    async setMotionTiltEnabled(enabled: boolean): Promise<void> {
+      if (!tauri) return;
+      try {
+        await tauri.invoke('set_motion_tilt_enabled', { enabled });
+      } catch {
+        // Ignore non-Android hosts.
+      }
+    },
+
     haptic(kind: HapticKind): void {
       if (tauri) {
         void tauri.invoke('haptic_impact', { kind }).catch(() => {
@@ -413,6 +492,101 @@ export function createNativeBridge(options: NativeBridgeOptions = {}): NativeBri
         return;
       }
       webVaultPresence.delete(cleanKey);
+    },
+
+    async httpProbeEndpoint(req: HttpProbeRequest): Promise<HttpProbeResponse | null> {
+      if (!tauri) return null;
+      try {
+        return await tauri.invoke<HttpProbeResponse>('http_probe_endpoint', { req });
+      } catch {
+        return null;
+      }
+    },
+
+    async sseOpen(req: SseOpenRequest): Promise<string | null> {
+      if (!tauri) return null;
+      try {
+        return await tauri.invoke<string>('sse_open', { req });
+      } catch {
+        return null;
+      }
+    },
+
+    async sseReplay(streamId: string, afterSeq: number): Promise<SseChunkEvent[]> {
+      if (!tauri) return [];
+      try {
+        const res = await tauri.invoke<SseChunkEvent[]>('sse_replay', { streamId, afterSeq });
+        return Array.isArray(res) ? res : [];
+      } catch {
+        return [];
+      }
+    },
+
+    async sseAbort(streamId: string): Promise<boolean> {
+      if (!tauri) return false;
+      try {
+        return Boolean(await tauri.invoke<boolean>('sse_abort', { streamId }));
+      } catch {
+        return false;
+      }
+    },
+
+    onSseChunk(cb): () => void {
+      return createSafeUnlisten(tauri, 'zylo://sse-chunk', (payload) => {
+        if (payload && typeof payload === 'object' && 'streamId' in payload && 'kind' in payload) {
+          cb(payload as SseChunkEvent);
+        }
+      });
+    },
+
+    async storeGet(key: string): Promise<string | null> {
+      if (!tauri) return null;
+      try {
+        const res = await tauri.invoke<string | null>('store_get', { key });
+        return typeof res === 'string' ? res : null;
+      } catch {
+        return null;
+      }
+    },
+
+    async storePut(key: string, value: string): Promise<boolean> {
+      if (!tauri) return false;
+      try {
+        await tauri.invoke('store_put', { key, value });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    async storeList(): Promise<string[]> {
+      if (!tauri) return [];
+      try {
+        const res = await tauri.invoke<string[]>('store_list');
+        return Array.isArray(res) ? res : [];
+      } catch {
+        return [];
+      }
+    },
+
+    async snapshotSave(name: string, data: string): Promise<boolean> {
+      if (!tauri) return false;
+      try {
+        await tauri.invoke('snapshot_save', { name, data });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    async snapshotRestore(name: string): Promise<string | null> {
+      if (!tauri) return null;
+      try {
+        const res = await tauri.invoke<string>('snapshot_restore', { name });
+        return typeof res === 'string' ? res : null;
+      } catch {
+        return null;
+      }
     },
 
     async probeHardware(): Promise<NativeHardwareInfo> {

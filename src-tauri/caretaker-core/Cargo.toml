@@ -1,0 +1,21 @@
+[package]
+name = "zylo-caretaker-core"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Pure-Rust OS caretaker core for Zylo Eye (storage, CoW saves, leak guard, SSE/HTTP, hardware recommender, vault). Zero narrative logic."
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+eventsource-stream = "0.2"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["fs", "rt", "sync", "time", "macros"] }
+uuid = { version = "1.8", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "3.10"
+tokio = { version = "1.40", features = ["fs", "rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }

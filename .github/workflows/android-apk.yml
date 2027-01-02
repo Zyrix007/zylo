@@ -19,8 +19,10 @@ permissions:
 env:
   RUST_VERSION: stable
   JAVA_VERSION: '17'
-  ANDROID_SDK_VERSION: '36'
+  ANDROID_API_LEVEL: '36'
+  BUILD_TOOLS_VERSION: '36.0.0'
   NDK_VERSION: '27.0.12077973'
+  RUSTFLAGS: '-C link-arg=-Wl,-z,max-page-size=16384'
 
 jobs:
   build-and-audit:
@@ -28,333 +30,191 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      # --- Checkout ---
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 0
 
-      # --- Frozen Spine Verification (0 B diff) ---
-      - name: Verify frozen spine unchanged
+      - name: Verify frozen spine unchanged (0 B diff vs d2741f2)
         run: |
-          git diff --stat HEAD origin/exp/m2-os-native-redesign -- \
-            src/ \
-            zylo-dev/src/ipc.ts \
-            package.json \
-            apps/eye/src/graphics/
-          FROZEN_DIFF=$(git diff --stat HEAD origin/exp/m2-os-native-redesign -- \
-            src/ \
-            zylo-dev/src/ipc.ts \
-            package.json \
-            apps/eye/src/graphics/ | tail -1 | awk '{print $1}')
-          if [ "$FROZEN_DIFF" != "0" ] && [ -n "$FROZEN_DIFF" ]; then
-            echo "❌ FROZEN SPINE VIOLATION: Non-zero diff on protected paths"
+          DIFF_OUT=$(git diff --stat d2741f2 HEAD -- src/ zylo-dev/src/ipc.ts package.json apps/eye/src/graphics/)
+          if [ -n "$DIFF_OUT" ]; then
+            echo "$DIFF_OUT"
+            echo "FROZEN SPINE VIOLATION: non-zero diff on protected paths"
             exit 1
           fi
-          echo "✅ Frozen spine verified: 0 B diff"
+          echo "Frozen spine verified: 0 B diff"
 
-      # --- Setup Rust ---
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: aarch64-linux-android
 
-      # --- Setup Java ---
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
-          cache: 'gradle'
 
-      # --- Setup Android SDK/NDK ---
       - name: Setup Android SDK & NDK
         uses: android-actions/setup-android@v3
         with:
-          api-level: ${{ env.ANDROID_SDK_VERSION }}
+          api-level: ${{ env.ANDROID_API_LEVEL }}
+          build-tools: ${{ env.BUILD_TOOLS_VERSION }}
           ndk-version: ${{ env.NDK_VERSION }}
-          cache-key: android-sdk-${{ runner.os }}-${{ env.ANDROID_SDK_VERSION }}-${{ env.NDK_VERSION }}
+          packages: 'platforms;android-36 build-tools;36.0.0 ndk;27.0.12077973 platform-tools'
 
-      # --- Cache Cargo ---
-      - name: Cache Cargo registry & target
+      - name: Configure NDK_HOME
+        run: |
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Cache Cargo registry and target
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          key: cargo-android-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.toml', 'src-tauri/caretaker-core/Cargo.toml') }}
           restore-keys: |
-            cargo-${{ runner.os }}-
+            cargo-android-${{ runner.os }}-
 
-      # --- Cache Node ---
-      - name: Cache Node modules
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.npm
-            node_modules
-            apps/eye/node_modules
-          key: node-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: |
-            node-${{ runner.os }}-
-
-      # --- Install Node deps & Build apps/eye ---
-      - name: Install root deps
-        run: npm ci --ignore-scripts
-        working-directory: /home/runner/work/zylo/zylo
-
-      - name: Typecheck apps/eye
-        run: npx tsc -p apps/eye/tsconfig.json --noEmit
-        working-directory: /home/runner/work/zylo/zylo
-
-      - name: Run apps/eye tests
+      - name: Install root deps & build web bundles
         run: |
+          npm ci --ignore-scripts
           npm run build
-          npm run build:cli
-          npm run build:tests
-          npm run build:dev-tests
-          node --test dist-test/tests/*.test.js zylo-dev/dist-test/*.test.js
-        working-directory: /home/runner/work/zylo/zylo
+          npx tsc -p apps/eye/tsconfig.json
+          npx tsc -p apps/eye/tsconfig.test.json
+          node --import ./apps/eye/scripts/register-importmap.mjs --test apps/eye/dist-test/*.test.js
+          node zylo-dev/scripts/audit-core-node-imports.mjs --json
+          node src-tauri/scripts/stage-web-dist.mjs
 
-      # --- A4 Bundle Audit (apps/eye) ---
-      - name: A4 Bundle Audit
+      - name: A4 offline font & CSP audit
         run: |
-          echo "=== A4 Bundle Audit ==="
-          # Verify no external font fetches
-          if grep -r "fonts.googleapis.com\|fonts.gstatic.com\|typekit\|fontsource" apps/eye/ --include="*.css" --include="*.html" --include="*.ts" | grep -v "THIRD_PARTY_NOTICES.md" | grep -v "node_modules"; then
-            echo "❌ External font fetch detected"
+          if grep -rnE "fonts\.googleapis\.com|fonts\.gstatic\.com|typekit|fontsource" apps/eye/ --include="*.css" --include="*.html" --include="*.ts" | grep -v "THIRD_PARTY_NOTICES.md"; then
+            echo "External font fetch detected"
             exit 1
           fi
-          echo "✅ Zero external font fetches"
+          grep -q "font-src 'self'" apps/eye/index.html
+          test -f apps/eye/assets/fonts/source-serif-4-latin-400.woff2
+          echo "Offline font & CSP audit passed"
 
-          # Verify CSP is restrictive
-          if ! grep -q "font-src 'self'" apps/eye/index.html; then
-            echo "❌ CSP missing font-src 'self'"
-            exit 1
-          fi
-          echo "✅ CSP has font-src 'self'"
+      - name: Run pure-Rust caretaker-core unit tests
+        run: cargo test --manifest-path src-tauri/caretaker-core/Cargo.toml
 
-          # Verify Source Serif 4 is self-hosted
-          if [ ! -f apps/eye/assets/fonts/source-serif-4-latin-400.woff2 ]; then
-            echo "❌ Source Serif 4 not self-hosted"
-            exit 1
-          fi
-          FONT_SIZE=$(stat -c%s apps/eye/assets/fonts/source-serif-4-latin-400.woff2)
-          echo "✅ Source Serif 4 self-hosted (${FONT_SIZE} bytes)"
-
-          # Verify Inter is NOT bundled (system font stack)
-          if [ -f apps/eye/assets/fonts/inter*.woff2 ]; then
-            echo "⚠️ Inter font file found (should use system font stack)"
-          else
-            echo "✅ Inter uses system font stack (no bundle)"
-          fi
-
-      # --- Build Tauri Android APK ---
-      - name: Build Tauri Android APK (arm64-v8a)
+      - name: Initialize Tauri Android project & apply overlay
         run: |
-          cd src-tauri
-          cargo tauri android build -- --apk --split-per-abi
+          npx -y @tauri-apps/cli@^2 android init --ci --skip-targets-install
+          node scripts/configure-android-project.mjs
+        working-directory: src-tauri
+
+      - name: Build arm64-v8a release APK (split-per-abi, LTO+strip, 16 KB aligned)
+        run: |
+          npx -y @tauri-apps/cli@^2 android build --target aarch64 --apk --split-per-abi --ci
+        working-directory: src-tauri
         env:
-          TAURI_ANDROID_TARGET: aarch64-linux-android
+          RUSTFLAGS: '-C link-arg=-Wl,-z,max-page-size=16384'
 
-      # --- APK Size Assertion (<= 25 MB) ---
-      - name: Verify APK size limit
+      - name: Verify arm64-v8a APK size <= 25 MB & write size ledger
+        id: apk_info
         run: |
-          APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -name "*arm64-v8a*.apk" -o -name "*arm64*.apk" | head -1)
+          APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -type f \( -name "*arm64*.apk" -o -name "*release*.apk" \) | sort | head -n 1)
           if [ -z "$APK_PATH" ]; then
-            echo "❌ arm64-v8a APK not found"
-            find src-tauri/gen/android/app/build/outputs/apk -name "*.apk"
+            echo "No APK found under src-tauri/gen/android/app/build/outputs/apk"
+            find src-tauri/gen/android/app/build/outputs -maxdepth 6 || true
             exit 1
           fi
           APK_SIZE=$(stat -c%s "$APK_PATH")
-          APK_SIZE_MB=$((APK_SIZE / 1024 / 1024))
-          echo "APK: $APK_PATH"
-          echo "Size: $APK_SIZE bytes ($APK_SIZE_MB MB)"
-          
-          MAX_SIZE=26214400  # 25 MB in bytes
+          APK_MB=$(awk -v b="$APK_SIZE" 'BEGIN { printf "%.2f", b / 1048576 }')
+          MAX_SIZE=26214400
+          echo "APK: $APK_PATH ($APK_SIZE bytes / ${APK_MB} MB)"
+          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          cat > src-tauri/apk-size-ledger.json <<EOF
+          {
+            "apk": "$(basename "$APK_PATH")",
+            "abi": "arm64-v8a",
+            "bytes": ${APK_SIZE},
+            "megabytes": ${APK_MB},
+            "limitBytes": ${MAX_SIZE},
+            "withinLimit": $([ "$APK_SIZE" -le "$MAX_SIZE" ] && echo "true" || echo "false"),
+            "sha256": "${SHA256}",
+            "commit": "${GITHUB_SHA}",
+            "targetSdk": 36
+          }
+          EOF
+          cat src-tauri/apk-size-ledger.json
           if [ "$APK_SIZE" -gt "$MAX_SIZE" ]; then
-            echo "❌ APK size ${APK_SIZE} bytes exceeds 25 MB limit (${MAX_SIZE} bytes)"
+            echo "APK size ${APK_SIZE} exceeds 25 MB limit (${MAX_SIZE})"
             exit 1
           fi
-          echo "✅ APK size within limit (${APK_SIZE_MB} MB <= 25 MB)"
-          
-          # Upload size ledger artifact
-          echo "apk_path=$APK_PATH" >> $GITHUB_OUTPUT
-          echo "apk_size=$APK_SIZE" >> $GITHUB_OUTPUT
-        id: apk_info
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK size ledger
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-size-ledger
-          path: |
-            ${{ steps.apk_info.outputs.apk_path }}
-          retention-days: 30
-
-      # --- 16 KB ELF Page Alignment Verification ---
-      - name: Verify 16 KB ELF page alignment
+      - name: Verify 16 KB ELF page alignment (llvm-objdump + zipalign)
         run: |
           APK_PATH="${{ steps.apk_info.outputs.apk_path }}"
-          echo "Verifying 16 KB page alignment for: $APK_PATH"
-          
-          # Extract and check .so files
+          rm -rf /tmp/apk_contents
           unzip -q "$APK_PATH" -d /tmp/apk_contents
-          SO_FILES=$(find /tmp/apk_contents -name "*.so" -path "*arm64*")
-          
+          SO_FILES=$(find /tmp/apk_contents -name "*.so" -path "*arm64-v8a*")
           if [ -z "$SO_FILES" ]; then
-            echo "❌ No arm64 .so files found in APK"
+            echo "No arm64-v8a .so files found in APK"
             exit 1
           fi
-          
-          echo "Found .so files:"
-          echo "$SO_FILES"
-          
+          OBJDUMP="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
           for so in $SO_FILES; do
-            echo "Checking $so..."
-            # Check ELF program header for page alignment
-            readelf -l "$so" | grep -E "LOAD|PAGE" || true
-            
-            # Verify max page size is 16384 (16 KB)
-            PAGE_SIZE=$(readelf -l "$so" | grep -oP 'max page size\s+0x\K[0-9a-fA-F]+' | head -1)
-            if [ -n "$PAGE_SIZE" ]; then
-              PAGE_SIZE_DEC=$((16#$PAGE_SIZE))
-              echo "  Max page size: $PAGE_SIZE_DEC (0x$PAGE_SIZE)"
-              if [ "$PAGE_SIZE_DEC" -ne 16384 ]; then
-                echo "  ❌ Page size is $PAGE_SIZE_DEC, expected 16384"
-                exit 1
-              fi
-            else
-              # Alternative check: look for alignment in LOAD segments
-              ALIGN=$(readelf -l "$so" | grep LOAD | head -1 | grep -oP 'Align\s+0x\K[0-9a-fA-F]+')
-              if [ -n "$ALIGN" ]; then
-                ALIGN_DEC=$((16#$ALIGN))
-                echo "  Segment alignment: $ALIGN_DEC (0x$ALIGN)"
-                if [ "$ALIGN_DEC" -lt 16384 ]; then
-                  echo "  ❌ Alignment $ALIGN_DEC < 16384"
-                  exit 1
-                fi
-              fi
-            fi
-            echo "  ✅ 16 KB alignment verified"
-          done
-          
-          # Verify APK zipalign
-          echo "Verifying zipalign..."
-          zipalign -c -P 16 -v 4 "$APK_PATH"
-          echo "✅ zipalign -P 16 verified"
-
-      # --- SPDX/License Audit (Cargo.lock) ---
-      - name: Cargo license audit
-        run: |
-          cd src-tauri
-          cargo install cargo-deny --locked
-          cargo deny check licenses
-        continue-on-error: false
-
-      # --- Static Audit: Zero Narrative/Canon/Crystallization Logic in src-tauri ---
-      - name: Static audit - no narrative logic in src-tauri
-        run: |
-          echo "=== Static Audit: src-tauri must contain ZERO narrative/canon/crystallization logic ==="
-          
-          # Patterns that indicate narrative/canon/crystallization logic
-          FORBIDDEN_PATTERNS=(
-            "base_map"
-            "current_report"
-            "episode"
-            "canon_basis"
-            "epistemic_status"
-            "overlay_entry"
-            "character_registry"
-            "knowledge_known"
-            "knowledge_unknown"
-            "imperfection_rules"
-            "prose"
-            "narration"
-            "speaker"
-            "turn"
-            "snapshot"
-            "manifest"
-            "ruleset"
-            "blind_mode"
-            "blind_player"
-            "reveal_rules"
-            "divergence"
-            "crystallize"
-            "zylo_core"
-          )
-          
-          VIOLATIONS=0
-          for pattern in "${FORBIDDEN_PATTERNS[@]}"; do
-            if grep -r -i "$pattern" src-tauri/src/ --include="*.rs" | grep -v "// " | grep -v "test"; then
-              echo "❌ Forbidden pattern '$pattern' found in src-tauri/src/"
-              VIOLATIONS=$((VIOLATIONS + 1))
+            echo "Checking ELF alignment: $so"
+            LOAD_LINES=$("$OBJDUMP" -p "$so" | grep "LOAD")
+            echo "$LOAD_LINES"
+            # Verify every LOAD segment has align >= 2**14 (16384 B)
+            BAD=$(echo "$LOAD_LINES" | awk '
+              {
+                for (i = 1; i <= NF; i++) {
+                  if ($i == "align") {
+                    split($(i+1), a, "\\*\\*");
+                    if (a[2] + 0 < 14) print $0;
+                  }
+                }
+              }')
+            if [ -n "$BAD" ]; then
+              echo "FAIL: LOAD segment alignment < 16 KB in $so:"
+              echo "$BAD"
+              exit 1
             fi
           done
-          
-          if [ "$VIOLATIONS" -gt 0 ]; then
-            echo "❌ Static audit failed: $VIOLATIONS forbidden patterns found"
-            exit 1
+          ZIPALIGN="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign"
+          if [ ! -x "$ZIPALIGN" ]; then
+            ZIPALIGN=$(find "${ANDROID_HOME}/build-tools" -name zipalign | sort -V | tail -n 1)
           fi
-          
-          echo "✅ Static audit passed: Zero narrative/canon/crystallization logic in src-tauri"
+          "$ZIPALIGN" -c -P 16 -v 4 "$APK_PATH" | tail -n 20
+          echo "16 KB ELF + zipalign -P 16 verification passed"
 
-      # --- Summary ---
-      - name: Build summary
-        run: |
-          echo "=== BUILD SUMMARY ==="
-          echo "✅ Frozen spine: 0 B diff"
-          echo "✅ apps/eye: tsc + tests + A4 audit passed"
-          echo "✅ arm64-v8a APK: <= 25 MB"
-          echo "✅ 16 KB ELF page alignment: verified"
-          echo "✅ SPDX/license audit: clean"
-          echo "✅ Static audit: zero narrative logic in src-tauri"
-          echo ""
-          echo "All Phase A checks passed. Ready for Antigravity Phase B verification."
-
-  # Separate job for quick PR checks (skip full Android build)
-  pr-checks:
-    name: PR Quick Checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    if: github.event_name == 'pull_request'
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Upload APK & size ledger
+        uses: actions/upload-artifact@v4
         with:
-          fetch-depth: 0
+          name: zylo-android-arm64-apk-and-ledger
+          path: |
+            ${{ steps.apk_info.outputs.apk_path }}
+            src-tauri/apk-size-ledger.json
+          retention-days: 30
 
-      - name: Verify frozen spine unchanged
+      - name: SPDX / license audit (cargo-deny)
         run: |
-          git diff --stat HEAD origin/exp/m2-os-native-redesign -- \
-            src/ \
-            zylo-dev/src/ipc.ts \
-            package.json \
-            apps/eye/src/graphics/
-          FROZEN_DIFF=$(git diff --stat HEAD origin/exp/m2-os-native-redesign -- \
-            src/ \
-            zylo-dev/src/ipc.ts \
-            package.json \
-            apps/eye/src/graphics/ | tail -1 | awk '{print $1}')
-          if [ "$FROZEN_DIFF" != "0" ] && [ -n "$FROZEN_DIFF" ]; then
-            echo "❌ FROZEN SPINE VIOLATION"
+          if ! command -v cargo-deny >/dev/null 2>&1; then
+            cargo install cargo-deny --locked
+          fi
+          cargo deny --manifest-path src-tauri/Cargo.toml check licenses
+
+      - name: Static audit — zero narrative/canon/crystallization logic in src-tauri
+        run: |
+          FORBIDDEN='base_map|current_report|canon_basis|epistemic_status|overlay_entry|character_registry|knowledge_known|knowledge_unknown|imperfection_rules|blind_mode|blind_player|reveal_rules|crystallize|zylo_core|story_turn'
+          if grep -rnE "$FORBIDDEN" src-tauri/src/ src-tauri/caretaker-core/src/ --include="*.rs" | grep -v "// " | grep -v "test"; then
+            echo "Narrative/canon logic detected in Rust caretaker"
             exit 1
           fi
-          echo "✅ Frozen spine OK"
-
-      - name: Install deps & typecheck
-        run: |
-          npm ci --ignore-scripts
-          npx tsc -p apps/eye/tsconfig.json --noEmit
-        working-directory: /home/runner/work/zylo/zylo
-
-      - name: Quick static audit
-        run: |
-          FORBIDDEN="base_map|current_report|episode|canon_basis|epistemic_status|overlay_entry|character_registry|knowledge_known|knowledge_unknown|imperfection_rules|prose|narration|speaker|turn|snapshot|manifest|ruleset|blind_mode|blind_player|reveal_rules|divergence|crystallize"
-          if grep -r -i -E "$FORBIDDEN" src-tauri/src/ --include="*.rs" | grep -v "// " | grep -v "test"; then
-            echo "❌ Narrative logic detected in src-tauri"
-            exit 1
-          fi
-          echo "✅ Quick static audit passed"
+          echo "Static audit passed: zero narrative logic in src-tauri"

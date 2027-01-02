@@ -755,6 +755,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
 
   let bgCtrl: EyeFallbackController | null = null;
 
+  let syncMotionSensor: () => void = () => {};
   const updateBackdrop = (): void => {
     const route = currentRoute();
     const hasCustomBg = route === 'stage' && session ? getSceneBackground(session.baseMap.base_map_id) : null;
@@ -780,6 +781,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     const shouldLowPower = lifecyclePaused || streaming || (route === 'stage' && turns.length > 0);
     bgCtrl?.setPresenceOpacity(opacity);
     bgCtrl?.setLowPower(shouldLowPower);
+    syncMotionSensor();
   };
 
   const syncPrefsToDom = (): void => {
@@ -1349,14 +1351,32 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   const onPointerLeave = (): void => {
     bgCtrl?.setParallaxTarget(0, 0);
   };
+  let nativeTiltActive = false;
+  let lastMotionEnabled: boolean | null = null;
+  syncMotionSensor = (): void => {
+    const readingStage = currentRoute() === 'stage' && turns.length > 0;
+    const shouldSense = !prefs.reducedMotion && !lifecyclePaused && !readingStage;
+    if (shouldSense !== lastMotionEnabled) {
+      lastMotionEnabled = shouldSense;
+      void bridge.setMotionTiltEnabled(shouldSense);
+    }
+  };
   const onDeviceOrientation = (ev: DeviceOrientationEvent): void => {
-    if (prefs.reducedMotion || lifecyclePaused || ev.gamma === null || ev.beta === null) return;
+    if (nativeTiltActive || prefs.reducedMotion || lifecyclePaused || ev.gamma === null || ev.beta === null) return;
+    if (currentRoute() === 'stage' && turns.length > 0) return;
     const gx = Math.max(-1, Math.min(1, ev.gamma / 28));
     const gy = Math.max(-1, Math.min(1, (ev.beta - 42) / 28));
     bgCtrl?.setParallaxTarget(gx, gy);
   };
   rootEl.addEventListener('pointermove', onPointerMove, { passive: true });
   rootEl.addEventListener('pointerleave', onPointerLeave, { passive: true });
+  const detachMotionTilt = bridge.onMotionTilt((tilt) => {
+    nativeTiltActive = true;
+    if (prefs.reducedMotion || lifecyclePaused || (currentRoute() === 'stage' && turns.length > 0)) return;
+    bgCtrl?.setParallaxTarget(tilt.gx, tilt.gy);
+    rootEl.style.setProperty('--eye-tilt-x', tilt.gx.toFixed(3));
+    rootEl.style.setProperty('--eye-tilt-y', tilt.gy.toFixed(3));
+  });
   const canGyro =
     typeof globalThis.DeviceOrientationEvent !== 'undefined' &&
     typeof (globalThis.DeviceOrientationEvent as unknown as { requestPermission?: unknown }).requestPermission !==
@@ -1373,8 +1393,10 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     }
     syncPrefsToDom();
     updateBackdrop();
+    syncMotionSensor();
   });
   const detachBack = bridge.onBackPressed(handleBack);
+  syncMotionSensor();
 
   // Left-edge swipe-back gesture matching native Android predictive back feel
   const detachEdgeSwipe = attachEdgeSwipeBack(rootEl, {
@@ -1485,6 +1507,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     blackoutAbort.removeEventListener('click', onBlackoutAbort);
     detachEdgeSwipe();
     detachBack();
+    detachMotionTilt();
     detachNative();
     activeView?.dispose?.();
     toastCtrl.dispose();

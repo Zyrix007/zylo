@@ -133,4 +133,53 @@ describe('M2 OS-Native Redesign — Tauri v2 bridge, edge-back physics, and CSS 
     assert.ok(worldsTs.includes("'Gallery'") && worldsTs.includes("'State'") && worldsTs.includes("'Timeline'"), 'worlds.ts must restore Gallery/State/Timeline strip');
     assert.ok(css.includes('.m2-world-vines') && css.includes('.m2-world-card.is-right'), 'CSS must style staggered 2.5D museum plates and branch vines');
   });
+
+  it('wires Phase B motion-tilt, SSE replay/abort, HTTP probe, and store IPC hooks cleanly', async () => {
+    const calls: Array<{ cmd: string; args?: Record<string, unknown> | undefined }> = [];
+    const listeners = new Map<string, (ev: { payload: unknown }) => void>();
+    const mockTauri: TauriInvokeLike = {
+      async invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+        calls.push({ cmd, args });
+        if (cmd === 'sse_open') return 'stream_abc' as T;
+        if (cmd === 'sse_abort') return true as T;
+        if (cmd === 'sse_replay') {
+          return [{ streamId: 'stream_abc', seq: 2, kind: 'data', data: '{"ok":true}' }] as T;
+        }
+        if (cmd === 'store_get') return '{"v":1}' as T;
+        if (cmd === 'store_list') return ['worlds/a.json'] as T;
+        if (cmd === 'snapshot_restore') return 'checkpoint-data' as T;
+        return undefined as T;
+      },
+      async listen(event, handler) {
+        listeners.set(event, handler);
+        return () => { listeners.delete(event); };
+      },
+    };
+
+    const bridge = createNativeBridge({ tauri: mockTauri });
+    const tilts: Array<{ gx: number; gy: number; sensor: string }> = [];
+    const detachTilt = bridge.onMotionTilt((p) => tilts.push(p));
+    listeners.get('zylo://motion-tilt')?.({
+      payload: { gx: 1.8, gy: -0.4, sensor: 'game_rotation_vector', timestampMs: 100 },
+    });
+    assert.equal(tilts.length, 1);
+    assert.equal(tilts[0]?.gx, 1, 'Tilt gx must clamp to [-1, 1]');
+    assert.equal(tilts[0]?.gy, -0.4);
+    detachTilt();
+
+    await bridge.setMotionTiltEnabled(false);
+    assert.ok(calls.some((c) => c.cmd === 'set_motion_tilt_enabled' && c.args?.['enabled'] === false));
+
+    const sid = await bridge.sseOpen({ url: 'http://127.0.0.1:8000/v1/chat/completions', runtime: 'litert_lm' });
+    assert.equal(sid, 'stream_abc');
+    const replayed = await bridge.sseReplay('stream_abc', 1);
+    assert.equal(replayed.length, 1);
+    assert.equal(await bridge.sseAbort('stream_abc'), true);
+
+    assert.equal(await bridge.storePut('worlds/a.json', '{"v":1}'), true);
+    assert.equal(await bridge.storeGet('worlds/a.json'), '{"v":1}');
+    assert.deepEqual(await bridge.storeList(), ['worlds/a.json']);
+    assert.equal(await bridge.snapshotSave('chk_1', 'checkpoint-data'), true);
+    assert.equal(await bridge.snapshotRestore('chk_1'), 'checkpoint-data');
+  });
 });

@@ -14,7 +14,7 @@ import { pluralize } from './types.js';
 
 function createSwitchRow(
   title: string,
-  subtitle: string,
+  subtitle: string | ((checked: boolean) => string),
   checked: boolean,
   onToggle: (next: boolean) => void,
 ): HTMLElement {
@@ -27,7 +27,7 @@ function createSwitchRow(
   t.textContent = title;
   const s = document.createElement('span');
   s.className = 'm2-row-sub';
-  s.textContent = subtitle;
+  s.textContent = typeof subtitle === 'function' ? subtitle(checked) : subtitle;
   meta.append(t, s);
 
   const sw = document.createElement('button');
@@ -42,6 +42,7 @@ function createSwitchRow(
   sw.addEventListener('click', () => {
     const next = sw.getAttribute('aria-checked') !== 'true';
     sw.setAttribute('aria-checked', String(next));
+    if (typeof subtitle === 'function') s.textContent = subtitle(next);
     onToggle(next);
   });
 
@@ -94,6 +95,15 @@ export function mountSettingsView(ctx: M2ViewContext): M2MountedView {
 
   const bar = document.createElement('header');
   bar.className = 'm2-topbar';
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'm2-icon-btn';
+  backBtn.setAttribute('aria-label', 'Return to hub');
+  backBtn.appendChild(createZyloIcon('back', { size: 18 }));
+  backBtn.addEventListener('click', () => {
+    ctx.bridge.haptic('selection');
+    ctx.goHome();
+  });
   const titles = document.createElement('div');
   titles.className = 'm2-topbar-titles';
   const h1 = document.createElement('h1');
@@ -112,7 +122,7 @@ export function mountSettingsView(ctx: M2ViewContext): M2MountedView {
     ctx.bridge.haptic('selection');
     ctx.openPalette();
   });
-  bar.append(titles, cmdBtn);
+  bar.append(backBtn, titles, cmdBtn);
 
   const scroll = document.createElement('div');
   scroll.className = 'm2-scroll';
@@ -159,7 +169,7 @@ export function mountSettingsView(ctx: M2ViewContext): M2MountedView {
   dispGroup.append(
     createSwitchRow(
       'Serif reading font',
-      ctx.prefs.playSerif ? 'Source Serif 4 active in Stage' : 'System UI sans default',
+      (on) => (on ? 'Source Serif 4 active in Stage' : 'System UI sans default'),
       ctx.prefs.playSerif,
       (next) => {
         ctx.setPrefs({ playSerif: next });
@@ -169,7 +179,7 @@ export function mountSettingsView(ctx: M2ViewContext): M2MountedView {
     ),
     createSwitchRow(
       'Reduced motion',
-      ctx.prefs.reducedMotion ? 'Immediate state swaps' : 'Physical springs active',
+      (on) => (on ? 'Immediate state swaps' : 'Physical springs active'),
       ctx.prefs.reducedMotion,
       (next) => {
         ctx.setPrefs({ reducedMotion: next });
@@ -189,7 +199,7 @@ export function mountSettingsView(ctx: M2ViewContext): M2MountedView {
     ),
     createSwitchRow(
       'Plain text stage',
-      ctx.prefs.rendererPref === 'plain_text' ? 'Ambient graphics paused' : 'Ambient WebGL2 / 2D active',
+      (on) => (on ? 'Ambient graphics paused' : 'Ambient WebGL2 / 2D active'),
       ctx.prefs.rendererPref === 'plain_text',
       (next) => {
         ctx.setPrefs({ rendererPref: next ? 'plain_text' : 'auto' });
@@ -237,7 +247,7 @@ export function mountSettingsView(ctx: M2ViewContext): M2MountedView {
   diagGroup.append(
     createSwitchRow(
       'Preview scene fixture',
-      ctx.workbenchActive ? 'Zero-token sample turns loaded' : 'Empty app ledger default',
+      (on) => (on ? 'Zero-token sample turns loaded' : 'Empty app ledger default'),
       ctx.workbenchActive,
       () => {
         ctx.toggleWorkbench();

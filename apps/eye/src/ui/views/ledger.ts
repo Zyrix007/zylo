@@ -21,6 +21,15 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
 
   const bar = document.createElement('header');
   bar.className = 'm2-topbar';
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'm2-icon-btn';
+  backBtn.setAttribute('aria-label', 'Return to hub');
+  backBtn.appendChild(createZyloIcon('back', { size: 18 }));
+  backBtn.addEventListener('click', () => {
+    ctx.bridge.haptic('selection');
+    ctx.goHome();
+  });
   const titles = document.createElement('div');
   titles.className = 'm2-topbar-titles';
   const h1 = document.createElement('h1');
@@ -39,7 +48,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
     ctx.bridge.haptic('selection');
     ctx.openPalette();
   });
-  bar.append(titles, cmdBtn);
+  bar.append(backBtn, titles, cmdBtn);
 
   const tabBar = document.createElement('div');
   tabBar.className = 'm2-tab-rail';
@@ -82,6 +91,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
     saveBtn.addEventListener('click', () => {
       const snap = ctx.session.saveSnapshot();
       ctx.bridge.haptic('success');
+      ctx.fireWireBurst('replay');
       ctx.toast(`Saved ${snap.snapshot_id}.`);
       render();
     });
@@ -92,6 +102,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
     closeBtn.addEventListener('click', () => {
       ctx.session.closeEpisode();
       ctx.bridge.haptic('medium');
+      ctx.fireWireBurst('replay');
       ctx.toast(`Closed ${pluralize(ctx.session.closedEpisodes.length, 'episode')}.`);
       render();
     });
@@ -135,6 +146,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
         row.addEventListener('click', () => {
           ctx.session.rollbackToSnapshot(s.snapshot_id);
           ctx.bridge.haptic('medium');
+          ctx.fireWireBurst('replay');
           ctx.toast(`Restored ${s.snapshot_id}.`);
           render();
         });
@@ -159,6 +171,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
         const id = `fork_${ctx.session.forks.length + 1}`;
         ctx.session.createWhatIfFork(id);
         ctx.bridge.haptic('success');
+        ctx.fireWireBurst('worlds');
         ctx.toast(`Created ${id}. Parent preserved.`);
         render();
       } catch (err) {

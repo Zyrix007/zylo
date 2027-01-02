@@ -110,8 +110,13 @@ describe('M2 OS-Native Redesign — Tauri v2 bridge, edge-back physics, and CSS 
     assert.ok(css.includes('[data-reduced-motion="true"]'));
     assert.ok(css.includes('--inset-ime'));
     assert.ok(!/#00e5ff|0,\s*229,\s*255/i.test(css));
+    assert.ok(!/--eye-font-mono|--lab-tungsten-line|--lab-tungsten-dim/.test(css), 'No undefined CSS tokens allowed');
+    assert.ok(/\.m2-ambient-stage\s*\{[^}]*opacity:\s*1\s*;/.test(css), 'Must not double-dim WebGL2 field via CSS opacity');
+    assert.ok(css.includes('.m2-hub-header *'), 'Hidden Hub header descendants must disable pointer-events');
+    assert.ok(css.includes('data-surface="hub"'), 'Must define Hub floating constellation visibility rules');
     assert.ok(html.includes('#060709'));
     assert.ok(html.includes('mountM2NativeApp'));
+    assert.ok(html.includes('./dist/ui/shell-v2.js'), 'index.html must load shell-v2.js directly for lean active bundle');
     assert.ok(html.includes('m2-native.css'));
   });
 });

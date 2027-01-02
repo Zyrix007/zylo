@@ -25,18 +25,34 @@ interface WorldCardSpec {
 
 function buildCoverSvg(motif: WorldCardSpec['motif'], active: boolean): string {
   const accent = active ? '#e5a94c' : 'rgba(242,239,233,0.45)';
-  const stroke = 'rgba(242,239,233,0.16)';
+  const stroke = 'rgba(242,239,233,0.22)';
+  const sub = 'rgba(164,171,182,0.16)';
   let shapes = '';
   if (motif === 'ring') {
-    shapes = `<circle cx="90" cy="72" r="38" fill="none" stroke="${stroke}" stroke-width="1"/><circle cx="90" cy="72" r="18" fill="none" stroke="${stroke}" stroke-width="1"/><circle cx="90" cy="72" r="3" fill="${accent}"/>`;
+    shapes =
+      `<circle cx="150" cy="148" r="76" fill="none" stroke="${sub}" stroke-width="1"/>` +
+      `<ellipse cx="150" cy="152" rx="112" ry="30" transform="rotate(-14 150 152)" fill="none" stroke="${stroke}" stroke-width="1.2"/>` +
+      `<circle cx="150" cy="144" r="3.4" fill="${accent}"/>`;
   } else if (motif === 'arch') {
-    shapes = `<path d="M50 120 V68 A40 40 0 0 1 130 68 V120" fill="none" stroke="${stroke}" stroke-width="1"/><path d="M68 120 V74 A22 22 0 0 1 112 74 V120" fill="none" stroke="${stroke}" stroke-width="1"/><circle cx="90" cy="54" r="2.5" fill="${accent}"/>`;
+    shapes =
+      `<path d="M58 380 L58 150 Q150 56 242 150 L242 380" fill="none" stroke="${stroke}" stroke-width="1.2"/>` +
+      `<path d="M90 380 L90 174 Q150 110 210 174 L210 380" fill="none" stroke="${sub}" stroke-width="1"/>` +
+      `<line x1="150" y1="88" x2="150" y2="332" stroke="${sub}" stroke-width="0.9"/>` +
+      `<circle cx="150" cy="108" r="2.8" fill="${accent}"/>`;
   } else if (motif === 'beam') {
-    shapes = `<line x1="90" y1="20" x2="54" y2="120" stroke="${stroke}" stroke-width="1"/><line x1="90" y1="20" x2="126" y2="120" stroke="${stroke}" stroke-width="1"/><circle cx="90" cy="36" r="14" fill="none" stroke="${stroke}" stroke-width="1"/><circle cx="90" cy="36" r="2.5" fill="${accent}"/>`;
+    shapes =
+      `<polygon points="150,48 176,386 124,386" fill="rgba(242,239,233,0.025)" stroke="${stroke}" stroke-width="1.1"/>` +
+      `<line x1="150" y1="26" x2="150" y2="386" stroke="${sub}" stroke-width="0.9"/>` +
+      `<circle cx="150" cy="132" r="22" fill="none" stroke="${sub}" stroke-width="1"/>` +
+      `<circle cx="150" cy="132" r="3" fill="${accent}"/>`;
   } else {
-    shapes = `<rect x="52" y="34" width="76" height="76" rx="12" fill="none" stroke="${stroke}" stroke-width="1"/><circle cx="90" cy="72" r="22" fill="none" stroke="${stroke}" stroke-width="1"/><circle cx="90" cy="72" r="2.5" fill="${accent}"/>`;
+    shapes =
+      `<rect x="68" y="96" width="164" height="214" rx="18" fill="none" stroke="${stroke}" stroke-width="1.1"/>` +
+      `<rect x="98" y="132" width="104" height="142" rx="12" fill="none" stroke="${sub}" stroke-width="1"/>` +
+      `<circle cx="150" cy="204" r="38" fill="none" stroke="${stroke}" stroke-width="1.1"/>` +
+      `<circle cx="150" cy="204" r="2.8" fill="${accent}"/>`;
   }
-  return `<svg viewBox="0 0 180 140" class="m2-world-art" aria-hidden="true">${shapes}</svg>`;
+  return `<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" class="m2-world-art" aria-hidden="true">${shapes}</svg>`;
 }
 
 export function mountWorldsView(ctx: M2ViewContext): M2MountedView {
@@ -46,6 +62,15 @@ export function mountWorldsView(ctx: M2ViewContext): M2MountedView {
 
   const bar = document.createElement('header');
   bar.className = 'm2-topbar';
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'm2-icon-btn';
+  backBtn.setAttribute('aria-label', 'Return to hub');
+  backBtn.appendChild(createZyloIcon('back', { size: 18 }));
+  backBtn.addEventListener('click', () => {
+    ctx.bridge.haptic('selection');
+    ctx.goHome();
+  });
   const titles = document.createElement('div');
   titles.className = 'm2-topbar-titles';
   const h1 = document.createElement('h1');
@@ -65,7 +90,7 @@ export function mountWorldsView(ctx: M2ViewContext): M2MountedView {
     ctx.bridge.haptic('selection');
     ctx.openPalette();
   });
-  bar.append(titles, cmdBtn);
+  bar.append(backBtn, titles, cmdBtn);
 
   const scroll = document.createElement('div');
   scroll.className = 'm2-scroll';
@@ -95,7 +120,7 @@ export function mountWorldsView(ctx: M2ViewContext): M2MountedView {
   filters.setAttribute('aria-label', 'Filter worlds');
 
   const grid = document.createElement('div');
-  grid.className = 'm2-world-grid';
+  grid.className = 'm2-world-grid is-staggered';
 
   const buildWorlds = (): WorldCardSpec[] => {
     const baseEntries = ctx.session.currentReport.entries.length;

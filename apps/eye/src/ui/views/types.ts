@@ -7,6 +7,7 @@ import type { ShowToastOptions } from '../toast.js';
 
 export type M2TabId = 'stage' | 'worlds' | 'ledger' | 'settings';
 export type M2RouteId =
+  | 'hub'
   | M2TabId
   | 'models'
   | 'packs'
@@ -44,11 +45,13 @@ export interface M2ViewContext {
   readonly setPrefs: (patch: Partial<M2Prefs>) => void;
   readonly pushRoute: (route: M2RouteId) => void;
   readonly selectTab: (tab: M2TabId) => void;
+  readonly goHome: () => void;
   readonly popRoute: () => void;
   readonly openPalette: () => void;
   readonly toast: (msg: string, opts?: ShowToastOptions) => void;
   readonly toggleWorkbench: () => void;
   readonly updateBackdrop: () => void;
+  readonly fireWireBurst: (originId?: string) => void;
   readonly dispatchPrompt: (text: string) => void;
   readonly abortStream: () => void;
   readonly runDryRun: (text: string) => Promise<void>;

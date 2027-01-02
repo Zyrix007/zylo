@@ -45,6 +45,16 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   const bar = document.createElement('header');
   bar.className = 'm2-topbar';
 
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'm2-icon-btn';
+  backBtn.setAttribute('aria-label', 'Return to hub');
+  backBtn.appendChild(createZyloIcon('back', { size: 18 }));
+  backBtn.addEventListener('click', () => {
+    ctx.bridge.haptic('selection');
+    ctx.goHome();
+  });
+
   const brand = document.createElement('div');
   brand.className = 'm2-topbar-titles';
   const title = document.createElement('h1');
@@ -68,6 +78,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   saveBtn.appendChild(saveIcon);
   saveBtn.addEventListener('click', () => {
     ctx.bridge.haptic('success');
+    ctx.fireWireBurst('replay');
     animateZyloIconVerb(saveBtn, 'save', { reducedMotion: ctx.prefs.reducedMotion });
     const snap = ctx.session.saveSnapshot();
     saveBtn.dataset['flash'] = 'true';
@@ -87,7 +98,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   });
 
   actions.append(saveBtn, cmdBtn);
-  bar.append(brand, actions);
+  bar.append(backBtn, brand, actions);
 
   // Scrollable reading area
   const scroll = document.createElement('div');
@@ -147,6 +158,19 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
     if (ctx.turns.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'm2-empty-stage';
+
+      const mark = document.createElement('div');
+      mark.className = 'm2-empty-emblem';
+      mark.setAttribute('aria-hidden', 'true');
+      mark.innerHTML =
+        '<svg viewBox="0 0 88 88" width="72" height="72" fill="none">' +
+        '<circle cx="44" cy="44" r="38" stroke="rgba(242,239,233,0.12)" stroke-width="1"/>' +
+        '<circle cx="44" cy="44" r="24" stroke="rgba(242,239,233,0.20)" stroke-width="1"/>' +
+        '<path d="M12 44 Q44 20 76 44 Q44 68 12 44 Z" stroke="rgba(242,239,233,0.52)" stroke-width="1.2"/>' +
+        '<circle cx="44" cy="44" r="7" stroke="rgba(229,169,76,0.65)" stroke-width="1.2"/>' +
+        '<circle cx="44" cy="44" r="2.6" fill="#e5a94c"/>' +
+        '</svg>';
+
       const h = document.createElement('h2');
       h.className = 'm2-empty-title';
       h.textContent = 'Empty ledger ready';
@@ -175,7 +199,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
       });
 
       row.append(wbBtn, modelsBtn);
-      empty.append(h, p, row);
+      empty.append(mark, h, p, row);
       target.appendChild(empty);
       return;
     }

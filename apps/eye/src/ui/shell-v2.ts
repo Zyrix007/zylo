@@ -1,14 +1,16 @@
 /**
- * M2 OS-Native Stage-First Shell (`apps/eye/src/ui/shell-v2.ts`)
+ * M2 OS-Native Living-Instrument Shell (`apps/eye/src/ui/shell-v2.ts`)
  *
- * Full structural redesign inside `apps/eye/` assuming Tauri v2 Android integration:
- * - Immediate Stage-first launch on `#060709` (no modal sheet pile, no 3-screen quiz gate).
- * - One-thumb 4-destination hairline bottom rail (`Stage · Worlds · Ledger · Settings`),
- *   morphing cleanly into a left studio rail on wide screens (>= 860px).
- * - True push/pop route stack synced to `zylo://back-pressed` AND left-edge swipe-back.
- * - Real `WindowInsetsCompat` + IME inset binding + `onPause`/`onStop` WebGL2/audio throttling.
- * - Single unified top-layer toast queue (zero double-toast overlap).
- * - Desktop keyboard shortcuts (`1–4`, `K` command palette, `Esc` back) strictly gated to fine pointer.
+ * Unifies Phase 1.8's iconic visual soul with M2's native Tauri v2 Android plumbing:
+ * - Immediate launch onto the full-brightness living WebGL2 3-plane filament field
+ *   (`0.92` on Hub with Kawase bloom, `0.46` behind smoked-glass sheets, `0.44` empty Stage,
+ *   `0.22` active Reading Room) — single opacity source of truth (zero CSS double-dimming).
+ * - Iconic floating `1+5` smoked-glass filament constellation (`mountVoidNodeLayer`) with
+ *   live instrument readouts, bone/tungsten reticle, almond eyelid aperture wake, parallax
+ *   camera orbit, portal fly-through streak, and wire signal bursts.
+ * - Clean M2 engineering spine retained intact: `native/bridge.ts`, `native/insets.ts`,
+ *   `gestures/edge-back.ts` left-edge swipe-back, single unified top-layer `toast.ts`,
+ *   modular `views/*`, Packs/Sync/Models/Diagnostics, and strict touch-vs-fine-pointer gating.
  */
 import { appendOverlayEntry, createBaseMap, createCurrentReport, resolveRulesetManifest } from 'zylo-core';
 import { EyeSession } from '../adapters/engine-session.js';
@@ -18,9 +20,11 @@ import { EyeFallbackController } from '../graphics/fallback-controller.js';
 import { DEFAULT_EYE_TOPOLOGY } from '../graphics/topology.js';
 import { createNativeBridge, type NativeBridge } from '../native/bridge.js';
 import { bindNativeInsetsAndLifecycle } from '../native/insets.js';
+import { mountVoidNodeLayer, type VoidNodeLayerController } from './hub.js';
 import { getSceneBackground } from './media-slots.js';
 import { applyBlueNoiseDither, scoreFuzzy } from './text-format.js';
 import { createToastController } from './toast.js';
+import { buildBlackoutKnotsMarkup } from './vines.js';
 import { mountDiagnosticsView } from './views/diagnostics.js';
 import { mountLedgerView } from './views/ledger.js';
 import { mountModelsView } from './views/models.js';
@@ -30,9 +34,11 @@ import { mountStageView } from './views/stage.js';
 import { mountSyncView } from './views/sync.js';
 import { mountWorldsView } from './views/worlds.js';
 import type { M2MountedView, M2Prefs, M2RouteId, M2StageTurn, M2TabId, M2ViewContext } from './views/types.js';
+import { pluralize } from './views/types.js';
 import { createZyloIcon, type ZyloIconName } from './zylo-icons.js';
 
 const PREFS_KEY = 'zylo.eye.m2_prefs.v1';
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const PREVIEW_TURNS: readonly M2StageTurn[] = Object.freeze([
   {
@@ -131,11 +137,16 @@ function loadPrefs(reducedDefault: boolean): M2Prefs {
       const p = JSON.parse(raw) as Partial<M2Prefs>;
       return {
         playSerif: Boolean(p.playSerif),
-        inkLuminance: Number.isFinite(Number(p.inkLuminance)) ? Math.max(72, Math.min(100, Math.round(Number(p.inkLuminance)))) : 93,
+        inkLuminance: Number.isFinite(Number(p.inkLuminance))
+          ? Math.max(72, Math.min(100, Math.round(Number(p.inkLuminance))))
+          : 93,
         reducedMotion: typeof p.reducedMotion === 'boolean' ? p.reducedMotion : reducedDefault,
         keepScreenOn: Boolean(p.keepScreenOn),
         guidedVoice: Boolean(p.guidedVoice),
-        rendererPref: p.rendererPref === 'plain_text' || p.rendererPref === 'canvas2d' || p.rendererPref === 'webgl2' ? p.rendererPref : 'auto',
+        rendererPref:
+          p.rendererPref === 'plain_text' || p.rendererPref === 'canvas2d' || p.rendererPref === 'webgl2'
+            ? p.rendererPref
+            : 'auto',
         textScale: p.textScale === 1.15 || p.textScale === 1.3 ? p.textScale : 1,
         audioCues: Boolean(p.audioCues),
       };
@@ -155,12 +166,131 @@ function loadPrefs(reducedDefault: boolean): M2Prefs {
   };
 }
 
+/**
+ * Bone-paper & Leica tungsten filament eye reticle (harmonized with index.html favicon).
+ */
+function buildReticleSvg(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 48 34');
+  svg.setAttribute('width', '38');
+  svg.setAttribute('height', '27');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  svg.classList.add('m2-reticle-svg');
+
+  const lid = document.createElementNS(SVG_NS, 'path');
+  lid.setAttribute('d', 'M3 17 Q24 5.5 45 17 Q24 28.5 3 17 Z');
+  lid.setAttribute('fill', 'none');
+  lid.setAttribute('stroke', '#f2efe9');
+  lid.setAttribute('stroke-width', '1.4');
+  lid.setAttribute('stroke-linecap', 'round');
+  lid.setAttribute('stroke-linejoin', 'round');
+
+  const iris = document.createElementNS(SVG_NS, 'circle');
+  iris.setAttribute('cx', '24');
+  iris.setAttribute('cy', '17');
+  iris.setAttribute('r', '5.1');
+  iris.setAttribute('fill', 'none');
+  iris.setAttribute('stroke', '#e5a94c');
+  iris.setAttribute('stroke-width', '1.25');
+
+  const pupil = document.createElementNS(SVG_NS, 'circle');
+  pupil.setAttribute('cx', '24');
+  pupil.setAttribute('cy', '17');
+  pupil.setAttribute('r', '2.1');
+  pupil.setAttribute('fill', '#e5a94c');
+  pupil.classList.add('m2-reticle-pupil');
+
+  svg.append(lid, iris, pupil);
+  return svg;
+}
+
+/**
+ * Full-screen Darkroom almond eyelid aperture (`#060709` mask, `#f2efe9` bone rim, `#e5a94c` seam).
+ */
+function createDarkroomAperture(host: HTMLElement): { setOpen: (o: number) => void; dispose: () => void } {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 1000 1000');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('m2-aperture-svg');
+
+  const maskPath = document.createElementNS(SVG_NS, 'path');
+  maskPath.setAttribute('fill', '#060709');
+  maskPath.setAttribute('fill-rule', 'evenodd');
+
+  const rimPath = document.createElementNS(SVG_NS, 'path');
+  rimPath.setAttribute('fill', 'none');
+  rimPath.setAttribute('stroke', 'rgba(242, 239, 233, 0.22)');
+  rimPath.setAttribute('stroke-width', '1.2');
+  rimPath.setAttribute('vector-effect', 'non-scaling-stroke');
+
+  const seamGlow = document.createElementNS(SVG_NS, 'line');
+  seamGlow.setAttribute('x1', '140');
+  seamGlow.setAttribute('y1', '500');
+  seamGlow.setAttribute('x2', '860');
+  seamGlow.setAttribute('y2', '500');
+  seamGlow.setAttribute('stroke', 'rgba(229, 169, 76, 0.26)');
+  seamGlow.setAttribute('stroke-width', '5');
+  seamGlow.setAttribute('stroke-linecap', 'round');
+  seamGlow.setAttribute('vector-effect', 'non-scaling-stroke');
+
+  const seamLine = document.createElementNS(SVG_NS, 'line');
+  seamLine.setAttribute('x1', '90');
+  seamLine.setAttribute('y1', '500');
+  seamLine.setAttribute('x2', '910');
+  seamLine.setAttribute('y2', '500');
+  seamLine.setAttribute('stroke', '#e5a94c');
+  seamLine.setAttribute('stroke-width', '1.25');
+  seamLine.setAttribute('stroke-linecap', 'round');
+  seamLine.setAttribute('vector-effect', 'non-scaling-stroke');
+
+  svg.append(maskPath, rimPath, seamGlow, seamLine);
+  host.appendChild(svg);
+
+  const setOpen = (raw: number): void => {
+    const o = Math.max(0, Math.min(1, raw));
+    const openHalf = o * 1400;
+    const topY = 500 - openHalf;
+    const botY = 500 + openHalf;
+    maskPath.setAttribute(
+      'd',
+      `M-100 -100 H1100 V1100 H-100 Z M-60 500 Q500 ${topY.toFixed(1)} 1060 500 Q500 ${botY.toFixed(1)} -60 500 Z`,
+    );
+    const rimHalf = 22 + o * 410;
+    rimPath.setAttribute(
+      'd',
+      `M-20 500 Q500 ${(500 - rimHalf).toFixed(1)} 1020 500 Q500 ${(500 + rimHalf).toFixed(1)} -20 500 Z`,
+    );
+    rimPath.setAttribute('stroke-opacity', (0.06 + o * 0.14).toFixed(3));
+    const seamOp = Math.max(0, 1 - o * 2.5);
+    seamLine.setAttribute('opacity', seamOp.toFixed(3));
+    seamGlow.setAttribute('opacity', (seamOp * 0.6).toFixed(3));
+    host.style.opacity = o >= 0.985 ? '0' : '1';
+  };
+
+  setOpen(1);
+  return {
+    setOpen,
+    dispose: () => svg.remove(),
+  };
+}
+
 const NAV_TABS: ReadonlyArray<{ id: M2TabId; label: string; icon: ZyloIconName; key: string }> = [
   { id: 'stage', label: 'Stage', icon: 'play', key: '1' },
   { id: 'worlds', label: 'Worlds', icon: 'worlds', key: '2' },
   { id: 'ledger', label: 'Ledger', icon: 'memory', key: '3' },
   { id: 'settings', label: 'Settings', icon: 'settings', key: '4' },
 ];
+
+function nodeIdToRoute(nodeId: string): M2RouteId {
+  if (nodeId === 'hub') return 'stage';
+  if (nodeId === 'worlds') return 'worlds';
+  if (nodeId === 'characters') return 'cast';
+  if (nodeId === 'bridge') return 'models';
+  if (nodeId === 'replay') return 'ledger';
+  return 'settings';
+}
 
 export interface MountM2Options {
   readonly bridge?: NativeBridge;
@@ -180,10 +310,11 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     }
   };
 
-  // Clear root and mount semantic native shell skeleton
+  // Clear root and mount layered living-instrument skeleton
   rootEl.innerHTML = '';
   rootEl.className = 'm2-shell';
-  rootEl.dataset['surface'] = 'stage';
+  rootEl.dataset['surface'] = 'hub';
+  rootEl.dataset['subview'] = 'false';
 
   const bgStage = document.createElement('div');
   bgStage.className = 'm2-ambient-stage';
@@ -200,14 +331,85 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   sceneScrim.className = 'm2-scene-scrim';
   sceneBg.append(sceneImg, sceneScrim);
 
+  const apertureLayer = document.createElement('div');
+  apertureLayer.className = 'm2-aperture-layer';
+  apertureLayer.setAttribute('aria-hidden', 'true');
+
+  const portalStreak = document.createElement('div');
+  portalStreak.className = 'm2-portal-streak';
+  portalStreak.setAttribute('aria-hidden', 'true');
+
+  // Floating 1+5 optical plaques anchored dynamically over the 3D WebGL2 knots
+  const nodesLayer = document.createElement('nav');
+  nodesLayer.className = 'eye-nodes-layer';
+  nodesLayer.setAttribute('aria-label', 'Instrument hub');
+
+  // Quiet borderless Hub header (tapping reticle pulses a synaptic wave)
+  const hubHeader = document.createElement('header');
+  hubHeader.className = 'm2-hub-header';
+
+  const brandBtn = document.createElement('button');
+  brandBtn.type = 'button';
+  brandBtn.className = 'm2-hub-brand';
+  brandBtn.setAttribute('aria-label', 'Pulse topology field');
+  const emblem = document.createElement('span');
+  emblem.className = 'm2-hub-emblem';
+  const reticleSvg = buildReticleSvg();
+  emblem.appendChild(reticleSvg);
+  const brandMeta = document.createElement('span');
+  brandMeta.className = 'm2-hub-meta';
+  const wordmark = document.createElement('span');
+  wordmark.className = 'm2-wordmark';
+  wordmark.textContent = 'Zylo';
+  const hubStatus = document.createElement('span');
+  hubStatus.className = 'm2-hub-status';
+  hubStatus.textContent = 'Local ledger ready';
+  brandMeta.append(wordmark, hubStatus);
+  brandBtn.append(emblem, brandMeta);
+
+  const hubCmdBtn = document.createElement('button');
+  hubCmdBtn.type = 'button';
+  hubCmdBtn.className = 'm2-hub-cmd';
+  hubCmdBtn.setAttribute('aria-label', 'Open command palette');
+  hubCmdBtn.setAttribute('aria-keyshortcuts', 'Control+k /');
+  const hubCmdIcon = createZyloIcon('menu', { size: 18 });
+  hubCmdIcon.classList.add('m2-hub-cmd-icon');
+  const hubCmdKbd = document.createElement('kbd');
+  hubCmdKbd.className = 'm2-kbd m2-hub-cmd-kbd';
+  hubCmdKbd.textContent = 'K';
+  hubCmdBtn.append(hubCmdIcon, hubCmdKbd);
+  hubHeader.append(brandBtn, hubCmdBtn);
+
+  // Sub-surface view host (hidden while Hub is active)
   const viewHost = document.createElement('main');
   viewHost.className = 'm2-view-host';
   viewHost.id = 'm2-main-target';
   viewHost.tabIndex = -1;
 
+  // Floating smoked-glass pill navigation rail (shown only on root sub-tabs)
   const nav = document.createElement('nav');
   nav.className = 'm2-nav-rail';
   nav.setAttribute('aria-label', 'Primary navigation');
+
+  // Blackout loading pulse (active only during connecting/prefill)
+  const blackoutEl = document.createElement('div');
+  blackoutEl.className = 'm2-blackout-pulse';
+  blackoutEl.setAttribute('role', 'status');
+  blackoutEl.setAttribute('aria-live', 'polite');
+  blackoutEl.setAttribute('aria-label', 'Loading');
+  blackoutEl.hidden = true;
+  const blackoutKnots = document.createElement('div');
+  blackoutKnots.className = 'eye-blackout-knots';
+  blackoutKnots.innerHTML = buildBlackoutKnotsMarkup();
+  const blackoutPin = document.createElement('span');
+  blackoutPin.className = 'm2-blackout-pinpoint';
+  blackoutPin.setAttribute('aria-hidden', 'true');
+  const blackoutAbort = document.createElement('button');
+  blackoutAbort.type = 'button';
+  blackoutAbort.className = 'm2-blackout-abort';
+  blackoutAbort.textContent = 'Stop';
+  blackoutAbort.hidden = true;
+  blackoutEl.append(blackoutKnots, blackoutPin, blackoutAbort);
 
   const toastHost = document.createElement('div');
   toastHost.className = 'm2-toast-host';
@@ -220,54 +422,144 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   paletteHost.className = 'm2-palette-host';
   paletteHost.hidden = true;
 
-  rootEl.append(bgStage, sceneBg, viewHost, nav, toastHost, liveFallback, paletteHost);
+  const grainVeil = document.createElement('div');
+  grainVeil.className = 'm2-grain';
+  grainVeil.setAttribute('aria-hidden', 'true');
+
+  rootEl.append(
+    bgStage,
+    sceneBg,
+    apertureLayer,
+    nodesLayer,
+    hubHeader,
+    viewHost,
+    nav,
+    portalStreak,
+    paletteHost,
+    blackoutEl,
+    toastHost,
+    liveFallback,
+    grainVeil,
+  );
   applyBlueNoiseDither(rootEl);
 
   const toastCtrl = createToastController(toastHost);
-
-  const syncPrefsToDom = (): void => {
-    rootEl.dataset['reducedMotion'] = String(prefs.reducedMotion);
-    rootEl.dataset['playSerif'] = String(prefs.playSerif);
-    rootEl.style.setProperty('--eye-ink-lum', `${prefs.inkLuminance}%`);
-    rootEl.style.setProperty('--eye-font-scale', String(prefs.textScale));
-    if (bgCtrl) {
-      bgCtrl.setPaused(prefs.reducedMotion || lifecyclePaused);
-    }
-  };
-
-  let lifecyclePaused = false;
-  let bgCtrl: EyeFallbackController | null = null;
-  try {
-    bgCtrl = new EyeFallbackController(bgStage, {
-      graph: DEFAULT_EYE_TOPOLOGY,
-      paused: prefs.reducedMotion,
-      preference: prefs.rendererPref,
-    });
-  } catch {
-    bgCtrl = null;
-  }
+  const apertureCtrl = createDarkroomAperture(apertureLayer);
 
   // Runtime state
+  let lifecyclePaused = false;
   let session: EyeSession | null = options.session ?? null;
   let workbenchActive = false;
   let streaming = false;
+  let blackoutActive = false;
   let installedPackCount = 0;
   let syncSummary = 'Local';
   const turns: M2StageTurn[] = [];
-  const stack: M2RouteId[] = ['stage'];
+  const stack: M2RouteId[] = ['hub'];
   let activeView: M2MountedView | null = null;
   let paletteOpen = false;
   let pendingRoute = false;
+  let portalTimer: ReturnType<typeof setTimeout> | null = null;
+  let bootOpened = false;
 
   const isTab = (r: M2RouteId): r is M2TabId =>
     r === 'stage' || r === 'worlds' || r === 'ledger' || r === 'settings';
 
-  const currentRoute = (): M2RouteId => stack[stack.length - 1] ?? 'stage';
-  const activeTabOf = (r: M2RouteId): M2TabId => {
+  const currentRoute = (): M2RouteId => stack[stack.length - 1] ?? 'hub';
+  const activeTabOf = (r: M2RouteId): M2TabId | null => {
+    if (r === 'hub') return null;
     if (isTab(r)) return r;
     if (r === 'cast') return 'ledger';
     return 'settings';
   };
+
+  const firePortalStreak = (): void => {
+    if (prefs.reducedMotion) return;
+    if (portalTimer !== null) clearTimeout(portalTimer);
+    portalStreak.classList.remove('is-active');
+    void portalStreak.offsetWidth;
+    portalStreak.classList.add('is-active');
+    portalTimer = setTimeout(() => {
+      portalStreak.classList.remove('is-active');
+      portalTimer = null;
+    }, 320);
+  };
+
+  const setBlackout = (active: boolean, allowAbort = false): void => {
+    blackoutActive = active;
+    rootEl.dataset['blackout'] = active ? 'true' : 'false';
+    blackoutEl.hidden = !active;
+    blackoutAbort.hidden = !(active && allowAbort);
+  };
+
+  const fireWireBurst = (originId = 'hub'): void => {
+    bgCtrl?.fireSignalBurst(originId);
+  };
+
+  // Mount the iconic 1+5 floating filament Hub plaques (reusing Phase 1.8's mountVoidNodeLayer)
+  const voidNodesCtrl: VoidNodeLayerController = mountVoidNodeLayer(nodesLayer, DEFAULT_EYE_TOPOLOGY, {
+    onSelect: (nodeId) => {
+      bridge.haptic('light');
+      openFromHubNode(nodeId);
+    },
+    onHover: (nodeId) => bgCtrl?.setHoveredNode(nodeId),
+    onWireBurst: (originId) => bgCtrl?.fireSignalBurst(originId ?? 'hub'),
+    isReducedMotion: () => prefs.reducedMotion,
+  });
+
+  // Replace static desktop-only hint inside `.eye-hub-hint` with pointer-aware touch/desktop lines
+  const hubHintEl = rootEl.querySelector<HTMLElement>('.eye-hub-hint');
+  if (hubHintEl) {
+    hubHintEl.textContent = '';
+    const touchHint = document.createElement('span');
+    touchHint.className = 'm2-hint-touch';
+    touchHint.textContent = 'Drag field · Tap node to open';
+    const kbdHint = document.createElement('span');
+    kbdHint.className = 'm2-hint-kbd';
+    kbdHint.textContent = '1–6 open · K commands · Esc returns';
+    hubHintEl.append(touchHint, kbdHint);
+  }
+
+  // Add subtle tungsten pinpoint indicator onto the center Play pupil plaque
+  const pupilCapsule = voidNodesCtrl.getCapsuleElement('hub');
+  if (pupilCapsule) {
+    const pin = document.createElement('span');
+    pin.className = 'm2-plaque-dot';
+    pin.setAttribute('aria-hidden', 'true');
+    const row = pupilCapsule.querySelector('.eye-capsule-label-row');
+    if (row) row.appendChild(pin);
+  }
+
+  const syncHubReadouts = (): void => {
+    if (!session) return;
+    const isConnected = session.lastProbe?.status === 'hired';
+    const worldCount = 1 + session.forks.length;
+    const charCount = session.characterRegistry.characters.length;
+    const snapCount = session.snapshots.length;
+
+    const descriptors: Record<string, string> = {
+      hub: turns.length > 0 ? `Turn ${session.currentTurn} · Resume` : workbenchActive ? 'Preview ready' : 'Empty ledger',
+      worlds: workbenchActive ? session.baseMap.title || 'Meridian Relay' : pluralize(worldCount, 'index', 'indexes'),
+      characters: pluralize(charCount, 'profile'),
+      bridge: isConnected ? (session.lastProbe?.models[0] ?? 'Connected') : 'Unprobed',
+      replay: pluralize(snapCount, 'snapshot'),
+      settings: `${syncSummary} · ${installedPackCount === 0 ? '0 packs' : pluralize(installedPackCount, 'pack')}`,
+    };
+
+    for (const [id, text] of Object.entries(descriptors)) {
+      const cap = voidNodesCtrl.getCapsuleElement(id);
+      const codeEl = cap?.querySelector<HTMLElement>('.eye-capsule-code');
+      if (codeEl) codeEl.textContent = text;
+    }
+
+    hubStatus.textContent = workbenchActive
+      ? `${session.baseMap.title} · Preview (0 tokens)`
+      : isConnected
+        ? `${session.lastProbe?.models[0] ?? 'Model'} ready`
+        : 'Local ledger ready';
+  };
+
+  let bgCtrl: EyeFallbackController | null = null;
 
   const updateBackdrop = (): void => {
     const route = currentRoute();
@@ -278,27 +570,136 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     } else {
       sceneBg.hidden = true;
     }
+
+    // Single source of truth for living filament visibility (CSS .m2-ambient-stage stays opacity: 1)
     const opacity =
       prefs.rendererPref === 'plain_text' || lifecyclePaused
         ? 0
-        : route === 'stage'
-          ? turns.length === 0 ? 0.28 : 0.08
-          : 0.22;
+        : route === 'hub'
+          ? 0.92
+          : route === 'stage'
+            ? turns.length === 0
+              ? 0.44
+              : 0.22
+            : 0.46;
+
+    const shouldLowPower = lifecyclePaused || streaming || (route === 'stage' && turns.length > 0);
     bgCtrl?.setPresenceOpacity(opacity);
-    bgCtrl?.setLowPower(route === 'stage' || streaming || lifecyclePaused);
+    bgCtrl?.setLowPower(shouldLowPower);
+  };
+
+  const syncPrefsToDom = (): void => {
+    rootEl.dataset['reducedMotion'] = String(prefs.reducedMotion);
+    rootEl.dataset['playSerif'] = String(prefs.playSerif);
+    rootEl.style.setProperty('--eye-ink-lum', `${prefs.inkLuminance}%`);
+    rootEl.style.setProperty('--eye-font-scale', String(prefs.textScale));
+    if (bgCtrl) {
+      bgCtrl.setPaused(prefs.reducedMotion || lifecyclePaused);
+      rootEl.dataset['renderer'] = bgCtrl.mode;
+    }
   };
 
   const syncNavUi = (): void => {
     const cur = currentRoute();
     const activeTab = activeTabOf(cur);
+    const subview = cur !== 'hub' && !isTab(cur) && cur !== 'cast';
     rootEl.dataset['surface'] = cur;
-    rootEl.dataset['subview'] = isTab(cur) ? 'false' : 'true';
+    rootEl.dataset['subview'] = String(subview);
     for (const btn of Array.from(nav.querySelectorAll<HTMLButtonElement>('.m2-nav-btn'))) {
-      const on = btn.dataset['tab'] === activeTab;
+      const on = activeTab !== null && btn.dataset['tab'] === activeTab;
       btn.dataset['active'] = String(on);
       if (on) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
     }
+    syncHubReadouts();
+  };
+
+  const clearViewHost = (): void => {
+    activeView?.dispose?.();
+    activeView = null;
+    viewHost.innerHTML = '';
+  };
+
+  const goHome = (): void => {
+    if (paletteOpen) closePalette();
+    setBlackout(false);
+    const alreadyHome = currentRoute() === 'hub' && stack.length === 1;
+    if (alreadyHome) {
+      bgCtrl?.fireSynapticWave('hub');
+      return;
+    }
+    bridge.haptic('light');
+    firePortalStreak();
+    stack.length = 0;
+    stack.push('hub');
+    clearViewHost();
+    bgCtrl?.resetPortalCamera();
+    bgCtrl?.setApertureTarget(1);
+    bgCtrl?.fireSynapticWave('hub');
+    syncNavUi();
+    updateBackdrop();
+  };
+
+  const openFromHubNode = (nodeId: string): void => {
+    const target = nodeIdToRoute(nodeId);
+    const launch = (): void => {
+      if (currentRoute() === target) return;
+      stack.length = 0;
+      stack.push('hub');
+      stack.push(target);
+      mountRoute('push');
+    };
+    if (currentRoute() === 'hub' && bgCtrl && bgCtrl.mode !== 'plain_text' && !prefs.reducedMotion) {
+      firePortalStreak();
+      bgCtrl.flyThroughToNode(nodeId, launch);
+    } else {
+      launch();
+    }
+  };
+
+  // Initialize living 3-plane WebGL2/Canvas2D engine
+  try {
+    bgCtrl = new EyeFallbackController(bgStage, {
+      graph: DEFAULT_EYE_TOPOLOGY,
+      paused: prefs.reducedMotion,
+      preference: prefs.rendererPref,
+      initialAperture: prefs.reducedMotion ? 1 : 0.5,
+      onModeChange: () => syncPrefsToDom(),
+      onApertureUpdate: (amt) => apertureCtrl.setOpen(amt),
+      onParallaxUpdate: (px, py) => {
+        rootEl.style.setProperty('--eye-parallax-x', px.toFixed(3));
+        rootEl.style.setProperty('--eye-parallax-y', py.toFixed(3));
+        const pupil = reticleSvg.querySelector('.m2-reticle-pupil');
+        if (pupil) {
+          pupil.setAttribute('cx', (24 + px * 2.4).toFixed(2));
+          pupil.setAttribute('cy', (17 + py * 1.4).toFixed(2));
+        }
+      },
+      onProjectedNodes: (nodes) => {
+        voidNodesCtrl.updateProjected(
+          nodes,
+          bgCtrl?.currentState.hoveredNodeId ?? bgCtrl?.currentState.activeNodeId ?? null,
+        );
+      },
+      onNodeSelect: (nodeId) => openFromHubNode(nodeId),
+    });
+    rootEl.dataset['renderer'] = bgCtrl.mode;
+  } catch {
+    bgCtrl = null;
+    rootEl.dataset['renderer'] = 'plain_text';
+  }
+
+  const runColdBootWake = (): void => {
+    if (bootOpened) return;
+    bootOpened = true;
+    if (prefs.reducedMotion) {
+      apertureCtrl.setOpen(1);
+      bgCtrl?.setApertureTarget(1);
+      return;
+    }
+    bgCtrl?.setApertureTarget(1);
+    bgCtrl?.fireSynapticWave('hub');
+    voidNodesCtrl.playBootSettle('hub');
   };
 
   const mountRoute = (direction: 'push' | 'pop' | 'tab'): void => {
@@ -306,10 +707,18 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
       pendingRoute = true;
       return;
     }
+    const route = currentRoute();
+    if (route === 'hub') {
+      clearViewHost();
+      bgCtrl?.resetPortalCamera();
+      syncNavUi();
+      updateBackdrop();
+      return;
+    }
+
     activeView?.dispose?.();
     activeView = null;
 
-    const route = currentRoute();
     const ctx: M2ViewContext = {
       session,
       bridge,
@@ -325,16 +734,22 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
         updateBackdrop();
       },
       pushRoute(next) {
+        if (next === 'hub') {
+          goHome();
+          return;
+        }
         if (currentRoute() === next) return;
         stack.push(next);
         mountRoute('push');
       },
       selectTab(tab) {
-        if (currentRoute() === tab && stack.length === 1) return;
+        if (currentRoute() === tab) return;
         stack.length = 0;
+        stack.push('hub');
         stack.push(tab);
         mountRoute('tab');
       },
+      goHome,
       popRoute,
       openPalette,
       toast(msg, opts) {
@@ -350,6 +765,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
         if (workbenchActive && session) {
           applyPreviewFixture(session);
           turns.push(...PREVIEW_TURNS);
+          fireWireBurst('hub');
           ctx.toast('Preview scene loaded (0 tokens).');
         } else {
           if (session) {
@@ -367,10 +783,12 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
           }
           ctx.toast('Returned to empty ledger.');
         }
+        syncHubReadouts();
         updateBackdrop();
-        mountRoute('tab');
+        if (currentRoute() !== 'hub') mountRoute('tab');
       },
       updateBackdrop,
+      fireWireBurst,
       dispatchPrompt(text) {
         if (!session) return;
         turns.push({
@@ -380,6 +798,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
           body: text,
           kind: 'input',
         });
+        fireWireBurst('hub');
         if (!session.lastProbe || session.lastProbe.status !== 'hired') {
           turns.push({
             id: `sys_${Date.now()}`,
@@ -392,59 +811,80 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
           return;
         }
         const model = session.lastProbe.models[0] ?? 'local';
-        const url = session.lastProbe.runtime === 'ollama'
-          ? `${session.lastProbe.base_url}/api/chat`
-          : `${session.lastProbe.base_url}/chat/completions`;
+        const url =
+          session.lastProbe.runtime === 'ollama'
+            ? `${session.lastProbe.base_url}/api/chat`
+            : `${session.lastProbe.base_url}/chat/completions`;
         streaming = true;
         updateBackdrop();
+        bgCtrl?.setStreamState({ loading: true, errorMode: false });
+        setBlackout(true, true);
         if (prefs.keepScreenOn) void bridge.setKeepScreenOn(true);
         mountRoute('tab');
         let acc = '';
-        void session.runLiveStreamTurn({
-          url,
-          runtime: session.lastProbe.runtime,
-          model,
-          promptText: text,
-          onState(ev) {
-            activeView?.updateStream?.(ev.phase, acc, ev.detail ?? ev.phase);
-          },
-          onVisibleDelta(delta) {
-            acc += delta;
-            activeView?.updateStream?.('streaming', acc, 'Streaming');
-          },
-        }).then((res) => {
-          streaming = false;
-          updateBackdrop();
-          if (res.ok && res.text.trim()) {
-            turns.push({
-              id: `narr_${Date.now()}`,
-              meta: `Turn ${session!.currentTurn}`,
-              body: res.text,
-              kind: 'narration',
-              accent: true,
-            });
-          } else if (!res.ok) {
-            turns.push({
-              id: `err_${Date.now()}`,
-              meta: 'Stream stopped',
-              speaker: 'Ledger',
-              body: res.error_message ?? 'Generation ended with an error.',
-              kind: 'system',
-            });
-          }
-          if (currentRoute() === 'stage') mountRoute('tab');
-        });
+        void session
+          .runLiveStreamTurn({
+            url,
+            runtime: session.lastProbe.runtime,
+            model,
+            promptText: text,
+            onState(ev) {
+              const waiting = ev.phase === 'connecting' || ev.phase === 'prefill';
+              setBlackout(waiting, waiting);
+              bgCtrl?.setStreamState({
+                loading: waiting,
+                thinking: ev.phase === 'thinking',
+                errorMode: ev.phase === 'error',
+              });
+              activeView?.updateStream?.(ev.phase, acc, ev.detail ?? ev.phase);
+            },
+            onVisibleDelta(delta) {
+              if (blackoutActive) setBlackout(false);
+              acc += delta;
+              activeView?.updateStream?.('streaming', acc, 'Streaming');
+            },
+          })
+          .then((res) => {
+            streaming = false;
+            setBlackout(false);
+            bgCtrl?.setStreamState({ loading: false, thinking: false, errorMode: !res.ok });
+            updateBackdrop();
+            if (res.ok && res.text.trim()) {
+              turns.push({
+                id: `narr_${Date.now()}`,
+                meta: `Turn ${session!.currentTurn}`,
+                body: res.text,
+                kind: 'narration',
+                accent: true,
+              });
+            } else if (!res.ok) {
+              turns.push({
+                id: `err_${Date.now()}`,
+                meta: 'Stream stopped',
+                speaker: 'Ledger',
+                body: res.error_message ?? 'Generation ended with an error.',
+                kind: 'system',
+              });
+            }
+            if (currentRoute() === 'stage') mountRoute('tab');
+          });
       },
       abortStream() {
         if (session?.cancelActiveStream()) {
           streaming = false;
+          setBlackout(false);
+          bgCtrl?.setStreamState({ loading: false, thinking: false });
           updateBackdrop();
-          toastCtrl.show('Generation stopped.', { reducedMotion: prefs.reducedMotion, liveFallbackEl: liveFallback });
+          toastCtrl.show('Generation stopped.', {
+            reducedMotion: prefs.reducedMotion,
+            liveFallbackEl: liveFallback,
+          });
           if (currentRoute() === 'stage') mountRoute('tab');
         }
       },
       async runDryRun(text) {
         if (!session) return;
+        fireWireBurst('replay');
         const dry = await session.runDryRunTurn(text);
         const chars = JSON.stringify(dry.payload).length;
         turns.push({
@@ -460,7 +900,9 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
         turns.push({ id: `sys_${Date.now()}`, meta, speaker: 'Ledger', body, kind: 'system' });
         if (currentRoute() === 'stage') mountRoute('tab');
       },
-      refreshHeader() { syncNavUi(); },
+      refreshHeader() {
+        syncNavUi();
+      },
       getRendererStatus() {
         const mode = bgCtrl?.mode ?? 'plain_text';
         return {
@@ -495,35 +937,71 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   };
 
   const popRoute = (): void => {
+    if (blackoutActive) {
+      setBlackout(false);
+      return;
+    }
     if (paletteOpen) {
       closePalette();
       return;
     }
     if (stack.length > 1) {
       stack.pop();
+      if (currentRoute() === 'hub') {
+        firePortalStreak();
+        bgCtrl?.resetPortalCamera();
+        bgCtrl?.fireSynapticWave('hub');
+      }
       mountRoute('pop');
       return;
     }
-    if (currentRoute() !== 'stage') {
-      stack.length = 0;
-      stack.push('stage');
-      mountRoute('pop');
+    if (currentRoute() !== 'hub') {
+      goHome();
     }
   };
 
   const handleBack = (): boolean => {
+    if (blackoutActive) {
+      setBlackout(false);
+      return true;
+    }
     if (paletteOpen) {
       closePalette();
       return true;
     }
-    if (stack.length > 1 || currentRoute() !== 'stage') {
+    if (stack.length > 1 || currentRoute() !== 'hub') {
       popRoute();
       return true;
     }
     return false;
   };
 
-  // Build bottom/side navigation rail
+  // Hub header events
+  const onBrandClick = (): void => {
+    bridge.haptic('light');
+    bgCtrl?.fireSynapticWave('hub');
+  };
+  const onHubCmdClick = (): void => {
+    bridge.haptic('selection');
+    openPalette();
+  };
+  const onBlackoutAbort = (): void => {
+    bridge.haptic('warning');
+    session?.cancelActiveStream();
+    streaming = false;
+    setBlackout(false);
+    bgCtrl?.setStreamState({ loading: false, thinking: false });
+    updateBackdrop();
+    toastCtrl.show('Generation stopped.', {
+      reducedMotion: prefs.reducedMotion,
+      liveFallbackEl: liveFallback,
+    });
+  };
+  brandBtn.addEventListener('click', onBrandClick);
+  hubCmdBtn.addEventListener('click', onHubCmdClick);
+  blackoutAbort.addEventListener('click', onBlackoutAbort);
+
+  // Build floating smoked-glass pill nav rail (sub-surfaces only)
   for (const item of NAV_TABS) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -537,15 +1015,16 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     btn.append(icon, lbl);
     btn.addEventListener('click', () => {
       bridge.haptic('selection');
-      if (stack.length === 1 && currentRoute() === item.id) return;
+      if (currentRoute() === item.id) return;
       stack.length = 0;
+      stack.push('hub');
       stack.push(item.id);
       mountRoute('tab');
     });
     nav.appendChild(btn);
   }
 
-  // Command palette (desktop & quick jump)
+  // Command palette
   const closePalette = (): void => {
     paletteOpen = false;
     paletteHost.hidden = true;
@@ -581,21 +1060,47 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     const list = document.createElement('div');
     list.className = 'm2-palette-list';
 
-    const actions: Array<{ label: string; key?: string; run: () => void }> = [
-      { label: 'Stage', key: '1', run: () => { stack.length = 0; stack.push('stage'); mountRoute('tab'); } },
-      { label: 'Worlds', key: '2', run: () => { stack.length = 0; stack.push('worlds'); mountRoute('tab'); } },
-      { label: 'Ledger', key: '3', run: () => { stack.length = 0; stack.push('ledger'); mountRoute('tab'); } },
-      { label: 'Settings', key: '4', run: () => { stack.length = 0; stack.push('settings'); mountRoute('tab'); } },
-      { label: 'Models and seals', run: () => { stack.push('models'); mountRoute('push'); } },
-      { label: 'Packs', run: () => { stack.push('packs'); mountRoute('push'); } },
-      { label: 'Sync', run: () => { stack.push('sync'); mountRoute('push'); } },
-      { label: 'Diagnostics', run: () => { stack.push('diagnostics'); mountRoute('push'); } },
-      { label: 'Toggle preview scene', run: () => {
-        workbenchActive = !workbenchActive;
-        turns.length = 0;
-        if (workbenchActive && session) { applyPreviewFixture(session); turns.push(...PREVIEW_TURNS); }
+    const jumpTo = (target: M2RouteId): void => {
+      if (target === 'hub') {
+        goHome();
+        return;
+      }
+      if (isTab(target) || target === 'cast') {
+        stack.length = 0;
+        stack.push('hub');
+        stack.push(target);
         mountRoute('tab');
-      }},
+      } else {
+        stack.push(target);
+        mountRoute('push');
+      }
+    };
+
+    const actions: Array<{ label: string; key?: string; run: () => void }> = [
+      { label: 'Hub constellation', key: 'Esc', run: () => jumpTo('hub') },
+      { label: 'Stage', key: '1', run: () => jumpTo('stage') },
+      { label: 'Worlds', key: '2', run: () => jumpTo('worlds') },
+      { label: 'Ledger', key: '3', run: () => jumpTo('ledger') },
+      { label: 'Cast', run: () => jumpTo('cast') },
+      { label: 'Settings', key: '4', run: () => jumpTo('settings') },
+      { label: 'Models and seals', run: () => jumpTo('models') },
+      { label: 'Packs', run: () => jumpTo('packs') },
+      { label: 'Sync', run: () => jumpTo('sync') },
+      { label: 'Diagnostics', run: () => jumpTo('diagnostics') },
+      {
+        label: workbenchActive ? 'Clear preview scene' : 'Load preview scene (0 tokens)',
+        run: () => {
+          workbenchActive = !workbenchActive;
+          turns.length = 0;
+          if (workbenchActive && session) {
+            applyPreviewFixture(session);
+            turns.push(...PREVIEW_TURNS);
+          }
+          syncHubReadouts();
+          updateBackdrop();
+          if (currentRoute() !== 'hub') mountRoute('tab');
+        },
+      },
     ];
 
     const renderList = (): void => {
@@ -632,6 +1137,36 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     requestAnimationFrame(() => input.focus());
   };
 
+  // Living 3D parallax (pointer drag / move + passive Android deviceorientation)
+  const onPointerMove = (ev: PointerEvent): void => {
+    if (prefs.reducedMotion || lifecyclePaused) return;
+    const w = rootEl.clientWidth || 390;
+    const h = rootEl.clientHeight || 844;
+    const nx = Math.max(-1, Math.min(1, (ev.clientX / w) * 2 - 1));
+    const ny = Math.max(-1, Math.min(1, (ev.clientY / h) * 2 - 1));
+    bgCtrl?.setParallaxTarget(nx, ny);
+    rootEl.style.setProperty('--mx', `${((ev.clientX / w) * 100).toFixed(1)}%`);
+    rootEl.style.setProperty('--my', `${((ev.clientY / h) * 100).toFixed(1)}%`);
+  };
+  const onPointerLeave = (): void => {
+    bgCtrl?.setParallaxTarget(0, 0);
+  };
+  const onDeviceOrientation = (ev: DeviceOrientationEvent): void => {
+    if (prefs.reducedMotion || lifecyclePaused || ev.gamma === null || ev.beta === null) return;
+    const gx = Math.max(-1, Math.min(1, ev.gamma / 28));
+    const gy = Math.max(-1, Math.min(1, (ev.beta - 42) / 28));
+    bgCtrl?.setParallaxTarget(gx, gy);
+  };
+  rootEl.addEventListener('pointermove', onPointerMove, { passive: true });
+  rootEl.addEventListener('pointerleave', onPointerLeave, { passive: true });
+  const canGyro =
+    typeof globalThis.DeviceOrientationEvent !== 'undefined' &&
+    typeof (globalThis.DeviceOrientationEvent as unknown as { requestPermission?: unknown }).requestPermission !==
+      'function';
+  if (canGyro) {
+    globalThis.addEventListener?.('deviceorientation', onDeviceOrientation, { passive: true });
+  }
+
   // Native insets, lifecycle & back hooks
   const detachNative = bindNativeInsetsAndLifecycle(rootEl, bridge, (payload) => {
     lifecyclePaused = payload.state !== 'foreground';
@@ -645,7 +1180,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
 
   // Left-edge swipe-back gesture matching native Android predictive back feel
   const detachEdgeSwipe = attachEdgeSwipeBack(rootEl, {
-    canPop: () => stack.length > 1 || currentRoute() !== 'stage',
+    canPop: () => stack.length > 1 || currentRoute() !== 'hub',
     isReducedMotion: () => prefs.reducedMotion,
     onProgress(_ratio, dx) {
       if (activeView?.element) {
@@ -683,39 +1218,79 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
       return;
     }
     if (typing) return;
-    if (ev.key === '1') { stack.length = 0; stack.push('stage'); mountRoute('tab'); }
-    else if (ev.key === '2') { stack.length = 0; stack.push('worlds'); mountRoute('tab'); }
-    else if (ev.key === '3') { stack.length = 0; stack.push('ledger'); mountRoute('tab'); }
-    else if (ev.key === '4') { stack.length = 0; stack.push('settings'); mountRoute('tab'); }
+    if (ev.key === '/') {
+      ev.preventDefault();
+      openPalette();
+      return;
+    }
+    if (currentRoute() === 'hub' && ev.key >= '1' && ev.key <= '6') {
+      const node = DEFAULT_EYE_TOPOLOGY.nodes[Number(ev.key) - 1];
+      if (node) openFromHubNode(node.id);
+      return;
+    }
+    if (ev.key === '1') {
+      stack.length = 0;
+      stack.push('hub', 'stage');
+      mountRoute('tab');
+    } else if (ev.key === '2') {
+      stack.length = 0;
+      stack.push('hub', 'worlds');
+      mountRoute('tab');
+    } else if (ev.key === '3') {
+      stack.length = 0;
+      stack.push('hub', 'ledger');
+      mountRoute('tab');
+    } else if (ev.key === '4') {
+      stack.length = 0;
+      stack.push('hub', 'settings');
+      mountRoute('tab');
+    }
   };
   window.addEventListener('keydown', onKeyDown);
 
   // Sync initial pack/sync metadata asynchronously
   void bridge.packsList().then((rows) => {
     installedPackCount = rows.filter((r) => r.installed).length;
+    syncHubReadouts();
   });
   void bridge.syncStatus().then((st) => {
     syncSummary = st.connected ? 'GitHub' : 'Local';
+    syncHubReadouts();
   });
 
-  // Initialize session (Empty App default — zero bundled canon!)
+  // Boot cleanly onto the living filament Hub (Empty App default — zero bundled canon)
   syncPrefsToDom();
+  syncNavUi();
+  updateBackdrop();
+  runColdBootWake();
+
   if (session) {
-    mountRoute('tab');
+    syncHubReadouts();
+    if (pendingRoute) mountRoute('tab');
   } else {
     void EyeSession.create({ projectId: 'proj_local_eye' }).then((created: EyeSession) => {
       session = created;
-      if (pendingRoute || !activeView) mountRoute('tab');
+      syncHubReadouts();
+      if (pendingRoute) mountRoute('tab');
     });
   }
 
   return () => {
+    if (portalTimer !== null) clearTimeout(portalTimer);
     window.removeEventListener('keydown', onKeyDown);
+    rootEl.removeEventListener('pointermove', onPointerMove);
+    rootEl.removeEventListener('pointerleave', onPointerLeave);
+    if (canGyro) globalThis.removeEventListener?.('deviceorientation', onDeviceOrientation);
+    brandBtn.removeEventListener('click', onBrandClick);
+    hubCmdBtn.removeEventListener('click', onHubCmdClick);
+    blackoutAbort.removeEventListener('click', onBlackoutAbort);
     detachEdgeSwipe();
     detachBack();
     detachNative();
     activeView?.dispose?.();
     toastCtrl.dispose();
+    voidNodesCtrl.dispose();
+    apertureCtrl.dispose();
     bgCtrl?.dispose();
   };
 }

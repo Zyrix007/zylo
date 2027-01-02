@@ -1,32 +1,38 @@
-# M2 OS-Native Redesign Notes (`exp/m2-os-native-redesign` vs Phase 1.8 `d2741f2`)
+# M2 Living-Instrument Redesign Notes (`exp/m2-os-native-redesign`)
 
-Experimental branch built assuming native Android integration through Tauri v2 (`targetSdk 36`, edge-to-edge insets, IME docking, predictive back, foreground/background lifecycle, Android Keystore, optional pure-data Packs, and optional GitHub-only private repo sync).
+Experimental branch fusing **Phase 1.8 (`feat/phase18-design-lab` @ `d2741f2`)'s visual soul** (full-brightness living WebGL2 3-plane filament field, iconic `1+5` floating smoked-glass constellation hub, almond eyelid aperture wake, portal fly-through streak, and staggered museum world plates) with **M2's clean Tauri v2 Android engineering spine** (`native/bridge.ts`, `native/insets.ts`, `gestures/edge-back.ts`, single unified `toast.ts`, modular `views/*`, Packs/Sync/Models/Diagnostics, strict touch-vs-fine-pointer gating, and lean CSS).
 
-The frozen spine stays unchanged (`0 B` diff): `src/` (`c573d9e`), `zylo-dev/src/ipc.ts` (`e511fbf`), root `package.json`, and `apps/eye/src/graphics/`.
+All four frozen paths remain unchanged (`0 B` diff vs Phase 1.8 `d2741f2` / `e91f322`): `src/`, `zylo-dev/src/ipc.ts`, root `package.json`, and `apps/eye/src/graphics/`.
 
-## Side-by-Side: Phase 1.8 vs M2 OS-Native
+## What Changed From `e91f322` (Rejected Flat Chat Pass)
 
-| Area | Phase 1.8 (`feat/phase18-design-lab` @ `d2741f2`) | M2 OS-Native (`exp/m2-os-native-redesign`) |
+| Area | `e91f322` (Rejected) | Current `exp/m2-os-native-redesign` |
 | --- | --- | --- |
-| Primary Entry | Modal hub shell over 3D field; sheets open over it | **Stage-first shell** (`src/ui/shell-v2.ts`) with a persistent 4-tab rail: `Stage`, `Worlds`, `Ledger`, `Settings` |
-| Responsive Layout | Single centered column | Bottom thumb rail below `860px`; adaptive left studio rail at `>=860px` |
-| Navigation & Back | `<- Back` button + browser history intercepts | Push/pop route stack, Android back routing via `bridge.onBackPressed`, and left-edge (`28px`) rubber-banded swipe-back (`src/gestures/edge-back.ts`) |
-| Toast Architecture | Two competing rails (`showObserverToast` + `showUndoToast`) | Single unified top-layer `popover="manual"` toast queue (`src/ui/toast.ts`) with Stage composer clearance (`bottom` lifted above composer + utility bar on both mobile and desktop) and reduced-motion centering |
-| CSS Surface | `styles/eye.css` (`3,571` lines) | `styles/m2-native.css` (`1,515` lines, `8.21 KB gz` combined with `design-tokens.css`), `transform`/`opacity` transitions only, zero `transition: all` |
-| Keyboard Affordances | Keycaps (`1–6`, `K`) shown on touch | `.m2-kbd` and hover styles strictly gated behind `@media (hover: hover) and (pointer: fine)` |
-| View Modularity | Monolithic `lifecycle.ts` (`1,412` lines) | 8 focused views under `src/ui/views/`: `stage.ts`, `worlds.ts`, `ledger.ts`, `settings.ts`, `models.ts`, `packs.ts`, `sync.ts`, `diagnostics.ts` |
-| Empty-App Extensions | No Packs/Sync/Keystore/TTS UI | `Settings -> Packs` (Apache-2.0 pure-data DLC plaques, zero bundled weights), `Settings -> Sync` (local-only default + optional GitHub OAuth Device Flow), Keystore presence-only stub on web, conditional TTS rail hidden when no voice pack is installed |
-| Difficulty Ladder | Horizontal row of long pills | 5-segment instrument bar (`L1`–`L5`, `role="radiogroup"`) with live `crystallization.policy` readout below |
-| Disabled Primary CTA | Heavy faded solid slab | Calm hairline ghost outline (`.m2-btn-primary:disabled`) |
+| Primary Entry | Empty flat Stage screen with opaque tab bar | **Full-bleed floating `1+5` filament Hub** (`mountVoidNodeLayer`) with live instrument readouts on every plaque (`1 index`, `0 profiles`, `Empty ledger`, `0 snapshots`, `Unprobed`, `Local · 0 packs`) |
+| Living WebGL2 Field | Double-dimmed (`0.08–0.28` shader × `0.24` CSS = `1.9%–6.7%` visible) | **Single opacity source** (`.m2-ambient-stage { opacity: 1 }`): `0.92` Hub (Kawase bloom on), `0.46` smoked-glass sheets, `0.44` empty Stage, `0.22` reading Stage |
+| Glass & Depth | Mostly opaque `#101318` cards hiding the canvas | Smoked optical frosted glass (`rgba(14,17,23,0.56–0.78)` + `blur(20px) saturate(1.32)` + top specular hairline), corner rangefinder counter-parallax, bone/tungsten almond aperture wake (`0.50 -> 1.0`), directional portal streak, and blackout loading pulse |
+| Navigation Chrome | Heavy full-bleed opaque bottom slab on every root tab | **Hidden on Hub** (pure constellation); sleek **floating smoked-glass pill dock** on root sub-tabs (`Stage`, `Worlds`, `Ledger`, `Settings`), morphing to a floating left studio rail at `>=860px` |
+| Hub-to-View Plumbing | No Hub route or Back-to-Hub trigger | Node taps fly through WebGL2 knots (`flyThroughToNode`); top-bar Back buttons, Android `onBackPressed`, and left-edge `28px` rubber-banded swipe-back pop cleanly back to Hub (exit only from Hub) |
+| Worlds Gallery | Flat 2-column grid | Phase 1.8 **staggered dual-column museum plates** (`300x400` orbital/arch/beam/grid SVG art + warm tungsten pinpoints + styled `.eye-fuzzy-mark`) |
+| Empty Stage | Bare text + oversized stacked slabs | Smoked-glass centered instrument plaque with concentric bone/tungsten aperture emblem |
+| Entry Bundle | `index.html` imported `dist/index.js` (pulled legacy UI = `190.76 KB gz`) | `index.html` imports **`./dist/ui/shell-v2.js` directly** (`147.43 KB gz`, `-43.3 KB gz` saved on cold fetch) |
+| Touch Hygiene & Copy | Static desktop hint text risk; stale switch subtitles | `.eye-capsule-kbd`, `.m2-kbd`, `.m2-hub-cmd-kbd`, and `.m2-hint-kbd` strictly gated behind `@media (hover: hover) and (pointer: fine)`; touch sees icon trigger + `"Drag field · Tap node to open"`; Settings switch subtitles update live on toggle |
 
-Legacy `styles/eye.css` and previous UI modules remain on disk solely so Phase 1.5–1.8 unit tests continue to pass untouched; `index.html` loads only `design-tokens.css`, `m2-native.css`, and `dist/ui/shell-v2.js`.
+## Bugs Found & Fixed During Visual/DOM Verification
+
+1. **WebGL2 double-dimming:** Removed `.m2-ambient-stage { opacity: 0.24 }` so `bgCtrl.setPresenceOpacity(...)` is the sole brightness control.
+2. **Hidden Hub header click interception (caught by Playwright):** Added `.m2-shell:not([data-surface="hub"]) .m2-hub-header *` and blackout descendant `pointer-events: none !important` so the hidden reticle/command buttons never block sub-surface `Back` taps.
+3. **Undefined CSS tokens on L1–L5 ladder & unstyled fuzzy `<mark>`:** Replaced `--eye-font-mono`, `--lab-tungsten-line`, `--lab-tungsten-dim` with defined tokens (`--eye-mono`, `--eye-border-active`, `--eye-cyan-dim`); styled `.eye-fuzzy-mark` in warm tungsten instead of default browser yellow.
+4. **Reduced-motion plaque collapse:** Excluded `.eye-void-capsule` from `transform: none !important` inside `@media (prefers-reduced-motion: reduce)` so inline knot coordinates stay positioned while still disabling scale/parallax/streak motion.
+5. **Stale Settings toggle subtitles:** Converted `createSwitchRow` subtitles to live callbacks so flipping `Serif reading font`, `Reduced motion`, `Plain text stage`, or `Preview scene fixture` updates the row description immediately.
+6. **Direct lean entry import:** Pointed `index.html` at `./dist/ui/shell-v2.js` instead of `./dist/index.js` (leaving `dist/index.js` exports intact for tests).
 
 ## Tauri v2 IPC Contract (`src/native/bridge.ts`)
 
 | Command / Event | Purpose | Web Preview Fallback |
 | --- | --- | --- |
 | `get_system_insets` / `insets_changed` | Edge-to-edge `WindowInsetsCompat` + IME height mapped to `--inset-*` and `data-ime-open` | CSS `env(safe-area-inset-*)` + `visualViewport` resize |
-| `on_back_pressed` / `app_exit_allowed` | Route Android predictive back to sub-view pop / palette dismiss; allow exit only at root | Browser Escape / left-edge swipe |
+| `on_back_pressed` / `app_exit_allowed` | Route Android predictive back to sub-view pop / palette dismiss / Hub return; allow exit only at Hub | Browser Escape / left-edge swipe |
 | `app_lifecycle` | Pause WebGL2 / reduce presence when backgrounded | `visibilitychange` listener |
 | `set_keep_screen_on` | Hold screen awake during local LLM generation | Wake Lock API best-effort |
 | `haptic_impact` | Native Android micro-haptics | `navigator.vibrate` when supported |
@@ -38,39 +44,33 @@ Legacy `styles/eye.css` and previous UI modules remain on disk solely so Phase 1
 
 ## Status of Phase 1.8 Open QA Items (`oq_p18_qa`)
 
-- **(a) Cyan/teal tint in frozen `apps/eye/src/graphics/`:** **Unchanged (documented).** `apps/eye/src/graphics/` is frozen at `0 B` diff, so its internal shader tint remains untouched. All chrome in `m2-native.css` stays strictly within the Darkroom Instrument palette (`#060709`, `#101318`, `#171B22`, `#F2EFE9`, `#E5A94C`).
-- **(b) Double toast in Settings:** **Fixed.** Unified into `createToastController` (`toastCount: 1` verified in Playwright).
-- **(c) `1 entries` pluralization:** **Fixed.** Uses `pluralize()` (`1 entry`, `1 canon note`, `1 point`, `1 profile`).
-- **(d) Uppercase leaks (`EMPTY`, `LEDGER`, `PLAYER`, `PURE HARNESS`):** **Fixed.** Sentence-case Observer labels across all 8 views.
-- **(e) Playful error wording:** **Fixed.** Plain active Observer copy with `0` exclamation marks verified across all 13 captured states.
-- **(f) `#060709` standby & offline `Inter .woff2`:** `#060709` theme-color and background applied in `index.html`. **Honest gap:** `assets/fonts/` still ships only `source-serif-4-latin-400.woff2` (`20,088 B`); `Inter` is not self-hosted yet and falls back cleanly to the Android system UI sans offline.
+- **(a) Cyan/teal tint in frozen `apps/eye/src/graphics/`:** **Unchanged (frozen at `0 B`).** Chrome reticle, aperture seam, blackout pinpoint, plaques, and CSS stay strictly within Darkroom Instrument (`#060709`, `#101318`, `#171B22`, `#F2EFE9`, `#E5A94C`), harmonizing against the silver-cyan optical filaments inside the frozen WebGL2 shader.
+- **(b) Double toast in Settings:** **Fixed.** Unified `createToastController` (`toastCount: 1` verified in Playwright).
+- **(c) `1 entries` pluralization:** **Fixed.** `pluralize()` across all views and Hub readouts (`1 entry`, `1 index`, `1 profile`, `1 snapshot`, `1 canon note`).
+- **(d) Uppercase leaks:** **Fixed.** Sentence-case Observer labels across Hub and all views.
+- **(e) Playful error wording:** **Fixed.** Plain active Observer copy with `0` exclamation marks.
+- **(f) `#060709` standby & offline `Inter .woff2`:** `#060709` theme-color and background active. **Honest gap:** `assets/fonts/` ships only `source-serif-4-latin-400.woff2`; `Inter` falls back cleanly to Android system UI sans offline.
 
 ## Verification Ledger
 
 - **TypeScript:** `npx tsc -p apps/eye/tsconfig.json` and `npx tsc -p apps/eye/tsconfig.test.json` — **0 errors**
-- **Tests:** `49/49` passing (`8/8` suites, including `m2-native.test.ts`)
-- **A4 Bundle-Graph Audit:** `0 violations` (`zylo-core:src` 40, `zylo-core:dist` 40, `bridge:src` 15, `bridge:dist` 15, `eye:src` 46, `eye:dist` 46)
-- **Frozen Diffs:** `src/` `0 B` (`c573d9e`), `zylo-dev/src/ipc.ts` `0 B` (`e511fbf`), `package.json` `0 B`, `apps/eye/src/graphics/` `0 B`
-- **Byte Ledger (`.d.ts` / `.map` / `scripts/` / `tests/` excluded):**
-  - Active M2 served (`index.html` + `design-tokens.css` + `m2-native.css` + `assets/` + ES-traced JS from `shell-v2.js`): **37 files | `444,266 B` (`433.85 KB`) raw | `131,863 B` (`128.77 KB`) gz** (`<= 200 KB gz` budget; `71.23 KB gz` headroom)
-  - Active M2 JS only: 33 files | `382,820 B` (`373.85 KB`) raw | `102,543 B` (`100.14 KB`) gz
-  - Active M2 CSS only: 2 files | `39,730 B` (`38.80 KB`) raw | `8,406 B` (`8.21 KB`) gz
-  - All `apps/eye/` runtime excluding legacy `eye.css`: 50 files | `667,161 B` (`651.52 KB`) raw | `187,075 B` (`182.69 KB`) gz
-  - All `apps/eye/` runtime including legacy `eye.css`: 51 files | `753,312 B` (`735.66 KB`) raw | `201,454 B` (`196.73 KB`) gz
-  - Compatible with the `<= 25 MB` `arm64-v8a` Tauri v2 Empty App APK target (zero bundled models/voices/canon).
+- **Tests:** `49/49` passing (`8/8` suites, including expanded `m2-native.test.ts` regression guards)
+- **A4 Bundle-Graph Audit:** `0 violations` (`zylo-core:src:40`, `zylo-core:dist:40`, `bridge:src:15`, `bridge:dist:15`, `eye:src:46`, `eye:dist:46`)
+- **Frozen Diffs vs `d2741f2`:** `src/` `0 B`, `zylo-dev/src/ipc.ts` `0 B`, root `package.json` `0 B`, `apps/eye/src/graphics/` `0 B`
+- **Byte Ledger (level-9 gzip, `.d.ts`/`.map`/`scripts/`/`tests/` excluded):**
+  - Active served (`index.html` + `design-tokens.css` + `m2-native.css` + `assets/` + ES-traced JS from `./dist/ui/shell-v2.js`): **40 files | `524,096 B` (`511.81 KB`) raw | `150,972 B` (`147.43 KB`) gz** (`52.57 KB gz` headroom under `200 KB gz`)
+  - Active JS only (`shell-v2.js` traced): **36 files | `445,713 B` (`435.27 KB`) raw | `118,790 B` (`116.01 KB`) gz**
+  - Active CSS only (`design-tokens.css` + `m2-native.css`): **2 files | `56,663 B` (`55.33 KB`) raw | `11,260 B` (`11.00 KB`) gz** (`m2-native.css`: `2,148` lines vs legacy `eye.css`: `3,571` lines)
 - **Playwright Visual & DOM Audit** (SwiftShader CPU WebGL — **not** a substitute for real phone GPU fps):
-  - `13` states captured across `390×844@2x` (touch/coarse pointer) and `1440×900` (fine pointer)
-  - `0` console errors, `0` page errors, `0` horizontal overflow, `0` exclamation marks
-  - `0` targets below `56px` across every captured screen
-  - `0` `.m2-kbd` keycaps visible on mobile; `4` visible inside the desktop command palette
-  - `1` toast max, clearing Stage composer + utility strip cleanly on mobile and desktop
+  - Mobile `390×844@2x` (`has_touch=True`): Hub, Empty Stage, Preview Stage, Worlds, Ledger, Settings (+ live toggle toast), Packs, Sync, Models and seals
+  - Desktop `1440×900` (fine pointer): Hub constellation (`7` keycaps visible), Stage with floating left rail, Command Palette (`6` keycaps visible)
+  - `0` console errors, `0` page errors, `0` horizontal overflow, `0` targets below `56px`, `0` keycaps visible on mobile Hub, `1` toast max, `0` exclamation marks
+  - Note: Under slow SwiftShader software WebGL on `1440×900`, the aperture wake spring was still partway open at `2.4s`; on 60/120 Hz hardware GPUs it parts smoothly edge-to-edge in ~550 ms.
 
-## Side-by-Side Phone Checklist (`http://127.0.0.1:4173`)
+## Side-by-Side Phone Checklist (`http://127.0.0.1:4173/apps/eye/`)
 
-Run `node apps/eye/dev-server.mjs` and compare against Phase 1.8 on your phone:
-
-1. **Cold start & Stage:** Check `#060709` void readability, `Empty ledger ready`, and tap `Load preview scene` (toast should float cleanly above the composer with zero overlap).
-2. **Reading & Composer:** Scroll `Meridian Relay`, toggle `Serif reading font` in Settings, and verify zero stray keycap badges (`1–6`, `K`) on touch.
-3. **Edge-swipe back:** From `Settings -> Packs`, `Sync`, `Models and seals`, or `Diagnostics`, drag from the left `28px` edge to pop back.
-4. **Difficulty Ladder & Packs:** Check the `L1–L5` 5-segment selector in `Models and seals` and the ghost hairline `Requires Android shell` buttons in `Packs`.
-5. **Single toast & reduced motion:** Toggle switches in `Settings` (one toast only), then enable `Reduced motion` and confirm toasts stay centered with instant opacity feedback.
+1. **Cold launch & Hub field:** Confirm the full-brightness living WebGL2 filaments shine through all 6 floating smoked-glass plaques with live counts, warm bone/tungsten reticle, zero stray keycaps (`1–6`/`K`), and `"Drag field · Tap node to open"` at bottom.
+2. **Drag parallax & portal fly-through:** Drag across the Hub field to feel the 3D camera + counter-shifting corner rangefinder ticks; tap `Play` to fly into Stage with a directional streak and wire burst.
+3. **Smoked-glass sub-surfaces:** Check that filaments breathe gently behind Stage, Worlds (staggered museum plates), Ledger, Settings, Models (`L1–L5` tungsten ladder), Packs, and Sync — never flat dead black.
+4. **Navigation & edge swipe:** Tap top-left `Back` or drag from the left `28px` edge to pop `Packs`/`Sync`/`Models` → `Settings` → `Hub`. Confirm the floating pill dock hides cleanly on Hub, drill-downs, and IME open.
+5. **Single toast & live Settings copy:** Toggle `Serif reading font` in Settings (one frosted toast, subtitle switches immediately to `Source Serif 4 active in Stage`), then toggle `Reduced motion` and confirm plaques remain positioned on their knots.

@@ -23,9 +23,9 @@
     </script>
   </head>
   <body>
-    <div id="eye-root" class="m2-shell" data-surface="stage" aria-label="Zylo"></div>
+    <div id="eye-root" class="m2-shell" data-surface="hub" aria-label="Zylo"></div>
     <script type="module">
-      import { mountM2NativeApp } from './dist/index.js';
+      import { mountM2NativeApp } from './dist/ui/shell-v2.js';
       const root = document.getElementById('eye-root');
       if (root) {
         mountM2NativeApp(root);

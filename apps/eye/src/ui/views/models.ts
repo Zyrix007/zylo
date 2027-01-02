@@ -103,6 +103,7 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
     form.addEventListener('submit', (ev) => {
       ev.preventDefault();
       ctx.bridge.haptic('medium');
+      ctx.fireWireBurst('bridge');
       const rawKey = keyInput.value;
       void (async () => {
         if (rawKey) {
@@ -156,6 +157,7 @@ export function mountModelsView(ctx: M2ViewContext): M2MountedView {
       chip.addEventListener('click', () => {
         ctx.session.setDifficultyTier(spec.tier);
         ctx.bridge.haptic('selection');
+        ctx.fireWireBurst('bridge');
         ctx.toast(`Tier ${spec.tier} (${spec.label}) active.`);
         render();
       });

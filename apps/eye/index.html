@@ -12,7 +12,7 @@
     <title>Zylo</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23060709'/%3E%3Cpath d='M5 16 Q16 7 27 16 Q16 25 5 16 Z' fill='none' stroke='%23f2efe9' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23e5a94c'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="./styles/design-tokens.css" />
-    <link rel="stylesheet" href="./styles/eye.css" />
+    <link rel="stylesheet" href="./styles/m2-native.css" />
     <script type="importmap">
       {
         "imports": {
@@ -23,83 +23,12 @@
     </script>
   </head>
   <body>
-    <a href="#eye-main-target" class="eye-skip-link">Skip to active surface</a>
-
-    <main id="eye-root" class="eye-shell airy-void-haze" data-surface="onboarding" aria-label="Zylo Eye Harness">
-      <!-- Live 3-plane mobile-safe WebGL2 / Canvas2D / Plain-Text knotted void stage -->
-      <section id="eye-viewport" class="eye-viewport" aria-label="Neural topology viewport"></section>
-
-      <!-- Optional per-world/episode blurred PLAY scene background (falls back to quiet obsidian when unset) -->
-      <div id="eye-scene-backdrop" class="eye-scene-backdrop" aria-hidden="true" hidden>
-        <img id="eye-scene-backdrop-img" class="eye-scene-backdrop-img" alt="" />
-        <div class="eye-scene-backdrop-scrim"></div>
-      </div>
-
-      <!-- Full-screen almond eyelid SVG aperture mask (boot seam -> spring morph -> subtle vignette) -->
-      <div id="eye-aperture-layer" class="eye-aperture-layer" aria-hidden="true"></div>
-
-      <!-- Wire-driven directional motion-blur portal streak overlay (280-340ms transitions) -->
-      <div id="eye-portal-streak" class="eye-portal-streak" aria-hidden="true"></div>
-
-      <!-- Projected 1+5 optical plaques anchored over topology junctions -->
-      <nav id="eye-nodes-layer" class="eye-nodes-layer" aria-label="Primary views"></nav>
-
-      <!-- Quiet borderless studio header (sub-screens render their own standard Back header) -->
-      <header class="eye-hud-corners">
-        <button
-          id="eye-home-trigger"
-          type="button"
-          class="eye-corner-brand"
-          aria-label="Return to hub"
-        >
-          <span id="eye-emblem" class="eye-emblem" aria-hidden="true"></span>
-          <span class="eye-brand-meta">
-            <span class="eye-wordmark">Zylo</span>
-            <span id="eye-status-line" class="eye-status-text" role="status" aria-live="polite">
-              Local workspace ready.
-            </span>
-          </span>
-        </button>
-
-        <button
-          id="eye-cmd-trigger"
-          type="button"
-          class="eye-corner-cmd liquid-glass"
-          aria-label="Open command palette"
-          aria-keyshortcuts="Control+k /"
-        >
-          <span class="eye-cmd-key">K</span>
-        </button>
-      </header>
-
-      <!-- Top-layer manual popover toast queue + ariaNotify polite fallback -->
-      <div id="eye-toast-rail" class="eye-toast-rail" role="region" aria-label="Notifications"></div>
-      <div id="eye-live-fallback" class="eye-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
-
-      <!-- Active Liquid Glass sheet / onboarding / chronicle / Worlds gallery overlay -->
-      <div id="eye-overlay-slot" class="eye-overlay-slot">
-        <div id="eye-main-target" tabindex="-1"></div>
-      </div>
-
-      <!-- Blackout Loading Pulse: UI hides to opacity 0 while dual out-of-focus white knots breathe around a cyan pinpoint -->
-      <div id="eye-blackout-pulse" class="eye-blackout-pulse" role="status" aria-live="polite" aria-label="Loading" hidden>
-        <div id="eye-blackout-knots" class="eye-blackout-knots" aria-hidden="true"></div>
-        <span class="eye-blackout-pinpoint" aria-hidden="true"></span>
-        <button id="eye-blackout-abort" type="button" class="eye-blackout-abort" hidden>Stop</button>
-      </div>
-
-      <!-- Minimal Command Palette slot -->
-      <div id="eye-palette-slot" class="eye-palette-slot"></div>
-
-      <!-- Subtle procedural SVG grain veil (zero external assets, pointer-events: none) -->
-      <div class="eye-grain" aria-hidden="true"></div>
-    </main>
-
+    <div id="eye-root" class="m2-shell" data-surface="stage" aria-label="Zylo"></div>
     <script type="module">
-      import { mountEyeApp } from './dist/index.js';
+      import { mountM2NativeApp } from './dist/index.js';
       const root = document.getElementById('eye-root');
       if (root) {
-        mountEyeApp(root);
+        mountM2NativeApp(root);
       }
     </script>
   </body>

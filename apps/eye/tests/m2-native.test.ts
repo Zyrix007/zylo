@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_PACK_CATALOG,
+  createNativeBridge,
+  rubberband,
+  shouldDismissSwipe,
+  type TauriInvokeLike,
+} from '../dist/index.js';
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const EYE_ROOT = path.resolve(TEST_DIR, '..');
+
+describe('M2 OS-Native Redesign — Tauri v2 bridge, edge-back physics, and CSS discipline', () => {
+  it('degrades honestly in web preview mode with empty-app Packs, local-only Sync, and no raw vault leaks', async () => {
+    const bridge = createNativeBridge({ tauri: null });
+    assert.equal(bridge.isNative, false);
+    assert.equal(bridge.hasInstalledTtsPack(), false);
+
+    assert.equal(await bridge.vaultHas('byom_api_key'), false);
+    assert.equal(await bridge.vaultSet('byom_api_key', 'sk-secret-value'), true);
+    assert.equal(await bridge.vaultHas('byom_api_key'), true);
+    await bridge.vaultDelete('byom_api_key');
+    assert.equal(await bridge.vaultHas('byom_api_key'), false);
+
+    const packs = await bridge.packsList();
+    assert.equal(packs.length, DEFAULT_PACK_CATALOG.length);
+    for (const p of packs) {
+      assert.equal(p.installed, false);
+      assert.equal(p.spdxLicense, 'Apache-2.0');
+    }
+    const installRes = await bridge.packsInstall('pack_tts_phonon_en');
+    assert.equal(installRes.ok, false);
+
+    const sync = await bridge.syncStatus();
+    assert.equal(sync.backend, 'local_only');
+    assert.equal(sync.connected, false);
+  });
+
+  it('forwards native Tauri v2 commands and invokes app_exit_allowed only when back is unconsumed', async () => {
+    const calls: Array<{ cmd: string; args?: Record<string, unknown> | undefined }> = [];
+    const handlers = new Map<string, (ev: { payload: unknown }) => void>();
+
+    const mockTauri: TauriInvokeLike = {
+      async invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+        calls.push({ cmd, args });
+        if (cmd === 'get_system_insets') {
+          return { top: 32, bottom: 24, left: 0, right: 0, imeBottom: 280, navMode: 'gesture' } as T;
+        }
+        if (cmd === 'vault_has') return true as T;
+        if (cmd === 'packs_list') {
+          return [{ ...DEFAULT_PACK_CATALOG[1]!, installed: true, diskBytes: 64 * 1024 * 1024 }] as T;
+        }
+        return undefined as T;
+      },
+      async listen(event, handler) {
+        handlers.set(event, handler);
+        return () => { handlers.delete(event); };
+      },
+    };
+
+    const bridge = createNativeBridge({ tauri: mockTauri });
+    assert.equal(bridge.isNative, true);
+
+    const insets = await bridge.getSystemInsets();
+    assert.equal(insets.imeBottom, 280);
+    assert.equal(insets.navMode, 'gesture');
+
+    bridge.haptic('success');
+    assert.ok(calls.some((c) => c.cmd === 'haptic_impact' && c.args?.['kind'] === 'success'));
+
+    await bridge.packsList();
+    assert.equal(bridge.hasInstalledTtsPack(), true);
+
+    let consumed = true;
+    const unlisten = bridge.onBackPressed(() => consumed);
+    handlers.get('zylo://back-pressed')?.({ payload: {} });
+    await Promise.resolve();
+    assert.equal(calls.some((c) => c.cmd === 'app_exit_allowed'), false);
+
+    consumed = false;
+    handlers.get('zylo://back-pressed')?.({ payload: {} });
+    await Promise.resolve();
+    assert.equal(calls.some((c) => c.cmd === 'app_exit_allowed'), true);
+    unlisten();
+  });
+
+  it('enforces rubber-band damping and velocity-aware swipe-back dismissal', () => {
+    const rSmall = rubberband(20, 400);
+    const rLarge = rubberband(400, 400);
+    assert.ok(rSmall > 0 && rSmall < 20);
+    assert.ok(rLarge > rSmall && rLarge < 220);
+
+    assert.equal(shouldDismissSwipe(10, 0.5, 390), false, 'Below minimum distance must not dismiss');
+    assert.equal(shouldDismissSwipe(60, 0.14, 390), true, 'Quick flick past 48px must dismiss');
+    assert.equal(shouldDismissSwipe(150, 0.02, 390), true, 'Drag past 34% width must dismiss');
+    assert.equal(shouldDismissSwipe(60, 0.02, 390), false, 'Slow short drag must cancel');
+  });
+
+  it('enforces clean motion discipline, fine-pointer hover gates, and zero stray cyan in m2-native.css', () => {
+    const css = fs.readFileSync(path.join(EYE_ROOT, 'styles', 'm2-native.css'), 'utf8');
+    const html = fs.readFileSync(path.join(EYE_ROOT, 'index.html'), 'utf8');
+
+    assert.ok(!css.includes('transition: all'), 'Must never use transition: all');
+    assert.ok(css.includes('@media (hover: hover) and (pointer: fine)'), 'Hover/keycaps must be gated to fine pointer');
+    assert.ok(css.includes('prefers-reduced-motion: reduce'));
+    assert.ok(css.includes('[data-reduced-motion="true"]'));
+    assert.ok(css.includes('--inset-ime'));
+    assert.ok(!/#00e5ff|0,\s*229,\s*255/i.test(css));
+    assert.ok(html.includes('#060709'));
+    assert.ok(html.includes('mountM2NativeApp'));
+    assert.ok(html.includes('m2-native.css'));
+  });
+});

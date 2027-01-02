@@ -96,7 +96,7 @@ class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
         var instance: ZyloNativePlugin? = null
     }
 
-    private fun emitEvent(name: String, payload: JSObject) {
+    internal fun emitEvent(name: String, payload: JSObject) {
         val ch = eventChannel ?: return
         val envelope = JSObject().apply {
             put("event", name)

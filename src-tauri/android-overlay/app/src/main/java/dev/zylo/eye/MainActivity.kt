@@ -1,17 +1,28 @@
 package dev.zylo.eye
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.PowerManager
 import android.util.Log
+import android.view.Gravity
 import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.File
+import java.io.FileWriter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
@@ -24,6 +35,50 @@ class MainActivity : TauriActivity() {
     private var allowingExit = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Install global uncaught exception handler FIRST — captures any native/JNI crash
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val crashFile = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "zylo_crash_$timestamp.txt")
+            try {
+                FileWriter(crashFile).use { out ->
+                    out.write("Zylo Eye Crash Report\n")
+                    out.write("Timestamp: $timestamp\n")
+                    out.write("Thread: ${thread.name}\n")
+                    out.write("Exception: ${throwable::class.java.name}\n")
+                    out.write("Message: ${throwable.message}\n\n")
+                    out.write("Stack Trace:\n")
+                    throwable.printStackTrace(java.io.PrintWriter(out))
+                }
+            } catch (_: Throwable) { /* ignore file write failure */ }
+
+            // Fallback: show crash on-screen if WebView hasn't taken over yet
+            runOnUiThread {
+                try {
+                    val scroll = ScrollView(this@MainActivity)
+                    val tv = TextView(this@MainActivity).apply {
+                        text = "Zylo Eye Crashed\n\n" +
+                                "Time: $timestamp\n" +
+                                "Thread: ${thread.name}\n" +
+                                "Exception: ${throwable::class.java.name}\n" +
+                                "Message: ${throwable.message}\n\n" +
+                                "Stack trace saved to:\n$crashFile\n\n" +
+                                throwable.stackTrace.joinToString("\n") { "  at $it" }
+                        textSize = 14f
+                        setTextColor(Color.WHITE)
+                        setBackgroundColor(Color.parseColor("#060709"))
+                        gravity = Gravity.START
+                        setPadding(48, 48, 48, 48)
+                    }
+                    scroll.addView(tv)
+                    val lp = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.MATCH_PARENT
+                    )
+                    setContentView(scroll, lp)
+                } catch (_: Throwable) { /* ignore UI fallback failure */ }
+            }
+        }
+
         try {
             enableEdgeToEdge(
                 statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

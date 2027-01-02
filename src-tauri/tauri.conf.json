@@ -5,8 +5,8 @@
   "identifier": "dev.zylo.eye",
   "build": {
     "frontendDist": "./web-dist",
-    "beforeBuildCommand": "node scripts/stage-web-dist.mjs",
-    "beforeDevCommand": "node scripts/stage-web-dist.mjs"
+    "beforeBuildCommand": "node src-tauri/scripts/stage-web-dist.mjs",
+    "beforeDevCommand": "node src-tauri/scripts/stage-web-dist.mjs"
   },
   "app": {
     "windows": [

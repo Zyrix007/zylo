@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <!-- Background: #060709 -->
+  <rect width="108" height="108" fill="#060709"/>
+  <!-- Outer eye shape: bone white stroke -->
+  <path d="M16 54 Q54 14 92 54 Q54 94 16 54 Z" fill="none" stroke="#f2efe9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Inner gold pupil -->
+  <circle cx="54" cy="54" r="18" fill="#e5a94c"/>
+  <!-- Cyan accent ring -->
+  <circle cx="54" cy="54" r="24" fill="none" stroke="#3ae6ff" stroke-width="1.5" stroke-dasharray="30 70" stroke-linecap="round"/>
+</svg>

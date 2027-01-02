@@ -1,0 +1,43 @@
+[package]
+name = "zylo-eye"
+version = "0.1.0"
+description = "Tauri v2 Android shell for Zylo Eye — OS-native living instrument"
+license = "Apache-2.0"
+repository = "https://github.com/Zyrix007/zylo"
+edition = "2021"
+
+[workspace]
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "z"
+strip = true
+panic = "abort"
+
+[dependencies]
+tauri = { version = "2.0", features = ["mobile"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tauri-plugin-haptics = { version = "2.0", features = ["mobile"] }
+reqwest = { version = "0.12", features = ["rustls-tls", "stream", "json"], default-features = false }
+eventsource-stream = "0.1"
+tempfile = "3.8"
+aes-gcm = { version = "0.10", features = ["aead"] }
+base64 = { version = "0.22", features = ["std"] }
+uuid = { version = "1.8", features = ["v4", "serde"] }
+futures-util = "0.3"
+
+# Desktop-only stronghold for encrypted vault; excluded from Android to avoid bloat
+tauri-plugin-stronghold = { version = "2.0", optional = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri-plugin-stronghold = { version = "2.0", features = ["sqlite"] }
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = ["mobile"] }
+
+[features]
+default = []
+mobile = ["tauri/mobile"]
+desktop = ["tauri/desktop", "tauri-plugin-stronghold"]

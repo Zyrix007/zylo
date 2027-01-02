@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/capability/2",
+  "identifier": "mobile",
+  "description": "Mobile-only capabilities for Android",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "haptics:default",
+    "haptics:allow-impact",
+    "haptics:allow-notification",
+    "haptics:allow-selection",
+    "haptics:allow-vibrate"
+  ]
+}

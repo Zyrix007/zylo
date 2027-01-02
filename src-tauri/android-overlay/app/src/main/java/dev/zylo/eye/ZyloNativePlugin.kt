@@ -49,15 +49,29 @@ class StreamNoticeArgs {
 
 @TauriPlugin
 class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
-    private val keystore = ZyloKeystore(activity.applicationContext)
-    private val motion = ZyloMotionSensor(activity.applicationContext) { gx, gy, sensor, tsMs ->
-        val payload = JSObject().apply {
-            put("gx", gx.toDouble())
-            put("gy", gy.toDouble())
-            put("sensor", sensor)
-            put("timestampMs", tsMs)
+    private val keystore: ZyloKeystore? by lazy {
+        try {
+            ZyloKeystore(activity.applicationContext)
+        } catch (t: Throwable) {
+            android.util.Log.w("ZyloPlugin", "ZyloKeystore init failed: ${t.message}")
+            null
         }
-        emitEvent("zylo://motion-tilt", payload)
+    }
+    private val motion: ZyloMotionSensor? by lazy {
+        try {
+            ZyloMotionSensor(activity.applicationContext) { gx, gy, sensor, tsMs ->
+                val payload = JSObject().apply {
+                    put("gx", gx.toDouble())
+                    put("gy", gy.toDouble())
+                    put("sensor", sensor)
+                    put("timestampMs", tsMs)
+                }
+                emitEvent("zylo://motion-tilt", payload)
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("ZyloPlugin", "ZyloMotionSensor init failed: ${t.message}")
+            null
+        }
     }
 
     @Volatile
@@ -124,15 +138,24 @@ class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     fun onHostResume() {
-        motion.onHostResume()
+        try {
+            motion?.onHostResume()
+        } catch (_: Throwable) {
+        }
     }
 
     fun onHostPause() {
-        motion.onHostPause()
+        try {
+            motion?.onHostPause()
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onDestroy() {
-        motion.stop()
+        try {
+            motion?.stop()
+        } catch (_: Throwable) {
+        }
         if (instance === this) {
             instance = null
         }
@@ -141,11 +164,16 @@ class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun setEventChannel(invoke: Invoke) {
-        val args = invoke.parseArgs(SetEventChannelArgs::class.java)
-        eventChannel = args.channel
-        // Push immediately available insets after channel attaches.
-        emitEvent("zylo://insets", latestInsets)
-        invoke.resolve()
+        try {
+            val args = invoke.parseArgs(SetEventChannelArgs::class.java)
+            eventChannel = args.channel
+            // Push immediately available insets after channel attaches.
+            emitEvent("zylo://insets", latestInsets)
+            invoke.resolve()
+        } catch (t: Throwable) {
+            android.util.Log.w("ZyloPlugin", "setEventChannel failed: ${t.message}")
+            invoke.reject("setEventChannel failed: ${t.message}")
+        }
     }
 
     @Command
@@ -155,59 +183,86 @@ class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun setKeepScreenOn(invoke: Invoke) {
-        val args = invoke.parseArgs(EnabledArgs::class.java)
-        (activity as? MainActivity)?.applyKeepScreenOn(args.enabled)
-        invoke.resolve(JSObject().apply { put("ok", true) })
+        try {
+            val args = invoke.parseArgs(EnabledArgs::class.java)
+            (activity as? MainActivity)?.applyKeepScreenOn(args.enabled)
+            invoke.resolve(JSObject().apply { put("ok", true) })
+        } catch (t: Throwable) {
+            invoke.reject("setKeepScreenOn failed: ${t.message}")
+        }
     }
 
     @Command
     fun setMotionTiltEnabled(invoke: Invoke) {
-        val args = invoke.parseArgs(EnabledArgs::class.java)
-        motion.setEnabled(args.enabled)
-        invoke.resolve(JSObject().apply { put("ok", true) })
+        try {
+            val args = invoke.parseArgs(EnabledArgs::class.java)
+            motion?.setEnabled(args.enabled)
+            invoke.resolve(JSObject().apply { put("ok", true) })
+        } catch (t: Throwable) {
+            invoke.resolve(JSObject().apply { put("ok", false) })
+        }
     }
 
     @Command
     fun appExitAllowed(invoke: Invoke) {
-        (activity as? MainActivity)?.allowAppExit() ?: activity.runOnUiThread { activity.finish() }
+        try {
+            (activity as? MainActivity)?.allowAppExit() ?: activity.runOnUiThread { activity.finish() }
+        } catch (_: Throwable) {
+        }
         invoke.resolve(JSObject().apply { put("ok", true) })
     }
 
     @Command
     fun vaultSet(invoke: Invoke) {
-        val args = invoke.parseArgs(VaultSetArgs::class.java)
-        val ok = keystore.set(args.key, args.secret)
-        invoke.resolve(JSObject().apply { put("ok", ok) })
+        try {
+            val args = invoke.parseArgs(VaultSetArgs::class.java)
+            val ok = keystore?.set(args.key, args.secret) ?: false
+            invoke.resolve(JSObject().apply { put("ok", ok) })
+        } catch (t: Throwable) {
+            invoke.resolve(JSObject().apply { put("ok", false) })
+        }
     }
 
     @Command
     fun vaultHas(invoke: Invoke) {
-        val args = invoke.parseArgs(KeyArgs::class.java)
-        invoke.resolve(JSObject().apply { put("ok", keystore.has(args.key)) })
+        try {
+            val args = invoke.parseArgs(KeyArgs::class.java)
+            invoke.resolve(JSObject().apply { put("ok", keystore?.has(args.key) ?: false) })
+        } catch (_: Throwable) {
+            invoke.resolve(JSObject().apply { put("ok", false) })
+        }
     }
 
     @Command
     fun vaultDelete(invoke: Invoke) {
-        val args = invoke.parseArgs(KeyArgs::class.java)
-        keystore.delete(args.key)
-        invoke.resolve(JSObject().apply { put("ok", true) })
+        try {
+            val args = invoke.parseArgs(KeyArgs::class.java)
+            keystore?.delete(args.key)
+            invoke.resolve(JSObject().apply { put("ok", true) })
+        } catch (_: Throwable) {
+            invoke.resolve(JSObject().apply { put("ok", false) })
+        }
     }
 
     @Command
     fun vaultGetInternal(invoke: Invoke) {
         // Called strictly by Rust `native_plugin.rs`, never exposed to WebView JS.
-        val args = invoke.parseArgs(KeyArgs::class.java)
-        val secret = keystore.get(args.key)
-        val reply = JSObject().apply {
-            if (secret != null) put("secret", secret) else put("secret", org.json.JSONObject.NULL)
+        try {
+            val args = invoke.parseArgs(KeyArgs::class.java)
+            val secret = keystore?.get(args.key)
+            val reply = JSObject().apply {
+                if (secret != null) put("secret", secret) else put("secret", org.json.JSONObject.NULL)
+            }
+            invoke.resolve(reply)
+        } catch (_: Throwable) {
+            invoke.resolve(JSObject().apply { put("secret", org.json.JSONObject.NULL) })
         }
-        invoke.resolve(reply)
     }
 
     @Command
     fun startForegroundStream(invoke: Invoke) {
-        val args = invoke.parseArgs(StreamNoticeArgs::class.java)
         try {
+            val args = invoke.parseArgs(StreamNoticeArgs::class.java)
             val intent = Intent(activity.applicationContext, ZyloForegroundService::class.java).apply {
                 action = ZyloForegroundService.ACTION_START
                 putExtra(ZyloForegroundService.EXTRA_TITLE, args.title)
@@ -236,13 +291,25 @@ class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun probeHardware(invoke: Invoke) {
         val ctx = activity.applicationContext
-        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val memInfo = ActivityManager.MemoryInfo()
-        val ramBytes = if (am != null) {
-            am.getMemoryInfo(memInfo)
-            memInfo.totalMem
-        } else null
+        val am = try {
+            ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        } catch (_: Throwable) {
+            null
+        }
+        val pm = try {
+            ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        } catch (_: Throwable) {
+            null
+        }
+        val ramBytes = try {
+            if (am != null) {
+                val memInfo = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(memInfo)
+                memInfo.totalMem
+            } else null
+        } catch (_: Throwable) {
+            null
+        }
 
         val availStorage = try {
             val stat = StatFs(Environment.getDataDirectory().path)
@@ -251,37 +318,62 @@ class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
             null
         }
 
-        val batteryIntent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val batteryIntent = try {
+            ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } catch (_: Throwable) {
+            null
+        }
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         val batteryPct = if (level >= 0 && scale > 0) ((level * 100) / scale).coerceIn(0, 100) else null
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
 
-        val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pm != null) {
-            when (pm.currentThermalStatus) {
-                PowerManager.THERMAL_STATUS_NONE,
-                PowerManager.THERMAL_STATUS_LIGHT -> "nominal"
-                PowerManager.THERMAL_STATUS_MODERATE -> "fair"
-                PowerManager.THERMAL_STATUS_SEVERE -> "serious"
-                PowerManager.THERMAL_STATUS_CRITICAL,
-                PowerManager.THERMAL_STATUS_EMERGENCY,
-                PowerManager.THERMAL_STATUS_SHUTDOWN -> "critical"
-                else -> "unknown"
+        val thermal = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pm != null) {
+                when (pm.currentThermalStatus) {
+                    PowerManager.THERMAL_STATUS_NONE,
+                    PowerManager.THERMAL_STATUS_LIGHT -> "nominal"
+                    PowerManager.THERMAL_STATUS_MODERATE -> "fair"
+                    PowerManager.THERMAL_STATUS_SEVERE -> "serious"
+                    PowerManager.THERMAL_STATUS_CRITICAL,
+                    PowerManager.THERMAL_STATUS_EMERGENCY,
+                    PowerManager.THERMAL_STATUS_SHUTDOWN -> "critical"
+                    else -> "unknown"
+                }
+            } else {
+                "unknown"
             }
-        } else {
+        } catch (_: Throwable) {
             "unknown"
         }
 
-        val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Build.SOC_MODEL.takeIf { it.isNotBlank() && it != "unknown" } ?: Build.HARDWARE
-        } else {
-            Build.HARDWARE
+        val soc = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Build.SOC_MODEL.takeIf { it.isNotBlank() && it != "unknown" } ?: Build.HARDWARE
+            } else {
+                Build.HARDWARE
+            }
+        } catch (_: Throwable) {
+            "Android SoC"
         }
 
-        val glesVer = am?.deviceConfigurationInfo?.glEsVersion
-        val vulkan = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION)
+        val glesVer = try {
+            am?.deviceConfigurationInfo?.glEsVersion
+        } catch (_: Throwable) {
+            null
+        }
+        val vulkan = try {
+            ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION)
+        } catch (_: Throwable) {
+            false
+        }
         val graphicsBackend = if (glesVer != null && glesVer.startsWith("3")) "webgl2" else "canvas2d"
+        val lowPower = try {
+            pm?.isPowerSaveMode ?: false
+        } catch (_: Throwable) {
+            false
+        }
 
         val out = JSObject().apply {
             put("source", "tauri")
@@ -295,7 +387,7 @@ class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
             put("graphicsBackend", graphicsBackend)
             put("vulkanSupported", vulkan)
             if (glesVer != null) put("glesVersion", glesVer)
-            put("lowPower", pm?.isPowerSaveMode ?: false)
+            put("lowPower", lowPower)
         }
         invoke.resolve(out)
     }

@@ -126,24 +126,105 @@ jobs:
         env:
           RUSTFLAGS: '-C link-arg=-Wl,-z,max-page-size=16384'
 
-      - name: Verify arm64-v8a APK size <= 25 MB & write size ledger
+      - name: Cache deterministic dev/test signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/zylo-m2-dev.jks
+          key: zylo-m2-dev-keystore-v1
+
+      - name: 16 KB zipalign, v2/v3 apksigner sign, verify & write size ledger
         id: apk_info
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -type f \( -name "*arm64*.apk" -o -name "*release*.apk" \) | sort | head -n 1)
-          if [ -z "$APK_PATH" ]; then
+          UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f \( -name "*arm64*.apk" -o -name "*release*.apk" \) | sort | head -n 1)
+          if [ -z "$UNSIGNED_APK" ]; then
             echo "No APK found under src-tauri/gen/android/app/build/outputs/apk"
             find src-tauri/gen/android/app/build/outputs -maxdepth 6 || true
             exit 1
           fi
-          APK_SIZE=$(stat -c%s "$APK_PATH")
+
+          BT_DIR="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}"
+          ZIPALIGN="${BT_DIR}/zipalign"
+          APKSIGNER="${BT_DIR}/apksigner"
+          if [ ! -x "$ZIPALIGN" ]; then
+            ZIPALIGN=$(find "${ANDROID_HOME}/build-tools" -name zipalign | sort -V | tail -n 1)
+          fi
+          if [ ! -x "$APKSIGNER" ]; then
+            APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)
+          fi
+
+          OUT_DIR="src-tauri/dist-apk"
+          mkdir -p "$OUT_DIR"
+          ALIGNED_APK="${OUT_DIR}/app-arm64-release-aligned.apk"
+          SIGNED_APK="${OUT_DIR}/app-arm64-release-signed.apk"
+
+          # 1. Align uncompressed entries & .so libraries to 16 KB page boundary BEFORE signing
+          "$ZIPALIGN" -f -P 16 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+
+          # 2. Prepare keystore: prefer GitHub Secrets, otherwise reuse cached deterministic dev/test keystore
+          SIGNING_MODE="dev-test-keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            KS_PATH="/tmp/zylo-release.jks"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
+            KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            SIGNING_MODE="github-secret"
+          else
+            mkdir -p "$HOME/.android"
+            KS_PATH="$HOME/.android/zylo-m2-dev.jks"
+            KS_PASS="zylo-m2-dev-pass"
+            KEY_ALIAS="zylo-dev"
+            KEY_PASS="zylo-m2-dev-pass"
+            if [ ! -f "$KS_PATH" ]; then
+              keytool -genkeypair -v \
+                -keystore "$KS_PATH" \
+                -storepass "$KS_PASS" \
+                -alias "$KEY_ALIAS" \
+                -keypass "$KEY_PASS" \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -startdate "2026/01/01 00:00:00" \
+                -dname "CN=Zylo Dev, OU=Eye, O=Zylo, L=Local, S=Local, C=US"
+            fi
+          fi
+
+          # 3. Sign strictly AFTER zipalign with APK Signature Scheme v2 & v3 enabled
+          "$APKSIGNER" sign \
+            --ks "$KS_PATH" \
+            --ks-pass "pass:${KS_PASS}" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass "pass:${KEY_PASS}" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+
+          if [ "$SIGNING_MODE" = "github-secret" ]; then
+            rm -f "$KS_PATH"
+          fi
+
+          # 4. Verify signature and 16 KB alignment on the FINAL signed APK
+          "$APKSIGNER" verify --verbose --print-certs "$SIGNED_APK"
+          "$ZIPALIGN" -c -P 16 -v 4 "$SIGNED_APK" | tail -n 20
+
+          APK_SIZE=$(stat -c%s "$SIGNED_APK")
           APK_MB=$(awk -v b="$APK_SIZE" 'BEGIN { printf "%.2f", b / 1048576 }')
           MAX_SIZE=26214400
-          echo "APK: $APK_PATH ($APK_SIZE bytes / ${APK_MB} MB)"
-          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          echo "Signed APK: $SIGNED_APK ($APK_SIZE bytes / ${APK_MB} MB, mode=${SIGNING_MODE})"
+          SHA256=$(sha256sum "$SIGNED_APK" | awk '{print $1}')
           cat > src-tauri/apk-size-ledger.json <<EOF
           {
-            "apk": "$(basename "$APK_PATH")",
+            "apk": "$(basename "$SIGNED_APK")",
             "abi": "arm64-v8a",
+            "signed": true,
+            "signingMode": "${SIGNING_MODE}",
             "bytes": ${APK_SIZE},
             "megabytes": ${APK_MB},
             "limitBytes": ${MAX_SIZE},
@@ -158,9 +239,9 @@ jobs:
             echo "APK size ${APK_SIZE} exceeds 25 MB limit (${MAX_SIZE})"
             exit 1
           fi
-          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "apk_path=$SIGNED_APK" >> "$GITHUB_OUTPUT"
 
-      - name: Verify 16 KB ELF page alignment (llvm-objdump + zipalign)
+      - name: Verify 16 KB ELF page alignment (llvm-objdump on signed APK)
         run: |
           APK_PATH="${{ steps.apk_info.outputs.apk_path }}"
           rm -rf /tmp/apk_contents
@@ -191,14 +272,9 @@ jobs:
               exit 1
             fi
           done
-          ZIPALIGN="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign"
-          if [ ! -x "$ZIPALIGN" ]; then
-            ZIPALIGN=$(find "${ANDROID_HOME}/build-tools" -name zipalign | sort -V | tail -n 1)
-          fi
-          "$ZIPALIGN" -c -P 16 -v 4 "$APK_PATH" | tail -n 20
-          echo "16 KB ELF + zipalign -P 16 verification passed"
+          echo "16 KB ELF LOAD alignment passed on signed APK"
 
-      - name: Upload APK & size ledger
+      - name: Upload signed APK & size ledger
         uses: actions/upload-artifact@v4
         with:
           name: zylo-android-arm64-apk-and-ledger

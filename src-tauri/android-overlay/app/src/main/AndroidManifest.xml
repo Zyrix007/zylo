@@ -16,6 +16,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Zylo.Splash"
         android:usesCleartextTraffic="false"
+        android:hardwareAccelerated="true"
         android:enableOnBackInvokedCallback="true">
 
         <activity

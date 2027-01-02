@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -14,66 +15,92 @@ import androidx.core.view.WindowInsetsCompat
 import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
+    companion object {
+        private const val TAG = "ZyloMain"
+    }
+
     private var thermalListener: Any? = null
-    private lateinit var backCallback: OnBackPressedCallback
+    private var backCallback: OnBackPressedCallback? = null
     private var allowingExit = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-        )
+        try {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "enableEdgeToEdge failed: ${t.message}")
+        }
+
         super.onCreate(savedInstanceState)
 
         // Zero white flash during cold start / WebView init
-        window.decorView.setBackgroundColor(Color.parseColor("#060709"))
-        window.setBackgroundDrawableResource(R.color.zylo_obsidian)
-
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
-            val density = view.resources.displayMetrics.density.coerceAtLeast(1f)
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            val navOnly = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            val tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement())
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-
-            val navMode = when {
-                navOnly.bottom > 0 && tappable.bottom == 0 -> "gesture"
-                navOnly.bottom > 0 && tappable.bottom > 0 -> "buttons"
-                else -> "unknown"
-            }
-
-            val topDp = (bars.top / density).roundToInt()
-            val bottomDp = (bars.bottom / density).roundToInt()
-            val leftDp = (bars.left / density).roundToInt()
-            val rightDp = (bars.right / density).roundToInt()
-            val imeDp = (ime.bottom / density).roundToInt()
-
-            ZyloNativePlugin.instance?.updateInsets(
-                top = topDp,
-                bottom = bottomDp,
-                left = leftDp,
-                right = rightDp,
-                imeBottom = imeDp,
-                navMode = navMode,
-            )
-            insets
+        try {
+            window.decorView.setBackgroundColor(Color.parseColor("#060709"))
+            window.setBackgroundDrawableResource(R.color.zylo_obsidian)
+        } catch (t: Throwable) {
+            Log.w(TAG, "window obsidian background setup failed: ${t.message}")
         }
-        ViewCompat.requestApplyInsets(window.decorView)
 
-        backCallback = object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                val plugin = ZyloNativePlugin.instance
-                if (allowingExit || plugin == null || !plugin.dispatchBackPressed()) {
-                    allowingExit = false
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                    isEnabled = true
+        try {
+            ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+                try {
+                    val density = view.resources.displayMetrics.density.coerceAtLeast(1f)
+                    val bars = insets.getInsets(
+                        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                    )
+                    val navOnly = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+                    val tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement())
+                    val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+
+                    val navMode = when {
+                        navOnly.bottom > 0 && tappable.bottom == 0 -> "gesture"
+                        navOnly.bottom > 0 && tappable.bottom > 0 -> "buttons"
+                        else -> "unknown"
+                    }
+
+                    val topDp = (bars.top / density).roundToInt()
+                    val bottomDp = (bars.bottom / density).roundToInt()
+                    val leftDp = (bars.left / density).roundToInt()
+                    val rightDp = (bars.right / density).roundToInt()
+                    val imeDp = (ime.bottom / density).roundToInt()
+
+                    ZyloNativePlugin.instance?.updateInsets(
+                        top = topDp,
+                        bottom = bottomDp,
+                        left = leftDp,
+                        right = rightDp,
+                        imeBottom = imeDp,
+                        navMode = navMode,
+                    )
+                } catch (t: Throwable) {
+                    Log.w(TAG, "insets listener error: ${t.message}")
+                }
+                insets
+            }
+            ViewCompat.requestApplyInsets(window.decorView)
+        } catch (t: Throwable) {
+            Log.w(TAG, "window insets listener registration failed: ${t.message}")
+        }
+
+        try {
+            val cb = object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    val plugin = ZyloNativePlugin.instance
+                    if (allowingExit || plugin == null || !plugin.dispatchBackPressed()) {
+                        allowingExit = false
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
                 }
             }
+            backCallback = cb
+            onBackPressedDispatcher.addCallback(this, cb)
+        } catch (t: Throwable) {
+            Log.w(TAG, "back callback registration failed: ${t.message}")
         }
-        onBackPressedDispatcher.addCallback(this, backCallback)
 
         registerThermalListener()
     }
@@ -87,28 +114,44 @@ class MainActivity : TauriActivity() {
 
     fun applyKeepScreenOn(enabled: Boolean) {
         runOnUiThread {
-            if (enabled) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            try {
+                if (enabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "applyKeepScreenOn failed: ${t.message}")
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        ZyloNativePlugin.instance?.dispatchLifecycle("foreground", currentThermalName(), isLowPower())
-        ZyloNativePlugin.instance?.onHostResume()
+        try {
+            ZyloNativePlugin.instance?.dispatchLifecycle("foreground", currentThermalName(), isLowPower())
+            ZyloNativePlugin.instance?.onHostResume()
+        } catch (t: Throwable) {
+            Log.w(TAG, "onResume hook failed: ${t.message}")
+        }
     }
 
     override fun onPause() {
-        ZyloNativePlugin.instance?.onHostPause()
-        ZyloNativePlugin.instance?.dispatchLifecycle("paused", currentThermalName(), isLowPower())
+        try {
+            ZyloNativePlugin.instance?.onHostPause()
+            ZyloNativePlugin.instance?.dispatchLifecycle("paused", currentThermalName(), isLowPower())
+        } catch (t: Throwable) {
+            Log.w(TAG, "onPause hook failed: ${t.message}")
+        }
         super.onPause()
     }
 
     override fun onStop() {
-        ZyloNativePlugin.instance?.dispatchLifecycle("stopped", currentThermalName(), isLowPower())
+        try {
+            ZyloNativePlugin.instance?.dispatchLifecycle("stopped", currentThermalName(), isLowPower())
+        } catch (t: Throwable) {
+            Log.w(TAG, "onStop hook failed: ${t.message}")
+        }
         super.onStop()
     }
 
@@ -118,40 +161,61 @@ class MainActivity : TauriActivity() {
     }
 
     private fun isLowPower(): Boolean {
-        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
-        return pm.isPowerSaveMode
+        return try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+            pm.isPowerSaveMode
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun currentThermalName(): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "unknown"
-        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return "unknown"
-        return when (pm.currentThermalStatus) {
-            PowerManager.THERMAL_STATUS_NONE,
-            PowerManager.THERMAL_STATUS_LIGHT -> "nominal"
-            PowerManager.THERMAL_STATUS_MODERATE -> "fair"
-            PowerManager.THERMAL_STATUS_SEVERE -> "serious"
-            PowerManager.THERMAL_STATUS_CRITICAL,
-            PowerManager.THERMAL_STATUS_EMERGENCY,
-            PowerManager.THERMAL_STATUS_SHUTDOWN -> "critical"
-            else -> "unknown"
+        return try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return "unknown"
+            when (pm.currentThermalStatus) {
+                PowerManager.THERMAL_STATUS_NONE,
+                PowerManager.THERMAL_STATUS_LIGHT -> "nominal"
+                PowerManager.THERMAL_STATUS_MODERATE -> "fair"
+                PowerManager.THERMAL_STATUS_SEVERE -> "serious"
+                PowerManager.THERMAL_STATUS_CRITICAL,
+                PowerManager.THERMAL_STATUS_EMERGENCY,
+                PowerManager.THERMAL_STATUS_SHUTDOWN -> "critical"
+                else -> "unknown"
+            }
+        } catch (_: Throwable) {
+            "unknown"
         }
     }
 
     private fun registerThermalListener() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-        val listener = PowerManager.OnThermalStatusChangedListener { _ ->
-            ZyloNativePlugin.instance?.dispatchLifecycle("foreground", currentThermalName(), isLowPower())
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val listener = PowerManager.OnThermalStatusChangedListener { _ ->
+                try {
+                    ZyloNativePlugin.instance?.dispatchLifecycle("foreground", currentThermalName(), isLowPower())
+                } catch (t: Throwable) {
+                    Log.w(TAG, "thermal callback failed: ${t.message}")
+                }
+            }
+            pm.addThermalStatusListener(mainExecutor, listener)
+            thermalListener = listener
+        } catch (t: Throwable) {
+            Log.w(TAG, "registerThermalListener failed: ${t.message}")
         }
-        pm.addThermalStatusListener(listener)
-        thermalListener = listener
     }
 
     private fun unregisterThermalListener() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-        val listener = thermalListener as? PowerManager.OnThermalStatusChangedListener ?: return
-        pm.removeThermalStatusListener(listener)
-        thermalListener = null
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val listener = thermalListener as? PowerManager.OnThermalStatusChangedListener ?: return
+            pm.removeThermalStatusListener(listener)
+        } catch (t: Throwable) {
+            Log.w(TAG, "unregisterThermalListener failed: ${t.message}")
+        } finally {
+            thermalListener = null
+        }
     }
 }

@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
 import android.util.Base64
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -19,7 +18,13 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class ZyloKeystore(private val context: Context) {
     private val keyAlias = "zylo_eye_master_key_v1"
-    private val prefs = context.getSharedPreferences("zylo_vault_v1", Context.MODE_PRIVATE)
+    private val prefs by lazy {
+        try {
+            context.getSharedPreferences("zylo_vault_v1", Context.MODE_PRIVATE)
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -29,8 +34,8 @@ class ZyloKeystore(private val context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 return generateKey(strongBox = true)
-            } catch (_: StrongBoxUnavailableException) {
-                // Fall back to standard hardware TEE AndroidKeyStore.
+            } catch (_: Throwable) {
+                // Fall back to standard hardware TEE AndroidKeyStore (handles StrongBox quirks on OEM ROMs).
             }
         }
         return generateKey(strongBox = false)
@@ -58,6 +63,7 @@ class ZyloKeystore(private val context: Context) {
     fun set(key: String, secret: String): Boolean {
         val clean = key.trim()
         if (clean.isEmpty() || secret.isEmpty()) return false
+        val store = prefs ?: return false
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
@@ -68,7 +74,7 @@ class ZyloKeystore(private val context: Context) {
             System.arraycopy(iv, 0, packed, 1, iv.size)
             System.arraycopy(ct, 0, packed, 1 + iv.size, ct.size)
             val b64 = Base64.encodeToString(packed, Base64.NO_WRAP)
-            prefs.edit().putString(clean, b64).apply()
+            store.edit().putString(clean, b64).apply()
             true
         } catch (_: Throwable) {
             false
@@ -78,19 +84,30 @@ class ZyloKeystore(private val context: Context) {
     fun has(key: String): Boolean {
         val clean = key.trim()
         if (clean.isEmpty()) return false
-        return prefs.contains(clean)
+        return try {
+            prefs?.contains(clean) ?: false
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun delete(key: String) {
         val clean = key.trim()
         if (clean.isEmpty()) return
-        prefs.edit().remove(clean).apply()
+        try {
+            prefs?.edit()?.remove(clean)?.apply()
+        } catch (_: Throwable) {
+        }
     }
 
     fun get(key: String): String? {
         val clean = key.trim()
         if (clean.isEmpty()) return null
-        val b64 = prefs.getString(clean, null) ?: return null
+        val b64 = try {
+            prefs?.getString(clean, null)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
         return try {
             val packed = Base64.decode(b64, Base64.NO_WRAP)
             if (packed.size < 14) return null

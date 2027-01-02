@@ -207,7 +207,7 @@ class MainActivity : TauriActivity() {
         super.onWebViewCreate(webView)
         try {
             // Verify ZyloMotionSensor / ZyloNativePlugin aren't touching webView prematurely
-            ZyloNativePlugin.instance?.emitEvent("zylo://webview-ready", org.json.JSONObject())
+            ZyloNativePlugin.instance?.emitEvent("zylo://webview-ready", app.tauri.plugin.JSObject())
         } catch (t: Throwable) {
             breadcrumb("12_onWebViewCreate_CRASH: ${t.message}")
             Log.w(TAG, "onWebViewCreate hook failed: ${t.message}")

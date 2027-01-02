@@ -12,7 +12,7 @@
  * - Empty App default with clear invitation + opt-in zero-token Workbench preview.
  */
 import { getMediaState, pickLocalImageDataUrl, setCharacterPortrait, setPlayerPortrait } from '../media-slots.js';
-import { formatCount, smartPunctuation } from '../text-format.js';
+import { formatCount, renderSafeMarkdownDom, sanitizeVisibleProse } from '../text-format.js';
 import { animateZyloIconVerb, createZyloIcon } from '../zylo-icons.js';
 import type { M2MountedView, M2ViewContext } from './types.js';
 import { pluralize } from './types.js';
@@ -37,24 +37,6 @@ function createAvatar(kind: 'player' | 'character', label: string, onPick: () =>
   }
   btn.addEventListener('click', onPick);
   return btn;
-}
-
-function populateWordTokens(container: HTMLElement, rawText: string): void {
-  const formatted = smartPunctuation(rawText);
-  const parts = formatted.split(/(\s+)/);
-  for (const part of parts) {
-    if (!part) continue;
-    if (/^\s+$/.test(part)) {
-      container.appendChild(document.createTextNode(part));
-      continue;
-    }
-    const cleanWord = part.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9'’-]+$/g, '') || part;
-    const span = document.createElement('span');
-    span.className = 'm2-word-tok';
-    span.dataset['word'] = cleanWord;
-    span.textContent = part;
-    container.appendChild(span);
-  }
 }
 
 export function mountStageView(ctx: M2ViewContext): M2MountedView {
@@ -202,7 +184,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   const backBtn = document.createElement('button');
   backBtn.type = 'button';
   backBtn.className = 'm2-icon-btn';
-  backBtn.setAttribute('aria-label', 'Return to hub');
+  backBtn.setAttribute('aria-label', ctx.label('Back'));
   backBtn.appendChild(createZyloIcon('back', { size: 18 }));
   backBtn.addEventListener('click', () => {
     ctx.bridge.haptic('selection');
@@ -245,7 +227,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   const cmdBtn = document.createElement('button');
   cmdBtn.type = 'button';
   cmdBtn.className = 'm2-icon-btn m2-kbd-trigger';
-  cmdBtn.setAttribute('aria-label', 'Open commands');
+  cmdBtn.setAttribute('aria-label', ctx.label('Open commands'));
   const menuIcon = createZyloIcon('menu', { size: 18 });
   cmdBtn.appendChild(menuIcon);
   cmdBtn.addEventListener('click', () => {
@@ -255,6 +237,28 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
 
   actions.append(saveBtn, cmdBtn);
   bar.append(backBtn, brand, actions);
+
+  // Pinned live streaming header OUTSIDE `.m2-scroll` so status never clips under topbar
+  const liveHeader = document.createElement('div');
+  liveHeader.className = 'm2-live-header';
+  liveHeader.hidden = !ctx.streaming;
+  const liveHeaderMeta = document.createElement('span');
+  liveHeaderMeta.className = 'm2-live-header-text';
+  liveHeaderMeta.textContent = 'Waiting on stream bytes.';
+  const liveHeaderStop = document.createElement('button');
+  liveHeaderStop.type = 'button';
+  liveHeaderStop.className = 'm2-chip';
+  liveHeaderStop.textContent = 'Stop';
+  liveHeaderStop.addEventListener('click', () => {
+    ctx.bridge.haptic('warning');
+    ctx.abortStream();
+  });
+  const liveHeaderImpulse = document.createElement('div');
+  liveHeaderImpulse.className = 'm2-impulse';
+  const liveHeaderBar = document.createElement('span');
+  liveHeaderBar.className = 'm2-impulse-bar';
+  liveHeaderImpulse.appendChild(liveHeaderBar);
+  liveHeader.append(liveHeaderMeta, liveHeaderStop, liveHeaderImpulse);
 
   // Scrollable reading area
   const scroll = document.createElement('div');
@@ -272,10 +276,10 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   sLeft.textContent = `Tier ${ctx.session.getActiveTier()} · ${tierSpec?.label ?? 'Standard'}`;
   const sRight = document.createElement('span');
   sRight.className = 'm2-mono-num';
-  sRight.textContent = `Turn ${formatCount(ctx.session.currentTurn)} · ${pluralize(worldState.total_entries, 'canon note')}`;
+  sRight.textContent = `Turn ${formatCount(ctx.session.currentTurn)} · ${pluralize(worldState.total_entries, 'note')}`;
   statusStrip.append(sLeft, sRight);
 
-  // Conditional Scene Audio/TTS bar — completely absent when no TTS pack installed!
+  // Conditional Scene Audio/TTS bar — completely absent when no TTS pack installed
   const audioBar = document.createElement('div');
   audioBar.className = 'm2-audio-bar';
   audioBar.hidden = !ctx.bridge.hasInstalledTtsPack();
@@ -309,7 +313,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
     audioBar.append(playAudioBtn, stopAudioBtn, audioMeta);
   }
 
-  // Attach delegated press-and-hold + contextmenu on narration prose paragraphs
+  // Attach delegated press-and-hold + contextmenu on narration prose containers
   const attachWordMenuGesture = (proseEl: HTMLElement, turnNum: number): void => {
     let holdTimer: ReturnType<typeof setTimeout> | null = null;
     let startX = 0;
@@ -398,10 +402,83 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
       h.textContent = ctx.label('Empty ledger ready');
       const p = document.createElement('p');
       p.className = 'm2-empty-copy';
-      p.textContent = 'Connect a local or API model in Settings, or load the zero-token preview scene to inspect the reading room.';
+      p.textContent = 'Run a local model file on this device, connect a cloud API, or inspect the zero-token preview scene.';
+
+      // 3-step Getting Started checklist
+      const hasModel = ctx.session.useBuiltInLiteRt || ctx.session.lastProbe?.status === 'hired';
+      const hasWorld = Object.keys(ctx.session.baseMap.nodes).length > 0;
+      const hasSnap = ctx.session.snapshots.length > 0;
+
+      const checklist = document.createElement('div');
+      checklist.className = 'm2-checklist';
+      checklist.setAttribute('aria-label', ctx.label('Getting started'));
+
+      const makeCheckStep = (
+        stepNum: string,
+        titleText: string,
+        detailText: string,
+        done: boolean,
+        onGo: () => void,
+      ): HTMLButtonElement => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `m2-check-row${done ? ' is-done' : ''}`;
+        const badge = document.createElement('span');
+        badge.className = 'm2-check-dot';
+        badge.textContent = done ? '✓' : stepNum;
+        const meta = document.createElement('div');
+        meta.className = 'm2-row-meta';
+        const t = document.createElement('span');
+        t.className = 'm2-row-title';
+        t.textContent = titleText;
+        const d = document.createElement('span');
+        d.className = 'm2-row-sub';
+        d.textContent = detailText;
+        meta.append(t, d);
+        const chev = document.createElement('span');
+        chev.className = 'm2-chevron';
+        chev.setAttribute('aria-hidden', 'true');
+        chev.textContent = '›';
+        b.append(badge, meta, chev);
+        b.addEventListener('click', () => {
+          ctx.bridge.haptic('selection');
+          onGo();
+        });
+        return b;
+      };
+
+      checklist.append(
+        makeCheckStep(
+          '1',
+          ctx.label('Connect model'),
+          hasModel ? (ctx.getActiveModelLabel?.() ?? 'Engine ready') : 'On-device .litertlm file, home Wi-Fi, or Cloud API',
+          hasModel,
+          () => ctx.pushRoute('models'),
+        ),
+        makeCheckStep(
+          '2',
+          ctx.label('Load world or preview'),
+          hasWorld ? ctx.session.baseMap.title : 'Import JSON/PNG/Markdown or mount the 0-token preview',
+          hasWorld,
+          () => ctx.toggleWorkbench(),
+        ),
+        makeCheckStep(
+          '3',
+          ctx.label('Save checkpoint'),
+          hasSnap ? `${pluralize(ctx.session.snapshots.length, 'checkpoint')} sealed` : `Or open ${ctx.label('Terminal Mode')} for direct chat`,
+          hasSnap,
+          () => {
+            if (!hasSnap) {
+              ctx.pushRoute('terminal');
+            } else {
+              ctx.selectTab('ledger');
+            }
+          },
+        ),
+      );
+
       const row = document.createElement('div');
       row.className = 'm2-btn-row';
-
       const wbBtn = document.createElement('button');
       wbBtn.type = 'button';
       wbBtn.className = 'm2-btn m2-btn-primary';
@@ -411,17 +488,17 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
         ctx.toggleWorkbench();
       });
 
-      const modelsBtn = document.createElement('button');
-      modelsBtn.type = 'button';
-      modelsBtn.className = 'm2-btn';
-      modelsBtn.textContent = ctx.label('Models and seals');
-      modelsBtn.addEventListener('click', () => {
+      const termBtn = document.createElement('button');
+      termBtn.type = 'button';
+      termBtn.className = 'm2-btn';
+      termBtn.textContent = ctx.label('Terminal Mode');
+      termBtn.addEventListener('click', () => {
         ctx.bridge.haptic('selection');
-        ctx.pushRoute('models');
+        ctx.pushRoute('terminal');
       });
 
-      row.append(wbBtn, modelsBtn);
-      empty.append(mark, h, p, row);
+      row.append(wbBtn, termBtn);
+      empty.append(mark, h, p, checklist, row);
       target.appendChild(empty);
       return;
     }
@@ -478,15 +555,20 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
       meta.textContent = turn.meta;
       head.append(who, meta);
 
-      const prose = document.createElement('p');
-      prose.className = turn.kind === 'system' ? 'm2-turn-system-text' : turn.kind === 'input' ? 'm2-turn-input-text' : 'm2-turn-prose';
+      const prose = document.createElement('div');
+      prose.className =
+        turn.kind === 'system'
+          ? 'm2-turn-system-text m2-md-host'
+          : turn.kind === 'input'
+            ? 'm2-turn-input-text m2-md-host'
+            : 'm2-turn-prose m2-md-host';
       const turnMatch = turn.meta.match(/Turn\s+(\d+)/i);
       const turnNum = turnMatch ? Number(turnMatch[1]) : ctx.session.currentTurn;
       if (turn.kind === 'narration') {
-        populateWordTokens(prose, turn.body);
+        renderSafeMarkdownDom(prose, turn.body, { wordTokens: true, smart: true });
         attachWordMenuGesture(prose, turnNum);
       } else {
-        prose.textContent = smartPunctuation(turn.body);
+        renderSafeMarkdownDom(prose, sanitizeVisibleProse(turn.body), { wordTokens: false, smart: true });
       }
       content.append(head, prose);
 
@@ -534,21 +616,13 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   const turnsHost = document.createElement('div');
   renderTurns(turnsHost);
 
-  // Live streaming panel (honest 2px impulse rail — zero synthetic %)
+  // Live streaming prose container inside reading column (status lives pinned above scroll)
   const liveWrap = document.createElement('div');
   liveWrap.className = 'm2-live-wrap';
   liveWrap.hidden = !ctx.streaming;
-  const liveMeta = document.createElement('div');
-  liveMeta.className = 'm2-live-meta';
-  liveMeta.textContent = 'Waiting on stream bytes.';
-  const impulse = document.createElement('div');
-  impulse.className = 'm2-impulse';
-  const impulseBar = document.createElement('span');
-  impulseBar.className = 'm2-impulse-bar';
-  impulse.appendChild(impulseBar);
-  const liveText = document.createElement('p');
-  liveText.className = 'm2-turn-prose';
-  liveWrap.append(liveMeta, impulse, liveText);
+  const liveText = document.createElement('div');
+  liveText.className = 'm2-turn-prose m2-md-host';
+  liveWrap.appendChild(liveText);
 
   column.append(statusStrip, audioBar, turnsHost, liveWrap);
   scroll.appendChild(column);
@@ -603,7 +677,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   composerShell.append(input, sendBtn);
   composerDock.appendChild(composerShell);
 
-  // Utility micro-row under composer: Harness dry-run / Rollback
+  // Utility micro-row under composer: Harness dry-run / Rollback / Active model link
   const utilRow = document.createElement('div');
   utilRow.className = 'm2-stage-utils';
   const dryBtn = document.createElement('button');
@@ -630,9 +704,7 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   const probeLink = document.createElement('button');
   probeLink.type = 'button';
   probeLink.className = 'm2-util-link';
-  probeLink.textContent = ctx.session.lastProbe?.status === 'hired'
-    ? `Model: ${ctx.session.lastProbe.models[0] ?? 'connected'}`
-    : 'No model probed';
+  probeLink.textContent = ctx.getActiveModelLabel?.() ?? ctx.label('No model probed');
   probeLink.addEventListener('click', () => {
     ctx.bridge.haptic('selection');
     ctx.pushRoute('models');
@@ -640,9 +712,8 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
   utilRow.append(dryBtn, rbBtn, probeLink);
   composerDock.appendChild(utilRow);
 
-  root.append(bar, scroll, composerDock, wordPopover);
+  root.append(bar, liveHeader, scroll, composerDock, wordPopover);
 
-  // Scroll-linked subtle top bar separation (no JS scroll library)
   const onScroll = (): void => {
     bar.dataset['scrolled'] = scroll.scrollTop > 8 ? 'true' : 'false';
     closeWordPopover();
@@ -653,11 +724,12 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
     element: root,
     updateStream(phase, text, statusText) {
       const active = phase === 'connecting' || phase === 'prefill' || phase === 'thinking' || phase === 'streaming';
+      liveHeader.hidden = !active;
+      liveHeaderMeta.textContent = statusText || phase;
+      liveHeaderMeta.classList.toggle('is-shimmer', phase === 'streaming');
       liveWrap.hidden = !active && !text;
       liveWrap.dataset['phase'] = phase;
-      liveMeta.textContent = statusText || phase;
-      liveMeta.classList.toggle('is-shimmer', phase === 'streaming');
-      liveText.textContent = smartPunctuation(text);
+      renderSafeMarkdownDom(liveText, text, { wordTokens: false, smart: true });
       sendBtn.setAttribute('aria-label', active ? 'Stop generation' : 'Send');
       sendBtn.type = active ? 'button' : 'submit';
       sendBtn.innerHTML = '';

@@ -11,6 +11,22 @@ pub use zylo_caretaker_core::{
     EmptyLocalEngineHook, LocalAiEngineHook, NeedleTelemetryGuard,
 };
 
+#[derive(Default)]
+struct AndroidLiteRtEngineHook;
+
+impl LocalAiEngineHook for AndroidLiteRtEngineHook {
+    fn id(&self) -> &'static str {
+        "litertlm-android-0.21.0"
+    }
+    fn is_loaded(&self, _pack_id: &str) -> bool {
+        false
+    }
+    fn load_pack(&self, _pack_id: &str, _payload_path: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    fn unload_pack(&self, _pack_id: &str) {}
+}
+
 #[derive(Clone)]
 pub struct ActiveEngineSlot {
     hook: Arc<dyn LocalAiEngineHook>,
@@ -18,9 +34,11 @@ pub struct ActiveEngineSlot {
 
 impl Default for ActiveEngineSlot {
     fn default() -> Self {
-        Self {
-            hook: Arc::new(EmptyLocalEngineHook),
-        }
+        #[cfg(target_os = "android")]
+        let hook: Arc<dyn LocalAiEngineHook> = Arc::new(AndroidLiteRtEngineHook);
+        #[cfg(not(target_os = "android"))]
+        let hook: Arc<dyn LocalAiEngineHook> = Arc::new(EmptyLocalEngineHook);
+        Self { hook }
     }
 }
 

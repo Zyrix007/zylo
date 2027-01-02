@@ -76,6 +76,35 @@ class OpenUrlArgs {
     var url: String = ""
 }
 
+@InvokeArg
+class LiteRtLoadArgs {
+    var modelPath: String = ""
+    var backend: String = "gpu"
+    var maxNumTokens: Int = 4096
+}
+
+@InvokeArg
+class LiteRtFileArgs {
+    var fileName: String = ""
+}
+
+@InvokeArg
+class LiteRtStreamIdArgs {
+    var streamId: String = ""
+}
+
+@InvokeArg
+class LiteRtGenerateArgs {
+    var streamId: String = ""
+    var systemPrompt: String = ""
+    var userPrompt: String = ""
+    var temperature: Double = 0.7
+    var topK: Int = 40
+    var seed: Int = 42
+    var maxOutputTokens: Int = 1024
+    var enableThinking: Boolean = false
+}
+
 @TauriPlugin
 class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
     companion object {
@@ -121,6 +150,16 @@ class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
     private val nsd: ZyloNsdHelper? by lazy {
         try {
             ZyloNsdHelper(activity.applicationContext) { ev, payload ->
+                emitEvent(ev, payload)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private val litert: ZyloLiteRtLmEngine? by lazy {
+        try {
+            ZyloLiteRtLmEngine(activity.applicationContext) { ev, payload ->
                 emitEvent(ev, payload)
             }
         } catch (_: Throwable) {
@@ -202,6 +241,7 @@ class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
     override fun onDestroy() {
         try { motion?.stop() } catch (_: Throwable) {}
         try { nsd?.shutdown() } catch (_: Throwable) {}
+        try { litert?.shutdown() } catch (_: Throwable) {}
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -755,5 +795,159 @@ class ZyloNativePlugin(private val activity: Activity) : Plugin(activity) {
             if (glesVer != null) put("glesVersion", glesVer)
             put("lowPower", lowPower)
         })
+    }
+
+    // --- Built-In Native LiteRT-LM 0.21.0 Local AI Runtime ---
+
+    @Command
+    fun litertStatus(invoke: Invoke) {
+        val eng = litert
+        if (eng == null) {
+            invoke.resolve(JSObject().apply {
+                put("available", false)
+                put("runtime", ZyloLiteRtLmEngine.RUNTIME_ID)
+                put("version", ZyloLiteRtLmEngine.RUNTIME_VERSION)
+                put("loaded", false)
+                put("modelPath", org.json.JSONObject.NULL)
+                put("modelName", org.json.JSONObject.NULL)
+                put("backend", "gpu")
+                put("busy", false)
+                put("modelsDir", "")
+                put("freeBytes", 0L)
+            })
+            return
+        }
+        invoke.resolve(eng.getStatus())
+    }
+
+    @Command
+    fun litertListModels(invoke: Invoke) {
+        val eng = litert
+        if (eng == null) {
+            invoke.resolve(JSObject().apply {
+                put("models", org.json.JSONArray())
+                put("freeBytes", 0L)
+                put("modelsDir", "")
+            })
+            return
+        }
+        invoke.resolve(eng.listModels())
+    }
+
+    @Command
+    fun litertPickModel(invoke: Invoke) {
+        val main = activity as? MainActivity
+        val eng = litert
+        if (main == null || eng == null) {
+            invoke.reject("LiteRT-LM model picker unavailable.")
+            return
+        }
+        main.launchSafModel { uri ->
+            if (uri == null) {
+                invoke.resolve(JSObject().apply { put("canceled", true) })
+                return@launchSafModel
+            }
+            eng.importModelFromUri(uri) { result ->
+                result.onSuccess { obj -> invoke.resolve(obj) }
+                    .onFailure { err -> invoke.reject(err.message ?: "Model import failed.") }
+            }
+        }
+    }
+
+    @Command
+    fun litertCancelImport(invoke: Invoke) {
+        litert?.cancelImport()
+        invoke.resolve(JSObject().apply { put("ok", true) })
+    }
+
+    @Command
+    fun litertLoadModel(invoke: Invoke) {
+        val eng = litert
+        if (eng == null) {
+            invoke.reject("LiteRT-LM engine unavailable.")
+            return
+        }
+        val args = try {
+            invoke.parseArgs(LiteRtLoadArgs::class.java)
+        } catch (t: Throwable) {
+            invoke.reject("Invalid load arguments: ${t.message}")
+            return
+        }
+        eng.loadModel(args.modelPath, args.backend, args.maxNumTokens) { result ->
+            result.onSuccess { obj -> invoke.resolve(obj) }
+                .onFailure { err -> invoke.reject(err.message ?: "Failed to load model.") }
+        }
+    }
+
+    @Command
+    fun litertUnloadModel(invoke: Invoke) {
+        val eng = litert
+        if (eng == null) {
+            invoke.resolve(JSObject().apply { put("ok", true) })
+            return
+        }
+        eng.unloadModel {
+            invoke.resolve(JSObject().apply { put("ok", true) })
+        }
+    }
+
+    @Command
+    fun litertDeleteModel(invoke: Invoke) {
+        val eng = litert
+        if (eng == null) {
+            invoke.resolve(JSObject().apply { put("ok", false) })
+            return
+        }
+        val args = try {
+            invoke.parseArgs(LiteRtFileArgs::class.java)
+        } catch (_: Throwable) {
+            invoke.resolve(JSObject().apply { put("ok", false) })
+            return
+        }
+        eng.deleteModel(args.fileName) { ok ->
+            invoke.resolve(JSObject().apply { put("ok", ok) })
+        }
+    }
+
+    @Command
+    fun litertGenerateStream(invoke: Invoke) {
+        val eng = litert
+        if (eng == null) {
+            invoke.reject("LiteRT-LM engine unavailable.")
+            return
+        }
+        val args = try {
+            invoke.parseArgs(LiteRtGenerateArgs::class.java)
+        } catch (t: Throwable) {
+            invoke.reject("Invalid generate arguments: ${t.message}")
+            return
+        }
+        val sid = args.streamId.ifBlank { "litert_${UUID.randomUUID().toString().replace("-", "")}" }
+        eng.generateStream(
+            streamId = sid,
+            systemPrompt = args.systemPrompt,
+            userPrompt = args.userPrompt,
+            temperature = args.temperature,
+            topK = args.topK,
+            seed = args.seed,
+            maxOutputTokens = args.maxOutputTokens,
+            enableThinking = args.enableThinking,
+        ) { result ->
+            result.onSuccess { id -> invoke.resolve(JSObject().apply { put("streamId", id) }) }
+                .onFailure { err -> invoke.reject(err.message ?: "LiteRT-LM generation failed.") }
+        }
+    }
+
+    @Command
+    fun litertCancelStream(invoke: Invoke) {
+        val eng = litert
+        val args = try {
+            invoke.parseArgs(LiteRtStreamIdArgs::class.java)
+        } catch (_: Throwable) {
+            invoke.resolve(JSObject().apply { put("ok", false) })
+            return
+        }
+        val ok = eng?.cancelStream(args.streamId) ?: false
+        invoke.resolve(JSObject().apply { put("ok", ok) })
     }
 }

@@ -17,14 +17,14 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
 
   const root = document.createElement('section');
   root.className = 'm2-view m2-ledger';
-  root.setAttribute('aria-label', 'Ledger');
+  root.setAttribute('aria-label', ctx.label('Ledger'));
 
   const bar = document.createElement('header');
   bar.className = 'm2-topbar';
   const backBtn = document.createElement('button');
   backBtn.type = 'button';
   backBtn.className = 'm2-icon-btn';
-  backBtn.setAttribute('aria-label', 'Return to hub');
+  backBtn.setAttribute('aria-label', ctx.label('Back'));
   backBtn.appendChild(createZyloIcon('back', { size: 18 }));
   backBtn.addEventListener('click', () => {
     ctx.bridge.haptic('selection');
@@ -34,15 +34,15 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
   titles.className = 'm2-topbar-titles';
   const h1 = document.createElement('h1');
   h1.className = 'm2-title';
-  h1.textContent = 'Ledger';
+  h1.textContent = ctx.label('Ledger');
   const sub = document.createElement('span');
   sub.className = 'm2-subtitle';
-  sub.textContent = 'Checkpoints, branches, and cast';
+  sub.textContent = `${ctx.label('Checkpoints')}, ${ctx.label('Branches').toLowerCase()}, and ${ctx.label('Cast').toLowerCase()}`;
   titles.append(h1, sub);
   const cmdBtn = document.createElement('button');
   cmdBtn.type = 'button';
   cmdBtn.className = 'm2-icon-btn m2-kbd-trigger';
-  cmdBtn.setAttribute('aria-label', 'Open commands');
+  cmdBtn.setAttribute('aria-label', ctx.label('Open commands'));
   cmdBtn.appendChild(createZyloIcon('menu', { size: 18 }));
   cmdBtn.addEventListener('click', () => {
     ctx.bridge.haptic('selection');
@@ -53,7 +53,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
   const tabBar = document.createElement('div');
   tabBar.className = 'm2-tab-rail';
   tabBar.setAttribute('role', 'tablist');
-  tabBar.setAttribute('aria-label', 'Ledger sections');
+  tabBar.setAttribute('aria-label', `${ctx.label('Ledger')} sections`);
 
   const scroll = document.createElement('div');
   scroll.className = 'm2-scroll';
@@ -87,7 +87,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
     saveBtn.className = 'm2-btn m2-btn-primary';
-    saveBtn.textContent = 'Save snapshot';
+    saveBtn.textContent = ctx.label('Save snapshot');
     saveBtn.addEventListener('click', () => {
       const snap = ctx.session.saveSnapshot();
       const label = snap.snapshot_id.replace(/^snap_/i, 'checkpoint ');
@@ -99,7 +99,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'm2-btn';
-    closeBtn.textContent = 'Close episode';
+    closeBtn.textContent = ctx.label('Close episode');
     closeBtn.addEventListener('click', () => {
       ctx.session.closeEpisode();
       ctx.bridge.haptic('medium');
@@ -368,7 +368,7 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
     btn.className = 'm2-tab';
     btn.dataset['tab'] = id;
     btn.setAttribute('role', 'tab');
-    btn.textContent = label;
+    btn.textContent = ctx.label(label);
     btn.addEventListener('click', () => {
       tab = id;
       ctx.bridge.haptic('selection');

@@ -18,7 +18,7 @@ permissions:
 
 env:
   RUST_VERSION: stable
-  JAVA_VERSION: '17'
+  JAVA_VERSION: '25'
   ANDROID_API_LEVEL: '36'
   BUILD_TOOLS_VERSION: '36.0.0'
   NDK_VERSION: '27.0.12077973'
@@ -216,29 +216,32 @@ jobs:
 
           APK_SIZE=$(stat -c%s "$SIGNED_APK")
           APK_MB=$(awk -v b="$APK_SIZE" 'BEGIN { printf "%.2f", b / 1048576 }')
-          MAX_SIZE=26214400
           echo "Signed APK: $SIGNED_APK ($APK_SIZE bytes / ${APK_MB} MB, mode=${SIGNING_MODE})"
           SHA256=$(sha256sum "$SIGNED_APK" | awk '{print $1}')
           cat > src-tauri/apk-size-ledger.json <<EOF
           {
             "apk": "$(basename "$SIGNED_APK")",
             "abi": "arm64-v8a",
+            "version": "1.0.0-rc.1",
             "signed": true,
             "signingMode": "${SIGNING_MODE}",
             "bytes": ${APK_SIZE},
             "megabytes": ${APK_MB},
-            "limitBytes": ${MAX_SIZE},
-            "withinLimit": $([ "$APK_SIZE" -le "$MAX_SIZE" ] && echo "true" || echo "false"),
+            "capPolicy": "lifted-for-builtin-litertlm-empty-app-enforced",
             "sha256": "${SHA256}",
             "commit": "${GITHUB_SHA}",
             "targetSdk": 36
           }
           EOF
           cat src-tauri/apk-size-ledger.json
-          if [ "$APK_SIZE" -gt "$MAX_SIZE" ]; then
-            echo "APK size ${APK_SIZE} exceeds 25 MB limit (${MAX_SIZE})"
+          # Verify strictly Empty App: zero bundled model weights (.litertlm, .task, .gguf, .onnx, .safetensors)
+          BUNDLED_MODELS=$(unzip -l "$SIGNED_APK" | grep -iE '\.(litertlm|task|gguf|onnx|safetensors|ckpt)$' || true)
+          if [ -n "$BUNDLED_MODELS" ]; then
+            echo "EMPTY APP VIOLATION: bundled model weights found inside APK:"
+            echo "$BUNDLED_MODELS"
             exit 1
           fi
+          echo "Empty App verified: zero bundled model weights"
           echo "apk_path=$SIGNED_APK" >> "$GITHUB_OUTPUT"
 
       - name: Verify 16 KB ELF page alignment (llvm-objdump on signed APK)

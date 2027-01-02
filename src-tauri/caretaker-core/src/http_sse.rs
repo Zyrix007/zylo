@@ -208,6 +208,9 @@ pub async fn execute_http_probe(
         _ => text,
     };
 
+    let max_preview_chars = if status < 400 { 2 * 1024 * 1024 } else { 500 };
+    let body_preview: String = preview.chars().take(max_preview_chars).collect();
+
     Ok(HttpProbeResponse {
         url: parsed.to_string(),
         status,
@@ -215,7 +218,7 @@ pub async fn execute_http_probe(
         is_loopback: loopback,
         rate_limited: status == 429,
         retry_after_ms,
-        body_preview: preview.chars().take(500).collect(),
+        body_preview,
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
 }
@@ -523,5 +526,41 @@ mod tests {
         assert_eq!(reg.active_count(), 1);
         assert!(reg.abort(&sid));
         assert_eq!(reg.active_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn probe_preserves_large_models_json_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let entries: Vec<String> = (0..120)
+            .map(|i| format!(r#"{{"id":"nvidia/model-{i:03}","object":"model"}}"#))
+            .collect();
+        let body = format!(r#"{{"object":"list","data":[{}]}}"#, entries.join(","));
+        assert!(body.len() > 4000);
+        let body_clone = body.clone();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body_clone.len(),
+                body_clone
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        });
+
+        let res = execute_http_probe(
+            HttpProbeRequest {
+                url: format!("http://{addr}/v1/models"),
+                vault_key_ref: None,
+                timeout_ms: Some(5000),
+                headers: HashMap::new(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(res.ok);
+        let parsed: serde_json::Value = serde_json::from_str(&res.body_preview).unwrap();
+        assert_eq!(parsed["data"].as_array().unwrap().len(), 120);
     }
 }

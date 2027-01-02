@@ -167,7 +167,7 @@ export function mountWorldsView(ctx: M2ViewContext): M2MountedView {
   titles.className = 'm2-topbar-titles';
   const h1 = document.createElement('h1');
   h1.className = 'm2-title';
-  h1.textContent = 'Worlds';
+  h1.textContent = ctx.label('Worlds');
   const sub = document.createElement('span');
   sub.className = 'm2-subtitle';
   sub.textContent = ctx.workbenchActive ? 'Active base map and preview branches' : 'Indexes and timelines';
@@ -430,209 +430,356 @@ export function mountWorldsView(ctx: M2ViewContext): M2MountedView {
       debounce = setTimeout(renderGrid, 120);
     });
 
-    // Stage backdrop card (M2 local darkroom picker)
-    const bgGroup = document.createElement('div');
-    bgGroup.className = 'm2-group';
-    const bgRow = document.createElement('div');
-    bgRow.className = 'm2-row';
-    const bgMeta = document.createElement('div');
-    bgMeta.className = 'm2-row-meta';
-    const bgTitle = document.createElement('span');
-    bgTitle.className = 'm2-row-title';
-    bgTitle.textContent = 'Stage backdrop';
-    const bgSub = document.createElement('span');
-    bgSub.className = 'm2-row-sub';
-    const refreshBg = (): void => {
-      const has = Boolean(getSceneBackground(ctx.session.baseMap.base_map_id));
-      bgSub.textContent = has ? 'Custom local image active (dimmed behind prose)' : 'Default ambient obsidian field';
-    };
-    refreshBg();
-    bgMeta.append(bgTitle, bgSub);
+    // Scrollable Episode Shelf strip (Resume / Revisit / Fork)
+    const shelfLabel = document.createElement('h2');
+    shelfLabel.className = 'm2-section-label';
+    shelfLabel.textContent = ctx.label('Episode shelf');
+    const shelfRow = document.createElement('div');
+    shelfRow.className = 'm2-episode-shelf';
+    shelfRow.setAttribute('aria-label', ctx.label('Episode shelf'));
 
-    const bgBtns = document.createElement('div');
-    bgBtns.className = 'm2-row-actions';
-    const pickBtn = document.createElement('button');
-    pickBtn.type = 'button';
-    pickBtn.className = 'm2-btn';
-    pickBtn.textContent = 'Choose';
-    pickBtn.addEventListener('click', () => {
-      void pickLocalImageDataUrl(960, 0.78).then((url) => {
-        if (!url) return;
-        setSceneBackground(ctx.session.baseMap.base_map_id, url);
-        ctx.updateBackdrop();
-        refreshBg();
-        renderGrid();
-        ctx.bridge.haptic('success');
-        ctx.toast('Stage backdrop updated.');
-      });
-    });
-    const clearBtn = document.createElement('button');
-    clearBtn.type = 'button';
-    clearBtn.className = 'm2-btn m2-btn-ghost';
-    clearBtn.textContent = 'Clear';
-    clearBtn.addEventListener('click', () => {
-      setSceneBackground(ctx.session.baseMap.base_map_id, null);
-      ctx.updateBackdrop();
-      refreshBg();
-      renderGrid();
-      ctx.bridge.haptic('selection');
-    });
-    bgBtns.append(pickBtn, clearBtn);
-    bgRow.append(bgMeta, bgBtns);
-    bgGroup.appendChild(bgRow);
+    const shelfItems: Array<{ title: string; meta: string; status: string; action: 'resume' | 'revisit' | 'fork' }> =
+      ctx.workbenchActive
+        ? [
+            { title: 'Meridian Relay', meta: 'Turn 14 · Preview', status: 'Active', action: 'resume' },
+            { title: 'Outer-Sector Log', meta: 'Snapshot 001', status: 'Sealed', action: 'revisit' },
+            { title: 'Silent Meridian', meta: 'Alternate path', status: 'Fork', action: 'fork' },
+          ]
+        : ctx.turns.length > 0 || ctx.session.closedEpisodes.length > 0 || ctx.session.snapshots.length > 0
+          ? [
+              {
+                title: ctx.session.baseMap.title || ctx.label('Empty world'),
+                meta: `Turn ${formatCount(ctx.session.currentTurn)}`,
+                status: 'Active',
+                action: 'resume',
+              },
+              ...ctx.session.snapshots.slice(-2).reverse().map((s) => ({
+                title: s.snapshot_id.replace(/^snap_/i, 'Checkpoint '),
+                meta: `Turn ${formatCount(s.turn)}`,
+                status: 'Sealed',
+                action: 'revisit' as const,
+              })),
+            ]
+          : [];
 
-    // Clean-room Importer (Android SAF content:// byte-copy pipe or web file picker)
-    const impLabel = document.createElement('h2');
-    impLabel.className = 'm2-section-label';
-    impLabel.textContent = 'Import world';
-    const impGroup = document.createElement('div');
-    impGroup.className = 'm2-group m2-form-pad';
-    const impNote = document.createElement('p');
-    impNote.className = 'm2-muted';
-    impNote.textContent = 'Imports SillyTavern V2/V3 PNG or JSON, Lorebooks, Perchance, or Markdown notes locally.';
-    const impRow = document.createElement('div');
-    impRow.className = 'm2-btn-row';
-    const impFileBtn = document.createElement('button');
-    impFileBtn.type = 'button';
-    impFileBtn.className = 'm2-btn m2-btn-primary';
-    impFileBtn.textContent = ctx.bridge.isNative ? 'Import files (SAF)' : 'Import file';
-    impFileBtn.addEventListener('click', () => {
-      ctx.bridge.haptic('medium');
-      if (ctx.bridge.isNative) {
-        void ctx.bridge.safPickDocuments().then(async (pick) => {
-          if (!pick || pick.files.length === 0) return;
-          const imported = await ctx.session.importFromSafPick(pick);
-          if (imported.length > 0) {
-            ctx.bridge.haptic('success');
-            ctx.fireWireBurst('worlds');
-            ctx.toast(`Imported ${imported[0]!.title} (${imported[0]!.nodeCount} nodes).`);
-            render();
+    if (shelfItems.length === 0) {
+      const emptyShelf = document.createElement('div');
+      emptyShelf.className = 'm2-group m2-form-pad m2-empty-shelf';
+      const eTitle = document.createElement('span');
+      eTitle.className = 'm2-row-title';
+      eTitle.textContent = ctx.label('Empty ledger ready');
+      const eSub = document.createElement('p');
+      eSub.className = 'm2-muted';
+      eSub.textContent = 'No episodes sealed yet. Mount the zero-token preview or import a world to populate your shelf.';
+      emptyShelf.append(eTitle, eSub);
+      shelfRow.appendChild(emptyShelf);
+    } else {
+      for (const item of shelfItems) {
+        const sc = document.createElement('div');
+        sc.className = 'm2-episode-card';
+        const st = document.createElement('span');
+        st.className = `m2-badge${item.status === 'Active' ? ' is-gold' : ''}`;
+        st.textContent = item.status;
+        const ti = document.createElement('strong');
+        ti.className = 'm2-episode-title';
+        ti.textContent = item.title;
+        const me = document.createElement('span');
+        me.className = 'm2-row-sub';
+        me.textContent = item.meta;
+        const btns = document.createElement('div');
+        btns.className = 'm2-episode-btns';
+        const b1 = document.createElement('button');
+        b1.type = 'button';
+        b1.className = 'm2-chip';
+        b1.textContent = item.action === 'resume' ? ctx.label('Resume') : item.action === 'revisit' ? ctx.label('Revisit') : ctx.label('Fork');
+        b1.addEventListener('click', () => {
+          ctx.bridge.haptic('selection');
+          if (item.action === 'resume') {
+            ctx.selectTab('stage');
+          } else if (item.action === 'revisit') {
+            ctx.selectTab('ledger');
           } else {
-            ctx.toast('No supported world format found in selected files.');
-          }
-        });
-        return;
-      }
-      const fileInput = document.createElement('input');
-      fileInput.type = 'file';
-      fileInput.accept = '.json,.png,.txt,.md,.markdown';
-      fileInput.addEventListener('change', () => {
-        const f = fileInput.files?.[0];
-        if (!f) return;
-        const isPng = f.name.toLowerCase().endsWith('.png');
-        const reader = new FileReader();
-        reader.onload = () => {
-          void (async () => {
             try {
-              const raw = typeof reader.result === 'string' ? reader.result : '';
-              const payloadData = isPng ? (raw.split(',')[1] ?? '') : raw;
-              const imported = await ctx.session.importWorldPayload({
-                fileName: f.name,
-                encoding: isPng ? 'base64' : 'utf8',
-                data: payloadData,
-              });
-              ctx.bridge.haptic('success');
-              ctx.fireWireBurst('worlds');
-              ctx.toast(`Imported ${imported.title} (${imported.nodeCount} nodes).`);
+              const nextNum = ctx.session.forks.length + 1;
+              ctx.session.createWhatIfFork(`fork_${nextNum}`);
+              ctx.toast(`Created branch ${nextNum}.`);
               render();
             } catch (err) {
               ctx.toast(err instanceof Error ? err.message : String(err));
             }
-          })();
-        };
-        if (isPng) reader.readAsDataURL(f);
-        else reader.readAsText(f);
-      });
-      fileInput.click();
-    });
-    impRow.appendChild(impFileBtn);
-
-    if (ctx.bridge.isNative) {
-      const impDirBtn = document.createElement('button');
-      impDirBtn.type = 'button';
-      impDirBtn.className = 'm2-btn';
-      impDirBtn.textContent = 'Import folder';
-      impDirBtn.addEventListener('click', () => {
-        ctx.bridge.haptic('medium');
-        void ctx.bridge.safPickFolder().then(async (pick) => {
-          if (!pick || pick.files.length === 0) return;
-          const imported = await ctx.session.importFromSafPick(pick);
-          ctx.toast(`Imported ${imported.length} world${imported.length === 1 ? '' : 's'} from folder.`);
-          render();
+          }
         });
-      });
-      impRow.appendChild(impDirBtn);
-    }
-    impGroup.append(impNote, impRow);
-
-    // Optional Live Wiki JIT Feed (late-stage binding after BaseMap exists; domain-wiki-first)
-    const wikiLabel = document.createElement('h2');
-    wikiLabel.className = 'm2-section-label';
-    wikiLabel.textContent = 'Live Wiki JIT (optional)';
-    const wikiGroup = document.createElement('div');
-    wikiGroup.className = 'm2-group m2-form-pad';
-    const binding = ctx.session.wikiBinding;
-    const wikiInfo = document.createElement('p');
-    wikiInfo.className = 'm2-muted';
-    wikiInfo.textContent = binding
-      ? `${binding.label} · ${binding.priority === 'primary' ? 'Domain wiki (primary)' : 'Wikipedia (fallback)'} · ${binding.cadence.mode.replace('_', ' ')} (every ${binding.cadence.minTurnsBetweenFetches}+ turns)`
-      : 'Bind a MediaWiki API endpoint (e.g. wiki.gg / Fandom). Wikipedia acts only as low-priority fallback.';
-
-    const wikiApiInput = document.createElement('input');
-    wikiApiInput.type = 'url';
-    wikiApiInput.className = 'm2-input';
-    wikiApiInput.placeholder = 'https://example.wiki.gg/api.php';
-    wikiApiInput.value = binding?.apiUrl ?? '';
-    wikiApiInput.setAttribute('aria-label', 'MediaWiki API URL');
-
-    const wikiQueryInput = document.createElement('input');
-    wikiQueryInput.type = 'text';
-    wikiQueryInput.className = 'm2-input';
-    wikiQueryInput.placeholder = 'Article title to fetch into Base Map';
-    wikiQueryInput.setAttribute('aria-label', 'Wiki article title');
-
-    const wikiBtns = document.createElement('div');
-    wikiBtns.className = 'm2-btn-row';
-    const bindBtn = document.createElement('button');
-    bindBtn.type = 'button';
-    bindBtn.className = 'm2-btn';
-    bindBtn.textContent = 'Bind source';
-    bindBtn.addEventListener('click', () => {
-      if (!wikiApiInput.value.trim()) return;
-      void ctx.session.bindWikiSource(wikiApiInput.value.trim()).then((next) => {
-        ctx.bridge.haptic('selection');
-        ctx.toast(`Bound ${next.label} (${next.priority}).`);
-        render();
-      }).catch((err: unknown) => {
-        ctx.toast(err instanceof Error ? err.message : String(err));
-      });
-    });
-    const fetchWikiBtn = document.createElement('button');
-    fetchWikiBtn.type = 'button';
-    fetchWikiBtn.className = 'm2-btn m2-btn-primary';
-    fetchWikiBtn.textContent = 'Fetch and append';
-    fetchWikiBtn.addEventListener('click', () => {
-      const apiUrl = wikiApiInput.value.trim() || ctx.session.wikiBinding?.apiUrl || '';
-      const q = wikiQueryInput.value.trim();
-      if (!apiUrl || !q) {
-        ctx.toast('Enter both a MediaWiki API URL and an article title.');
-        return;
+        btns.appendChild(b1);
+        sc.append(st, ti, me, btns);
+        shelfRow.appendChild(sc);
       }
-      ctx.bridge.haptic('medium');
-      void ctx.bridge.wikiFetchExtract(apiUrl, q).then(async (res) => {
-        const count = await ctx.session.ingestWikiExtract(res);
-        ctx.bridge.haptic('success');
-        ctx.toast(`Appended "${res.title}" (${count} base nodes).`);
-        render();
-      }).catch((err: unknown) => {
-        ctx.toast(err instanceof Error ? err.message : String(err));
+    }
+
+    // Native <dialog> bottom-sheet helper (`closedby="any"` + fallback backdrop click)
+    const openBottomSheet = (sheetTitle: string, buildBody: (body: HTMLElement, close: () => void) => void): void => {
+      const dlg = document.createElement('dialog');
+      dlg.className = 'm2-sheet';
+      dlg.setAttribute('aria-label', sheetTitle);
+      dlg.setAttribute('closedby', 'any');
+
+      const handle = document.createElement('div');
+      handle.className = 'm2-sheet-handle';
+      handle.setAttribute('aria-hidden', 'true');
+
+      const head = document.createElement('div');
+      head.className = 'm2-sheet-head';
+      const titleEl = document.createElement('h3');
+      titleEl.className = 'm2-sheet-title';
+      titleEl.textContent = sheetTitle;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'm2-btn m2-btn-ghost';
+      closeBtn.textContent = 'Close';
+      head.append(titleEl, closeBtn);
+
+      const body = document.createElement('div');
+      body.className = 'm2-sheet-body';
+
+      const close = (): void => {
+        if (typeof dlg.close === 'function' && dlg.open) dlg.close();
+        dlg.remove();
+      };
+      closeBtn.addEventListener('click', close);
+      dlg.addEventListener('cancel', (ev) => {
+        ev.preventDefault();
+        close();
+      });
+      dlg.addEventListener('click', (ev) => {
+        if (ev.target === dlg) close();
+      });
+
+      buildBody(body, close);
+      dlg.append(handle, head, body);
+      root.appendChild(dlg);
+      if (typeof dlg.showModal === 'function') {
+        dlg.showModal();
+      } else {
+        dlg.setAttribute('open', '');
+      }
+    };
+
+    // Compact 3-button strip triggering bottom sheets (declutters gallery scroll)
+    const toolsStrip = document.createElement('div');
+    toolsStrip.className = 'm2-sheet-triggers';
+
+    const bgTrigger = document.createElement('button');
+    bgTrigger.type = 'button';
+    bgTrigger.className = 'm2-btn';
+    bgTrigger.textContent = ctx.label('Stage backdrop');
+    bgTrigger.addEventListener('click', () => {
+      ctx.bridge.haptic('selection');
+      openBottomSheet(ctx.label('Stage backdrop'), (body, close) => {
+        const subLine = document.createElement('p');
+        subLine.className = 'm2-muted';
+        const refreshBg = (): void => {
+          const has = Boolean(getSceneBackground(ctx.session.baseMap.base_map_id));
+          subLine.textContent = has
+            ? 'Custom local image active behind Stage prose.'
+            : 'Default ambient obsidian field active.';
+        };
+        refreshBg();
+        const row = document.createElement('div');
+        row.className = 'm2-btn-row';
+        const pickBtn = document.createElement('button');
+        pickBtn.type = 'button';
+        pickBtn.className = 'm2-btn m2-btn-primary';
+        pickBtn.textContent = ctx.label('Choose');
+        pickBtn.addEventListener('click', () => {
+          void pickLocalImageDataUrl(960, 0.78).then((url) => {
+            if (!url) return;
+            setSceneBackground(ctx.session.baseMap.base_map_id, url);
+            ctx.updateBackdrop();
+            refreshBg();
+            renderGrid();
+            ctx.bridge.haptic('success');
+            ctx.toast('Stage backdrop updated.');
+            close();
+          });
+        });
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'm2-btn m2-btn-ghost';
+        clearBtn.textContent = ctx.label('Clear');
+        clearBtn.addEventListener('click', () => {
+          setSceneBackground(ctx.session.baseMap.base_map_id, null);
+          ctx.updateBackdrop();
+          refreshBg();
+          renderGrid();
+          ctx.bridge.haptic('selection');
+          ctx.toast('Backdrop cleared.');
+        });
+        row.append(pickBtn, clearBtn);
+        body.append(subLine, row);
       });
     });
-    wikiBtns.append(bindBtn, fetchWikiBtn);
-    wikiGroup.append(wikiInfo, wikiApiInput, wikiQueryInput, wikiBtns);
+
+    const impTrigger = document.createElement('button');
+    impTrigger.type = 'button';
+    impTrigger.className = 'm2-btn';
+    impTrigger.textContent = ctx.label('Import world');
+    impTrigger.addEventListener('click', () => {
+      ctx.bridge.haptic('selection');
+      openBottomSheet(ctx.label('Import world'), (body, close) => {
+        const impNote = document.createElement('p');
+        impNote.className = 'm2-muted';
+        impNote.textContent = 'Imports SillyTavern V2/V3 PNG or JSON, Lorebooks, Perchance, or Markdown notes locally.';
+        const impRow = document.createElement('div');
+        impRow.className = 'm2-btn-row';
+        const impFileBtn = document.createElement('button');
+        impFileBtn.type = 'button';
+        impFileBtn.className = 'm2-btn m2-btn-primary';
+        impFileBtn.textContent = ctx.bridge.isNative ? 'Import files (SAF)' : 'Import file';
+        impFileBtn.addEventListener('click', () => {
+          ctx.bridge.haptic('medium');
+          if (ctx.bridge.isNative) {
+            void ctx.bridge.safPickDocuments().then(async (pick) => {
+              if (!pick || pick.files.length === 0) return;
+              const imported = await ctx.session.importFromSafPick(pick);
+              if (imported.length > 0) {
+                ctx.bridge.haptic('success');
+                ctx.fireWireBurst('worlds');
+                ctx.toast(`Imported ${imported[0]!.title} (${imported[0]!.nodeCount} nodes).`);
+                close();
+                render();
+              } else {
+                ctx.toast('No supported world format found in selected files.');
+              }
+            });
+            return;
+          }
+          const fileInput = document.createElement('input');
+          fileInput.type = 'file';
+          fileInput.accept = '.json,.png,.txt,.md,.markdown';
+          fileInput.addEventListener('change', () => {
+            const f = fileInput.files?.[0];
+            if (!f) return;
+            const isPng = f.name.toLowerCase().endsWith('.png');
+            const reader = new FileReader();
+            reader.onload = () => {
+              void (async () => {
+                try {
+                  const raw = typeof reader.result === 'string' ? reader.result : '';
+                  const payloadData = isPng ? (raw.split(',')[1] ?? '') : raw;
+                  const imported = await ctx.session.importWorldPayload({
+                    fileName: f.name,
+                    encoding: isPng ? 'base64' : 'utf8',
+                    data: payloadData,
+                  });
+                  ctx.bridge.haptic('success');
+                  ctx.fireWireBurst('worlds');
+                  ctx.toast(`Imported ${imported.title} (${imported.nodeCount} nodes).`);
+                  close();
+                  render();
+                } catch (err) {
+                  ctx.toast(err instanceof Error ? err.message : String(err));
+                }
+              })();
+            };
+            if (isPng) reader.readAsDataURL(f);
+            else reader.readAsText(f);
+          });
+          fileInput.click();
+        });
+        impRow.appendChild(impFileBtn);
+
+        if (ctx.bridge.isNative) {
+          const impDirBtn = document.createElement('button');
+          impDirBtn.type = 'button';
+          impDirBtn.className = 'm2-btn';
+          impDirBtn.textContent = 'Import folder';
+          impDirBtn.addEventListener('click', () => {
+            ctx.bridge.haptic('medium');
+            void ctx.bridge.safPickFolder().then(async (pick) => {
+              if (!pick || pick.files.length === 0) return;
+              const imported = await ctx.session.importFromSafPick(pick);
+              ctx.toast(`Imported ${imported.length} world${imported.length === 1 ? '' : 's'} from folder.`);
+              close();
+              render();
+            });
+          });
+          impRow.appendChild(impDirBtn);
+        }
+        body.append(impNote, impRow);
+      });
+    });
+
+    const wikiTrigger = document.createElement('button');
+    wikiTrigger.type = 'button';
+    wikiTrigger.className = 'm2-btn';
+    wikiTrigger.textContent = ctx.label('Live Wiki JIT');
+    wikiTrigger.addEventListener('click', () => {
+      ctx.bridge.haptic('selection');
+      openBottomSheet(ctx.label('Live Wiki JIT'), (body, close) => {
+        const binding = ctx.session.wikiBinding;
+        const wikiInfo = document.createElement('p');
+        wikiInfo.className = 'm2-muted';
+        wikiInfo.textContent = binding
+          ? `${binding.label} · ${binding.priority === 'primary' ? 'Domain wiki (primary)' : 'Wikipedia (fallback)'} · ${binding.cadence.mode.replace('_', ' ')}`
+          : 'Bind a MediaWiki API endpoint (wiki.gg or Fandom). Wikipedia acts only as fallback.';
+        const wikiApiInput = document.createElement('input');
+        wikiApiInput.type = 'url';
+        wikiApiInput.className = 'm2-input';
+        wikiApiInput.placeholder = 'https://example.wiki.gg/api.php';
+        wikiApiInput.value = binding?.apiUrl ?? '';
+        wikiApiInput.setAttribute('aria-label', 'MediaWiki API URL');
+        const wikiQueryInput = document.createElement('input');
+        wikiQueryInput.type = 'text';
+        wikiQueryInput.className = 'm2-input';
+        wikiQueryInput.placeholder = 'Article title to fetch into Base Map';
+        wikiQueryInput.setAttribute('aria-label', 'Wiki article title');
+        const wikiBtns = document.createElement('div');
+        wikiBtns.className = 'm2-btn-row';
+        const bindBtn = document.createElement('button');
+        bindBtn.type = 'button';
+        bindBtn.className = 'm2-btn';
+        bindBtn.textContent = 'Bind source';
+        bindBtn.addEventListener('click', () => {
+          if (!wikiApiInput.value.trim()) return;
+          void ctx.session.bindWikiSource(wikiApiInput.value.trim()).then((next) => {
+            ctx.bridge.haptic('selection');
+            ctx.toast(`Bound ${next.label} (${next.priority}).`);
+            close();
+            render();
+          }).catch((err: unknown) => {
+            ctx.toast(err instanceof Error ? err.message : String(err));
+          });
+        });
+        const fetchWikiBtn = document.createElement('button');
+        fetchWikiBtn.type = 'button';
+        fetchWikiBtn.className = 'm2-btn m2-btn-primary';
+        fetchWikiBtn.textContent = 'Fetch and append';
+        fetchWikiBtn.addEventListener('click', () => {
+          const apiUrl = wikiApiInput.value.trim() || ctx.session.wikiBinding?.apiUrl || '';
+          const q = wikiQueryInput.value.trim();
+          if (!apiUrl || !q) {
+            ctx.toast('Enter both a MediaWiki API URL and an article title.');
+            return;
+          }
+          ctx.bridge.haptic('medium');
+          void ctx.bridge.wikiFetchExtract(apiUrl, q).then(async (res) => {
+            const count = await ctx.session.ingestWikiExtract(res);
+            ctx.bridge.haptic('success');
+            ctx.toast(`Appended "${res.title}" (${count} base nodes).`);
+            close();
+            render();
+          }).catch((err: unknown) => {
+            ctx.toast(err instanceof Error ? err.message : String(err));
+          });
+        });
+        wikiBtns.append(bindBtn, fetchWikiBtn);
+        body.append(wikiInfo, wikiApiInput, wikiQueryInput, wikiBtns);
+      });
+    });
+
+    toolsStrip.append(bgTrigger, impTrigger, wikiTrigger);
 
     renderGrid();
-    inner.append(searchWrap, filters, stage, bgGroup, impLabel, impGroup, wikiLabel, wikiGroup);
+    inner.append(searchWrap, filters, toolsStrip, shelfLabel, shelfRow, stage);
   };
 
   const renderStateTab = (): void => {
@@ -818,7 +965,7 @@ export function mountWorldsView(ctx: M2ViewContext): M2MountedView {
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', String(tab === id));
       btn.dataset['active'] = String(tab === id);
-      btn.textContent = label;
+      btn.textContent = ctx.label(label);
       btn.addEventListener('click', () => {
         if (tab === id) return;
         tab = id;

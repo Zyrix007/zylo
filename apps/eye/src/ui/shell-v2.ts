@@ -23,8 +23,9 @@ import { createNativeBridge, type NativeBridge } from '../native/bridge.js';
 import { bindNativeInsetsAndLifecycle } from '../native/insets.js';
 import { createHubPulseOverlay } from './hub-pulse.js';
 import { mountVoidNodeLayer, type VoidNodeLayerController } from './hub.js';
-import { lexiconLabel } from './lexicon.js';
+import { lexiconLabel, mapErrorForVoice } from './lexicon.js';
 import { getSceneBackground } from './media-slots.js';
+import { LIFECYCLE_COPY } from './observer-copy-b.js';
 import { mountOnboardingView } from './onboarding.js';
 import { applyBlueNoiseDither, scoreFuzzy } from './text-format.js';
 import { createToastController } from './toast.js';
@@ -36,6 +37,8 @@ import { mountPacksView } from './views/packs.js';
 import { mountSettingsView } from './views/settings.js';
 import { mountStageView } from './views/stage.js';
 import { mountSyncView } from './views/sync.js';
+import { mountTerminalView } from './views/terminal.js';
+import { mountWorkshopView } from './views/workshop.js';
 import { mountWorldsView } from './views/worlds.js';
 import type { M2MountedView, M2Prefs, M2RouteId, M2StageTurn, M2TabId, M2ViewContext } from './views/types.js';
 import { pluralize } from './views/types.js';
@@ -233,73 +236,24 @@ interface DarkroomWakeController {
 }
 
 /**
- * Elevated time-based cold-boot optical wake choreography:
- * 0–180ms:  Dual gold + cyan horizontal ignition seam charges from center iris pin.
- * 160–860ms: Almond eyelid parts cleanly on optical ease-out while a calibrated iris ring expands.
- * ~290ms:   Fires `onPeak()` so WebGL2 synaptic wave + dual gold/cyan wire burst sweep in sync.
+ * GPU-composited cold-boot optical wake choreography (zero per-frame SVG path mutations):
+ * 0–160ms:  Dual gold + cyan horizontal ignition seam scales outward from center iris pin.
+ * 130–590ms: Top & bottom obsidian shutter panels part cleanly via `translate3d` while iris expands.
+ * ~210ms:   Fires `onPeak()` so WebGL2 synaptic wave + dual gold/cyan wire burst sweep in sync.
  * Tap/key skips immediately; reduced motion opens statically without flash.
  */
 function createDarkroomAperture(host: HTMLElement): DarkroomWakeController {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 1000 1000');
-  svg.setAttribute('preserveAspectRatio', 'none');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.classList.add('m2-aperture-svg');
+  const topShutter = document.createElement('div');
+  topShutter.className = 'm2-shutter-top';
+  topShutter.setAttribute('aria-hidden', 'true');
 
-  const defs = document.createElementNS(SVG_NS, 'defs');
-  const seamGrad = document.createElementNS(SVG_NS, 'linearGradient');
-  seamGrad.setAttribute('id', 'm2-wake-seam-grad');
-  seamGrad.setAttribute('x1', '0%');
-  seamGrad.setAttribute('x2', '100%');
-  for (const [off, col, op] of [
-    ['0%', '#3ae6ff', '0'],
-    ['22%', '#3ae6ff', '0.9'],
-    ['50%', '#f6d18a', '1'],
-    ['78%', '#e5a94c', '0.9'],
-    ['100%', '#e5a94c', '0'],
-  ] as const) {
-    const s = document.createElementNS(SVG_NS, 'stop');
-    s.setAttribute('offset', off);
-    s.setAttribute('stop-color', col);
-    s.setAttribute('stop-opacity', op);
-    seamGrad.appendChild(s);
-  }
-  defs.appendChild(seamGrad);
-  svg.appendChild(defs);
+  const botShutter = document.createElement('div');
+  botShutter.className = 'm2-shutter-bot';
+  botShutter.setAttribute('aria-hidden', 'true');
 
-  const maskPath = document.createElementNS(SVG_NS, 'path');
-  maskPath.setAttribute('fill', '#060709');
-  maskPath.setAttribute('fill-rule', 'evenodd');
-
-  const rimPath = document.createElementNS(SVG_NS, 'path');
-  rimPath.setAttribute('fill', 'none');
-  rimPath.setAttribute('stroke', 'rgba(242, 239, 233, 0.34)');
-  rimPath.setAttribute('stroke-width', '1.35');
-  rimPath.setAttribute('vector-effect', 'non-scaling-stroke');
-
-  const rimCyanPath = document.createElementNS(SVG_NS, 'path');
-  rimCyanPath.setAttribute('fill', 'none');
-  rimCyanPath.setAttribute('stroke', 'rgba(58, 230, 255, 0.42)');
-  rimCyanPath.setAttribute('stroke-width', '1.0');
-  rimCyanPath.setAttribute('vector-effect', 'non-scaling-stroke');
-
-  const seamGlow = document.createElementNS(SVG_NS, 'line');
-  seamGlow.setAttribute('y1', '500');
-  seamGlow.setAttribute('y2', '500');
-  seamGlow.setAttribute('stroke', 'url(#m2-wake-seam-grad)');
-  seamGlow.setAttribute('stroke-width', '7');
-  seamGlow.setAttribute('stroke-linecap', 'round');
-  seamGlow.setAttribute('vector-effect', 'non-scaling-stroke');
-
-  const seamLine = document.createElementNS(SVG_NS, 'line');
-  seamLine.setAttribute('y1', '500');
-  seamLine.setAttribute('y2', '500');
-  seamLine.setAttribute('stroke', '#f8f5ef');
-  seamLine.setAttribute('stroke-width', '1.45');
-  seamLine.setAttribute('stroke-linecap', 'round');
-  seamLine.setAttribute('vector-effect', 'non-scaling-stroke');
-
-  svg.append(maskPath, rimCyanPath, rimPath, seamGlow, seamLine);
+  const seamEl = document.createElement('div');
+  seamEl.className = 'm2-wake-seam';
+  seamEl.setAttribute('aria-hidden', 'true');
 
   // Aspect-safe centered optical iris overlay (non-stretched circles on phone & desktop)
   const irisEl = document.createElement('div');
@@ -318,7 +272,7 @@ function createDarkroomAperture(host: HTMLElement): DarkroomWakeController {
     '</svg>';
 
   const wakePinEl = irisEl.querySelector<SVGCircleElement>('.m2-wake-pin');
-  host.append(svg, irisEl);
+  host.append(topShutter, botShutter, seamEl, irisEl);
 
   let rafId: number | null = null;
   let running = false;
@@ -328,37 +282,15 @@ function createDarkroomAperture(host: HTMLElement): DarkroomWakeController {
   const applyFrame = (open: number, seamReach: number): void => {
     const o = Math.max(0, Math.min(1, open));
     const s = Math.max(0, Math.min(1, seamReach));
-    const openHalf = o * 1450;
-    const topY = 500 - openHalf;
-    const botY = 500 + openHalf;
-    maskPath.setAttribute(
-      'd',
-      `M-120 -120 H1120 V1120 H-120 Z M-80 500 Q500 ${topY.toFixed(1)} 1080 500 Q500 ${botY.toFixed(1)} -80 500 Z`,
-    );
+    const shiftPct = (o * 104).toFixed(2);
+    topShutter.style.transform = `translate3d(0, -${shiftPct}%, 0)`;
+    botShutter.style.transform = `translate3d(0, ${shiftPct}%, 0)`;
 
-    const rimHalf = 10 + o * 430;
-    rimPath.setAttribute(
-      'd',
-      `M-20 500 Q500 ${(500 - rimHalf).toFixed(1)} 1020 500 Q500 ${(500 + rimHalf).toFixed(1)} -20 500 Z`,
-    );
-    rimCyanPath.setAttribute(
-      'd',
-      `M-20 500 Q500 ${(500 - rimHalf * 1.07).toFixed(1)} 1020 500 Q500 ${(500 + rimHalf * 1.07).toFixed(1)} -20 500 Z`,
-    );
-    const rimOp = o >= 0.96 ? 0 : Math.max(0, (1 - o * 0.95) * 0.65);
-    rimPath.setAttribute('stroke-opacity', rimOp.toFixed(3));
-    rimCyanPath.setAttribute('stroke-opacity', (rimOp * 0.85).toFixed(3));
-
-    const span = 460 * s;
-    seamLine.setAttribute('x1', (500 - span).toFixed(1));
-    seamLine.setAttribute('x2', (500 + span).toFixed(1));
-    seamGlow.setAttribute('x1', (500 - span * 1.06).toFixed(1));
-    seamGlow.setAttribute('x2', (500 + span * 1.06).toFixed(1));
-    const seamOp = Math.max(0, 1 - o * 2.2) * Math.min(1, s * 1.5);
-    seamLine.setAttribute('opacity', seamOp.toFixed(3));
-    seamGlow.setAttribute('opacity', (seamOp * 0.85).toFixed(3));
+    const seamOp = Math.max(0, 1 - o * 2.2) * Math.min(1, s * 1.4);
+    seamEl.style.opacity = seamOp.toFixed(3);
+    seamEl.style.transform = `translate3d(0, -50%, 0) scaleX(${(0.06 + s * 0.94).toFixed(3)})`;
     if (wakePinEl) {
-      wakePinEl.setAttribute('opacity', Math.max(0, 1 - o * 2.8).toFixed(3));
+      wakePinEl.style.opacity = Math.max(0, 1 - o * 2.8).toFixed(3);
     }
 
     host.style.opacity = o >= 0.992 ? '0' : '1';
@@ -413,7 +345,7 @@ function createDarkroomAperture(host: HTMLElement): DarkroomWakeController {
 
       let lastNow: number | null = null;
       let elapsed = 0;
-      const totalMs = 960;
+      const totalMs = 600;
       const tick = (now: number): void => {
         if (!running) return;
         if (lastNow === null) {
@@ -424,23 +356,20 @@ function createDarkroomAperture(host: HTMLElement): DarkroomWakeController {
           lastNow = now;
         }
 
-        // 0–220ms: charge dual gold + cyan seam outward from center iris pin
-        const seamT = Math.min(1, elapsed / 220);
+        const seamT = Math.min(1, elapsed / 160);
         const seamEased = 1 - Math.pow(1 - seamT, 3);
 
-        // 160–920ms: smooth optical eyelid parting
-        const openRaw = Math.max(0, Math.min(1, (elapsed - 160) / 760));
-        const openEased = 1 - Math.pow(1 - openRaw, 3.4);
+        const openRaw = Math.max(0, Math.min(1, (elapsed - 120) / 470));
+        const openEased = 1 - Math.pow(1 - openRaw, 3.2);
 
         applyFrame(openEased, seamEased);
 
-        // Scale/rotate iris calibration reticle directly from real-time progress
-        const irisScale = 0.56 + openEased * 2.15;
-        const irisOp = elapsed < 260 ? Math.min(1, elapsed / 120) : Math.max(0, 1 - (elapsed - 260) / 500);
+        const irisScale = 0.62 + openEased * 1.85;
+        const irisOp = elapsed < 190 ? Math.min(1, elapsed / 95) : Math.max(0, 1 - (elapsed - 190) / 360);
         irisEl.style.opacity = irisOp.toFixed(3);
         irisEl.style.transform = `translate3d(-50%, -50%, 0) scale(${irisScale.toFixed(3)}) rotate(${(elapsed * 0.06).toFixed(1)}deg)`;
 
-        if (!peakFired && elapsed >= 270 && activePeakCb) {
+        if (!peakFired && elapsed >= 210 && activePeakCb) {
           peakFired = true;
           const cb = activePeakCb;
           activePeakCb = null;
@@ -461,7 +390,9 @@ function createDarkroomAperture(host: HTMLElement): DarkroomWakeController {
     dispose(): void {
       stop();
       host.removeEventListener('pointerdown', onSkipPointer);
-      svg.remove();
+      topShutter.remove();
+      botShutter.remove();
+      seamEl.remove();
       irisEl.remove();
     },
   };
@@ -642,7 +573,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     grainVeil,
     onboardingHost,
   );
-  applyBlueNoiseDither(rootEl);
+  void applyBlueNoiseDither(rootEl);
 
   const toastCtrl = createToastController(toastHost);
   const apertureCtrl = createDarkroomAperture(apertureLayer);
@@ -656,12 +587,15 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   let blackoutActive = false;
   let installedPackCount = 0;
   let syncSummary = 'Local';
+  let loadedLiteRtModelName: string | null = null;
+  let exitDialogEl: HTMLDialogElement | null = null;
   const turns: M2StageTurn[] = [];
   const stack: M2RouteId[] = ['hub'];
   let activeView: M2MountedView | null = null;
   let paletteOpen = false;
   let pendingRoute = false;
   let portalTimer: ReturnType<typeof setTimeout> | null = null;
+  let staggerTimer: ReturnType<typeof setTimeout> | null = null;
   let bootOpened = false;
 
   const isTab = (r: M2RouteId): r is M2TabId =>
@@ -672,6 +606,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     if (r === 'hub') return null;
     if (isTab(r)) return r;
     if (r === 'cast') return 'ledger';
+    if (r === 'terminal') return 'stage';
     return 'settings';
   };
 
@@ -740,6 +675,31 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
 
   const label = (plain: string): string => lexiconLabel(plain, prefs.observerLexicon);
 
+  const getActiveModelLabel = (): string => {
+    if (session?.useBuiltInLiteRt && loadedLiteRtModelName) {
+      return `${loadedLiteRtModelName} (local)`;
+    }
+    if (session?.selectedModelId?.trim()) {
+      return session.selectedModelId.trim();
+    }
+    if (session?.lastProbe?.status === 'hired' && session.lastProbe.models[0]) {
+      return session.lastProbe.models[0];
+    }
+    if (loadedLiteRtModelName && session?.useBuiltInLiteRt) {
+      return `${loadedLiteRtModelName} (local)`;
+    }
+    return label('No model probed');
+  };
+
+  const refreshLiteRtStatus = (): void => {
+    void bridge.litertStatus().then((st) => {
+      loadedLiteRtModelName = st.loaded ? (st.modelName ?? st.modelPath ?? 'Local model') : null;
+      syncHubReadouts();
+    }).catch(() => {
+      loadedLiteRtModelName = null;
+    });
+  };
+
   let disposeOnboarding: (() => void) | null = null;
   const openOnboarding = (): void => {
     disposeOnboarding?.();
@@ -747,37 +707,58 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     onboardingHost.hidden = false;
     rootEl.dataset['onboarding'] = 'true';
     bgCtrl?.setApertureTarget(0.32);
-    disposeOnboarding = mountOnboardingView(onboardingHost, session?.pureHarness ?? true, {
-      onComplete(result) {
-        prefs.onboardingDone = true;
-        prefs.onboardingTrack = result.track;
-        savePrefs();
-        if (session) session.pureHarness = result.pureHarness;
-        delete rootEl.dataset['onboarding'];
-        onboardingHost.hidden = true;
-        onboardingHost.innerHTML = '';
-        disposeOnboarding = null;
-        bridge.haptic('success');
-        if (!bootOpened) {
-          runColdBootWake();
-        } else {
-          bgCtrl?.setApertureTarget(1);
-          fireWireBurst('hub');
-        }
+    disposeOnboarding = mountOnboardingView(
+      onboardingHost,
+      session?.pureHarness ?? true,
+      {
+        onToneChange(observerLexicon) {
+          prefs.observerLexicon = observerLexicon;
+          savePrefs();
+          syncPrefsToDom();
+          syncNavUi();
+        },
+        onComplete(result) {
+          prefs.onboardingDone = true;
+          prefs.onboardingTrack = result.track;
+          prefs.observerLexicon = result.observerLexicon;
+          savePrefs();
+          if (session) session.pureHarness = result.pureHarness;
+          delete rootEl.dataset['onboarding'];
+          onboardingHost.hidden = true;
+          onboardingHost.innerHTML = '';
+          disposeOnboarding = null;
+          syncPrefsToDom();
+          syncNavUi();
+          bridge.haptic('success');
+          if (!bootOpened) {
+            runColdBootWake();
+          } else {
+            bgCtrl?.setApertureTarget(1);
+            fireWireBurst('hub');
+          }
+          if (result.launchTarget === 'terminal' || result.launchTarget === 'workshop') {
+            stack.length = 0;
+            stack.push('hub', result.launchTarget);
+            mountRoute('push');
+          }
+        },
+        onHighlightNode(nodeId) {
+          bgCtrl?.setHoveredNode(nodeId);
+          hubPulse.setActiveNode(nodeId);
+        },
+        onPreviewAperture(openAmount) {
+          bgCtrl?.setApertureTarget(Math.max(0.28, Math.min(1, 0.28 + openAmount * 0.72)));
+        },
       },
-      onHighlightNode(nodeId) {
-        bgCtrl?.setHoveredNode(nodeId);
-        hubPulse.setActiveNode(nodeId);
-      },
-      onPreviewAperture(openAmount) {
-        bgCtrl?.setApertureTarget(Math.max(0.28, Math.min(1, 0.28 + openAmount * 0.72)));
-      },
-    });
+      prefs.observerLexicon,
+    );
   };
 
   const syncHubReadouts = (): void => {
     if (!session) return;
-    const isConnected = session.lastProbe?.status === 'hired';
+    const isLiteRtReady = Boolean(session.useBuiltInLiteRt && loadedLiteRtModelName);
+    const isConnected = isLiteRtReady || session.lastProbe?.status === 'hired';
+    const activeModel = getActiveModelLabel();
     const worldCount = 1 + session.forks.length;
     const charCount = session.characterRegistry.characters.length;
     const snapCount = session.snapshots.length;
@@ -786,7 +767,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
       hub: turns.length > 0 ? `Turn ${session.currentTurn} · Resume` : workbenchActive ? 'Preview ready' : label('Empty ledger ready'),
       worlds: workbenchActive ? session.baseMap.title || 'Meridian Relay' : pluralize(worldCount, 'index', 'indexes'),
       characters: pluralize(charCount, 'profile'),
-      bridge: isConnected ? (session.lastProbe?.models[0] ?? 'Connected') : 'Unprobed',
+      bridge: isConnected ? activeModel : label('No model probed'),
       replay: pluralize(snapCount, 'snapshot'),
       settings: `${syncSummary} · ${installedPackCount === 0 ? '0 packs' : pluralize(installedPackCount, 'pack')}`,
     };
@@ -810,8 +791,8 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     hubStatus.textContent = workbenchActive
       ? `${session.baseMap.title} · Preview (0 tokens)`
       : isConnected
-        ? `${session.lastProbe?.models[0] ?? 'Model'} ready`
-        : 'Local ledger ready';
+        ? `${activeModel} ready`
+        : label('Local workspace');
   };
 
   let bgCtrl: EyeFallbackController | null = null;
@@ -1001,6 +982,84 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     });
   };
 
+  const openExitRitual = (): void => {
+    exitDialogEl?.remove();
+    try {
+      session?.saveSnapshot();
+    } catch {
+      // Keep exit ritual available even on empty ledger.
+    }
+    const dlg = document.createElement('dialog');
+    dlg.className = 'm2-sheet m2-exit-dialog';
+    dlg.setAttribute('closedby', 'any');
+    dlg.setAttribute('aria-label', label('Save & Exit'));
+    dlg.addEventListener('click', (ev) => {
+      if (ev.target === dlg) dlg.close();
+    });
+    dlg.addEventListener('close', () => {
+      dlg.remove();
+      if (exitDialogEl === dlg) exitDialogEl = null;
+    });
+
+    const handle = document.createElement('div');
+    handle.className = 'm2-sheet-handle';
+    handle.setAttribute('aria-hidden', 'true');
+
+    const eyesWrap = document.createElement('div');
+    eyesWrap.className = 'm2-exit-eyes';
+    eyesWrap.setAttribute('aria-hidden', 'true');
+    eyesWrap.innerHTML =
+      '<svg viewBox="0 0 120 44" width="120" height="44" fill="none">' +
+      '<path d="M6 22 Q30 7 54 22 Q30 37 6 22 Z" stroke="#f2efe9" stroke-width="1.4" stroke-linejoin="round"/>' +
+      '<circle cx="30" cy="22" r="5" fill="#e5a94c"/>' +
+      '<circle cx="30" cy="22" r="8.2" stroke="rgba(229,169,76,0.45)" stroke-width="1"/>' +
+      '<path d="M66 22 Q90 7 114 22 Q90 37 66 22 Z" stroke="#f2efe9" stroke-width="1.4" stroke-linejoin="round"/>' +
+      '<circle cx="90" cy="22" r="5" fill="#3ae6ff"/>' +
+      '<circle cx="90" cy="22" r="8.2" stroke="rgba(58,230,255,0.45)" stroke-width="1"/>' +
+      '</svg>';
+
+    const titleEl = document.createElement('h2');
+    titleEl.className = 'm2-sheet-title';
+    titleEl.textContent = label('Save & Exit');
+
+    const line1 = document.createElement('p');
+    line1.className = 'm2-exit-line';
+    line1.textContent = LIFECYCLE_COPY.save_exit_line_1;
+    const line2 = document.createElement('p');
+    line2.className = 'm2-muted';
+    line2.textContent = LIFECYCLE_COPY.save_exit_line_2;
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'm2-btn-row';
+    const stayBtn = document.createElement('button');
+    stayBtn.type = 'button';
+    stayBtn.className = 'm2-btn';
+    stayBtn.textContent = 'Stay';
+    stayBtn.addEventListener('click', () => dlg.close());
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'm2-btn m2-btn-primary';
+    closeBtn.textContent = 'Close app';
+    closeBtn.addEventListener('click', () => {
+      dlg.close();
+      if (bridge.isNative) {
+        void bridge.signalExitAllowed();
+      } else {
+        toastCtrl.show('Checkpoint saved locally.', {
+          reducedMotion: prefs.reducedMotion,
+          liveFallbackEl: liveFallback,
+        });
+      }
+    });
+    btnRow.append(stayBtn, closeBtn);
+    dlg.append(handle, eyesWrap, titleEl, line1, line2, btnRow);
+    rootEl.appendChild(dlg);
+    exitDialogEl = dlg;
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+  };
+
   const mountRoute = (direction: 'push' | 'pop' | 'tab'): void => {
     if (!session) {
       pendingRoute = true;
@@ -1027,6 +1086,8 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
       workbenchActive,
       label,
       openOnboarding,
+      openExitRitual,
+      getActiveModelLabel,
       recenterMotion: () => recenterAll(),
       setPrefs(patch) {
         Object.assign(prefs, patch);
@@ -1102,22 +1163,20 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
           kind: 'input',
         });
         fireWireBurst('hub');
-        if (!session.lastProbe || session.lastProbe.status !== 'hired') {
+
+        const useLiteRt = session.useBuiltInLiteRt && bridge.isNative;
+        if (!useLiteRt && (!session.lastProbe || session.lastProbe.status !== 'hired')) {
           turns.push({
             id: `sys_${Date.now()}`,
-            meta: 'Unprobed endpoint',
-            speaker: 'Ledger',
-            body: 'No verified model endpoint connected. Open Settings → Models and seals to probe a runtime.',
+            meta: label('No model probed'),
+            speaker: label('Ledger'),
+            body: `No verified model endpoint connected. Open ${label('Settings')} → ${label('Models and seals')} to load an on-device file or probe an endpoint.`,
             kind: 'system',
           });
           mountRoute('tab');
           return;
         }
-        const model = session.lastProbe.models[0] ?? 'local';
-        const url =
-          session.lastProbe.runtime === 'ollama'
-            ? `${session.lastProbe.base_url}/api/chat`
-            : `${session.lastProbe.base_url}/chat/completions`;
+
         streaming = true;
         updateBackdrop();
         bgCtrl?.setStreamState({ loading: true, errorMode: false });
@@ -1125,52 +1184,80 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
         if (prefs.keepScreenOn) void bridge.setKeepScreenOn(true);
         mountRoute('tab');
         let acc = '';
+
+        const handleState = (ev: { phase: string; detail?: string }): void => {
+          const waiting = ev.phase === 'connecting' || ev.phase === 'prefill';
+          setBlackout(waiting, waiting);
+          bgCtrl?.setStreamState({
+            loading: waiting,
+            thinking: ev.phase === 'thinking',
+            errorMode: ev.phase === 'error',
+          });
+          activeView?.updateStream?.(ev.phase, acc, ev.detail ?? ev.phase);
+        };
+        const handleDelta = (delta: string): void => {
+          if (blackoutActive) setBlackout(false);
+          acc += delta;
+          activeView?.updateStream?.('streaming', acc, 'Streaming');
+        };
+        const handleDone = (res: { ok: boolean; text: string; error_code?: string | null; error_message?: string | null }): void => {
+          streaming = false;
+          setBlackout(false);
+          bgCtrl?.setStreamState({ loading: false, thinking: false, errorMode: !res.ok });
+          updateBackdrop();
+          if (res.ok && res.text.trim()) {
+            turns.push({
+              id: `narr_${Date.now()}`,
+              meta: `Turn ${session!.currentTurn}`,
+              body: res.text,
+              kind: 'narration',
+              accent: true,
+            });
+          } else if (!res.ok) {
+            const voice = mapErrorForVoice(
+              res.error_code,
+              res.error_message ?? 'Generation ended with an error.',
+              prefs.observerLexicon,
+            );
+            turns.push({
+              id: `err_${Date.now()}`,
+              meta: voice.title,
+              speaker: label('Ledger'),
+              body: voice.summary,
+              kind: 'system',
+            });
+          }
+          if (currentRoute() === 'stage') mountRoute('tab');
+        };
+
+        if (useLiteRt) {
+          void session
+            .runLiteRtLocalTurn({
+              promptText: text,
+              enableThinking: session.localEngineThinking,
+              onState: handleState,
+              onVisibleDelta: handleDelta,
+            })
+            .then(handleDone);
+          return;
+        }
+
+        const probe = session.lastProbe!;
+        const model = session.selectedModelId?.trim() || probe.models[0] || 'local-model';
+        const url =
+          probe.runtime === 'ollama'
+            ? `${probe.base_url}/api/chat`
+            : `${probe.base_url}/chat/completions`;
         void session
           .runLiveStreamTurn({
             url,
-            runtime: session.lastProbe.runtime,
+            runtime: probe.runtime,
             model,
             promptText: text,
-            onState(ev) {
-              const waiting = ev.phase === 'connecting' || ev.phase === 'prefill';
-              setBlackout(waiting, waiting);
-              bgCtrl?.setStreamState({
-                loading: waiting,
-                thinking: ev.phase === 'thinking',
-                errorMode: ev.phase === 'error',
-              });
-              activeView?.updateStream?.(ev.phase, acc, ev.detail ?? ev.phase);
-            },
-            onVisibleDelta(delta) {
-              if (blackoutActive) setBlackout(false);
-              acc += delta;
-              activeView?.updateStream?.('streaming', acc, 'Streaming');
-            },
+            onState: handleState,
+            onVisibleDelta: handleDelta,
           })
-          .then((res) => {
-            streaming = false;
-            setBlackout(false);
-            bgCtrl?.setStreamState({ loading: false, thinking: false, errorMode: !res.ok });
-            updateBackdrop();
-            if (res.ok && res.text.trim()) {
-              turns.push({
-                id: `narr_${Date.now()}`,
-                meta: `Turn ${session!.currentTurn}`,
-                body: res.text,
-                kind: 'narration',
-                accent: true,
-              });
-            } else if (!res.ok) {
-              turns.push({
-                id: `err_${Date.now()}`,
-                meta: 'Stream stopped',
-                speaker: 'Ledger',
-                body: res.error_message ?? 'Generation ended with an error.',
-                kind: 'system',
-              });
-            }
-            if (currentRoute() === 'stage') mountRoute('tab');
-          });
+          .then(handleDone);
       },
       abortStream() {
         if (session?.cancelActiveStream()) {
@@ -1193,17 +1280,18 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
         turns.push({
           id: `dry_${Date.now()}`,
           meta: 'Dry-run · 0 tokens',
-          speaker: 'Ledger',
+          speaker: label('Ledger'),
           body: `Dry-run checked (${chars} chars payload). Zero tokens spent.`,
           kind: 'system',
         });
         if (currentRoute() === 'stage') mountRoute('tab');
       },
       appendSystemTurn(meta, body) {
-        turns.push({ id: `sys_${Date.now()}`, meta, speaker: 'Ledger', body, kind: 'system' });
+        turns.push({ id: `sys_${Date.now()}`, meta, speaker: label('Ledger'), body, kind: 'system' });
         if (currentRoute() === 'stage') mountRoute('tab');
       },
       refreshHeader() {
+        refreshLiteRtStatus();
         syncNavUi();
       },
       getRendererStatus() {
@@ -1226,6 +1314,8 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
     else if (route === 'packs') activeView = mountPacksView(ctx);
     else if (route === 'sync') activeView = mountSyncView(ctx);
     else if (route === 'diagnostics') activeView = mountDiagnosticsView(ctx);
+    else if (route === 'terminal') activeView = mountTerminalView(ctx);
+    else if (route === 'workshop') activeView = mountWorkshopView(ctx);
     else activeView = mountSettingsView(ctx);
 
     const nextEl = activeView.element;
@@ -1382,17 +1472,19 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
 
     const actions: Array<{ label: string; key?: string; run: () => void }> = [
       { label: 'Hub constellation', key: 'Esc', run: () => jumpTo('hub') },
-      { label: 'Stage', key: '1', run: () => jumpTo('stage') },
-      { label: 'Worlds', key: '2', run: () => jumpTo('worlds') },
-      { label: 'Ledger', key: '3', run: () => jumpTo('ledger') },
-      { label: 'Cast', run: () => jumpTo('cast') },
-      { label: 'Settings', key: '4', run: () => jumpTo('settings') },
-      { label: 'Models and seals', run: () => jumpTo('models') },
-      { label: 'Packs', run: () => jumpTo('packs') },
-      { label: 'Sync', run: () => jumpTo('sync') },
-      { label: 'Diagnostics', run: () => jumpTo('diagnostics') },
+      { label: label('Stage'), key: '1', run: () => jumpTo('stage') },
+      { label: label('Worlds'), key: '2', run: () => jumpTo('worlds') },
+      { label: label('Ledger'), key: '3', run: () => jumpTo('ledger') },
+      { label: label('Cast'), run: () => jumpTo('cast') },
+      { label: label('Settings'), key: '4', run: () => jumpTo('settings') },
+      { label: label('Models and seals'), run: () => jumpTo('models') },
+      { label: label('Packs'), run: () => jumpTo('packs') },
+      { label: label('Sync'), run: () => jumpTo('sync') },
+      { label: label('Diagnostics'), run: () => jumpTo('diagnostics') },
+      { label: label('Terminal Mode'), run: () => jumpTo('terminal') },
+      { label: label('Workshop Bridge'), run: () => jumpTo('workshop') },
       {
-        label: workbenchActive ? 'Clear preview scene' : 'Load preview scene (0 tokens)',
+        label: workbenchActive ? label('Clear preview scene') : label('Load preview scene'),
         run: () => {
           workbenchActive = !workbenchActive;
           turns.length = 0;
@@ -1405,6 +1497,7 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
           if (currentRoute() !== 'hub') mountRoute('tab');
         },
       },
+      { label: label('Save & Exit'), run: () => openExitRitual() },
     ];
 
     const renderList = (): void => {
@@ -1759,15 +1852,19 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
   };
   window.addEventListener('keydown', onKeyDown);
 
-  // Sync initial pack/sync metadata asynchronously
-  void bridge.packsList().then((rows) => {
-    installedPackCount = rows.filter((r) => r.installed).length;
-    syncHubReadouts();
-  });
-  void bridge.syncStatus().then((st) => {
-    syncSummary = st.connected ? 'GitHub' : 'Local';
-    syncHubReadouts();
-  });
+  // Stagger non-critical startup IPC slightly past first paint to keep cold boot silky.
+  staggerTimer = setTimeout(() => {
+    staggerTimer = null;
+    void bridge.packsList().then((rows) => {
+      installedPackCount = rows.filter((r) => r.installed).length;
+      syncHubReadouts();
+    });
+    void bridge.syncStatus().then((st) => {
+      syncSummary = st.connected ? 'GitHub' : 'Local';
+      syncHubReadouts();
+    });
+    refreshLiteRtStatus();
+  }, 180);
 
   // Boot cleanly onto onboarding (first launch) or the living filament Hub (Empty App default)
   syncPrefsToDom();
@@ -1797,7 +1894,10 @@ export function mountM2NativeApp(rootEl: HTMLElement, options: MountM2Options = 
 
   return () => {
     if (portalTimer !== null) clearTimeout(portalTimer);
+    if (staggerTimer !== null) clearTimeout(staggerTimer);
     if (contextRecoverTimer !== null) clearTimeout(contextRecoverTimer);
+    exitDialogEl?.remove();
+    exitDialogEl = null;
     stopInertia();
     disposeOnboarding?.();
     bgStage.removeEventListener('webglcontextlost', onWebglLost, true);

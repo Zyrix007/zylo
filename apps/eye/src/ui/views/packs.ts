@@ -6,11 +6,17 @@
  * Needle 3 hard-disabled telemetry indicator, 3D Stage Packs (.glb),
  * local AI engine-hook slot readout, and verified HTTPS manifest installer.
  */
-import type { EngineHookStatus, PackCatalogEntry, PackProgressEvent } from '../../native/bridge.js';
+import type {
+  EngineHookStatus,
+  LiteRtProgressEvent,
+  PackCatalogEntry,
+  PackProgressEvent,
+} from '../../native/bridge.js';
 import { createZyloIcon } from '../zylo-icons.js';
 import type { M2MountedView, M2ViewContext } from './types.js';
 
 function formatMb(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
@@ -24,7 +30,7 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
   const backBtn = document.createElement('button');
   backBtn.type = 'button';
   backBtn.className = 'm2-icon-btn';
-  backBtn.setAttribute('aria-label', 'Back');
+  backBtn.setAttribute('aria-label', ctx.label('Back'));
   backBtn.appendChild(createZyloIcon('back', { size: 18 }));
   backBtn.addEventListener('click', () => { ctx.bridge.haptic('selection'); ctx.popRoute(); });
   const titles = document.createElement('div');
@@ -34,7 +40,7 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
   h1.textContent = ctx.label('Packs');
   const sub = document.createElement('span');
   sub.className = 'm2-subtitle';
-  sub.textContent = 'Optional local data packs (zero bundled)';
+  sub.textContent = 'Built-in LiteRT-LM runtime, model downloads, and pure-data packs';
   titles.append(h1, sub);
   bar.append(backBtn, titles);
 
@@ -47,11 +53,83 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
   const statusNote = document.createElement('div');
   statusNote.className = 'm2-callout';
   statusNote.textContent = ctx.bridge.isNative
-    ? 'No local packs installed. Downloads stream into app data storage and verify SHA-256 before activation.'
-    : 'Browser preview. Pack installation runs in the Tauri v2 Android shell so weights never touch the base bundle.';
+    ? 'Zero model weights or story files are bundled in the APK. Import or download files into app-private storage.'
+    : 'Browser preview. Local model downloads and pack installation run inside the Android app.';
 
   const hookCard = document.createElement('div');
-  hookCard.className = 'm2-group';
+  hookCard.className = 'm2-group m2-form-pad';
+  const modelDlProgress = document.createElement('div');
+  modelDlProgress.hidden = true;
+
+  // HTTPS .litertlm / .task model downloader
+  const modelLabel = document.createElement('h2');
+  modelLabel.className = 'm2-section-label';
+  modelLabel.textContent = 'Download on-device model (.litertlm / .task)';
+  const modelForm = document.createElement('form');
+  modelForm.className = 'm2-group m2-form-pad';
+  const mUrlInput = document.createElement('input');
+  mUrlInput.type = 'url';
+  mUrlInput.className = 'm2-input';
+  mUrlInput.placeholder = 'https://.../model.litertlm';
+  mUrlInput.setAttribute('aria-label', 'Model HTTPS URL');
+  const mShaInput = document.createElement('input');
+  mShaInput.type = 'text';
+  mShaInput.className = 'm2-input';
+  mShaInput.placeholder = 'Optional 64-character SHA-256 hex digest';
+  mShaInput.setAttribute('aria-label', 'Optional SHA-256 digest');
+  const mBtns = document.createElement('div');
+  mBtns.className = 'm2-btn-row';
+  const mDlBtn = document.createElement('button');
+  mDlBtn.type = 'submit';
+  mDlBtn.className = 'm2-btn m2-btn-primary';
+  mDlBtn.textContent = ctx.bridge.isNative ? 'Download model' : 'Requires Android app';
+  mDlBtn.disabled = !ctx.bridge.isNative;
+  const mPickBtn = document.createElement('button');
+  mPickBtn.type = 'button';
+  mPickBtn.className = 'm2-btn';
+  mPickBtn.textContent = ctx.bridge.isNative ? 'Pick local file (SAF)' : 'Open Models';
+  mPickBtn.addEventListener('click', () => {
+    if (!ctx.bridge.isNative) {
+      ctx.pushRoute('models');
+      return;
+    }
+    ctx.bridge.haptic('medium');
+    void ctx.bridge.litertPickModel().then((entry) => {
+      if (entry) ctx.toast(`Imported ${entry.fileName}. Open Models to load.`);
+    }).catch((err: unknown) => {
+      ctx.toast(err instanceof Error ? err.message : String(err));
+    });
+  });
+  mBtns.append(mDlBtn, mPickBtn);
+  modelForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const sourceUrl = mUrlInput.value.trim();
+    const sha = mShaInput.value.trim();
+    if (!sourceUrl.startsWith('https://')) {
+      ctx.toast('Enter an https:// URL pointing to a .litertlm or .task file.');
+      return;
+    }
+    if (sha && !/^[a-fA-F0-9]{64}$/.test(sha)) {
+      ctx.toast('SHA-256 digest must be 64 hex characters or left blank.');
+      return;
+    }
+    ctx.bridge.haptic('medium');
+    mDlBtn.disabled = true;
+    void ctx.bridge.litertDownloadModel({
+      sourceUrl,
+      ...(sha ? { expectedSha256: sha } : {}),
+    }).then((entry) => {
+      mDlBtn.disabled = false;
+      ctx.toast(`Downloaded ${entry.fileName}. Open Models to load it.`);
+      mUrlInput.value = '';
+      mShaInput.value = '';
+    }).catch((err: unknown) => {
+      mDlBtn.disabled = false;
+      ctx.toast(err instanceof Error ? err.message : String(err));
+    });
+  });
+  modelForm.append(mUrlInput, mShaInput, mBtns, modelDlProgress);
+
   const progressMap = new Map<string, PackProgressEvent>();
   let currentPacks: PackCatalogEntry[] = [];
   let selectedPackId = 'pack_archivist_needle3';
@@ -60,11 +138,13 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
   listHost.className = 'm2-pack-list';
 
   // Pinned HTTPS release installer (avoids hardcoding unverified mirrors)
-  const customLabel = document.createElement('h2');
-  customLabel.className = 'm2-section-label';
-  customLabel.textContent = 'Install pinned HTTPS manifest';
+  const customDetails = document.createElement('details');
+  customDetails.className = 'm2-details m2-group';
+  const customSum = document.createElement('summary');
+  customSum.className = 'm2-details-summary';
+  customSum.textContent = 'Install pinned data pack manifest (advanced)';
   const customForm = document.createElement('form');
-  customForm.className = 'm2-group m2-form-pad';
+  customForm.className = 'm2-form-pad';
 
   const packSelect = document.createElement('select');
   packSelect.className = 'm2-input';
@@ -90,7 +170,7 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
   const installBtn = document.createElement('button');
   installBtn.type = 'submit';
   installBtn.className = 'm2-btn m2-btn-primary';
-  installBtn.textContent = ctx.bridge.isNative ? 'Download and verify' : 'Requires Android shell';
+  installBtn.textContent = ctx.bridge.isNative ? 'Download and verify' : 'Requires Android app';
   installBtn.disabled = !ctx.bridge.isNative;
   customFoot.appendChild(installBtn);
 
@@ -111,23 +191,29 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
   });
 
   customForm.append(packSelect, urlInput, shaInput, customFoot);
+  customDetails.append(customSum, customForm);
 
   const renderHook = (st: EngineHookStatus): void => {
     hookCard.innerHTML = '';
     const row = document.createElement('div');
     row.className = 'm2-row';
+    row.style.paddingInline = '0';
     const meta = document.createElement('div');
     meta.className = 'm2-row-meta';
     const t = document.createElement('span');
     t.className = 'm2-row-title';
-    t.textContent = `Local AI engine hook · ${st.hookId === 'none' ? 'Empty slot' : st.hookId}`;
+    t.textContent = st.localInferenceBundled
+      ? `Built-in runtime · ${st.hookId}`
+      : `Local AI engine hook · ${st.hookId === 'none' ? 'Web preview' : st.hookId}`;
     const s = document.createElement('span');
     s.className = 'm2-row-sub';
-    s.textContent = `PanVK bundled: ${st.panvkBundled ? 'Yes' : 'No'} · Telemetry: ${st.needleTelemetryEnv.map(([k, v]) => `${k}=${v}`).join(', ')}`;
+    s.textContent = st.localInferenceBundled
+      ? 'Google LiteRT-LM 0.21.0 (Apache-2.0, GPU with CPU fallback). Zero bundled weights.'
+      : `PanVK bundled: ${st.panvkBundled ? 'Yes' : 'No'} · Telemetry: ${st.needleTelemetryEnv.map(([k, v]) => `${k}=${v}`).join(', ')}`;
     meta.append(t, s);
     const badge = document.createElement('span');
-    badge.className = 'm2-badge is-cyan';
-    badge.textContent = 'Empty app';
+    badge.className = `m2-badge ${st.localInferenceBundled ? 'is-gold' : 'is-cyan'}`;
+    badge.textContent = st.localInferenceBundled ? 'Built-in' : 'Empty app';
     row.append(meta, badge);
     hookCard.appendChild(row);
   };
@@ -146,7 +232,7 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
     const installedCount = packs.filter((p) => p.installed).length;
     if (ctx.bridge.isNative) {
       statusNote.textContent = installedCount === 0
-        ? 'No local packs installed. Base APK stays empty-app clean.'
+        ? 'No optional data packs installed. Base APK stays free of bundled model weights or stories.'
         : `${installedCount} local ${installedCount === 1 ? 'pack' : 'packs'} verified on disk.`;
     }
 
@@ -208,7 +294,7 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = p.installed ? 'm2-btn' : 'm2-btn m2-btn-primary';
-      btn.textContent = p.installed ? 'Remove' : ctx.bridge.isNative ? 'Pin URL above' : 'Requires Android shell';
+      btn.textContent = p.installed ? 'Remove' : ctx.bridge.isNative ? 'Pin URL below' : 'Requires Android app';
       btn.disabled = !p.installed && !ctx.bridge.isNative;
       btn.addEventListener('click', () => {
         ctx.bridge.haptic('medium');
@@ -220,6 +306,7 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
         } else {
           selectedPackId = p.id;
           packSelect.value = p.id;
+          customDetails.open = true;
           urlInput.focus();
           ctx.toast('Provide a pinned HTTPS URL and SHA-256 digest to install.');
         }
@@ -252,7 +339,30 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
     renderPacks(currentPacks);
   });
 
-  inner.append(statusNote, hookCard, listHost, customLabel, customForm);
+  const detachLiteRt = ctx.bridge.onLiteRtProgress((ev: LiteRtProgressEvent) => {
+    if (disposed) return;
+    modelDlProgress.hidden = false;
+    modelDlProgress.innerHTML = '';
+    const txt = document.createElement('p');
+    txt.className = 'm2-muted m2-mono-num';
+    const pct = ev.totalBytes > 0 ? Math.min(100, Math.round((ev.copiedBytes / ev.totalBytes) * 100)) : 0;
+    txt.textContent = ev.stage === 'ready'
+      ? ev.message ?? `Ready: ${ev.fileName}`
+      : `${ev.stage}: ${ev.fileName} (${formatMb(ev.copiedBytes)}${ev.totalBytes > 0 ? ` / ${formatMb(ev.totalBytes)} · ${pct}%` : ''})`;
+    const track = document.createElement('div');
+    track.className = 'm2-progress-track';
+    const fill = document.createElement('div');
+    fill.className = 'm2-progress-fill';
+    fill.style.width = `${ev.stage === 'ready' ? 100 : Math.max(4, pct)}%`;
+    track.appendChild(fill);
+    modelDlProgress.append(txt, track);
+  });
+
+  const dataLabel = document.createElement('h2');
+  dataLabel.className = 'm2-section-label';
+  dataLabel.textContent = 'Optional pure-data packs';
+
+  inner.append(statusNote, hookCard, modelLabel, modelForm, dataLabel, listHost, customDetails);
   root.append(bar, scroll);
 
   return {
@@ -260,6 +370,7 @@ export function mountPacksView(ctx: M2ViewContext): M2MountedView {
     dispose() {
       disposed = true;
       detachProgress();
+      detachLiteRt();
     },
   };
 }

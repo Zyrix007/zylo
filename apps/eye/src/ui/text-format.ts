@@ -121,18 +121,24 @@ export function formatRelativeTime(isoOrMs: string | number, nowMs = Date.now())
   return REL_FMT.format(diffMonth, 'month');
 }
 
+let cachedDitherUrl: string | null | undefined;
+
 /**
- * Generates a 64x64 procedural blue-noise-style (R2 / IGN) monochrome dither PNG tile
+ * Generates a lightweight 32x32 procedural blue-noise-style (R2 / IGN) monochrome dither PNG tile
  * to suppress dark-gradient banding on 8-bit AMOLED panels.
  */
 export function buildBlueNoiseDataUrl(): string | null {
   if (typeof document === 'undefined') return null;
-  const size = 64;
+  if (cachedDitherUrl !== undefined) return cachedDitherUrl;
+  const size = 32;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
+  if (!ctx) {
+    cachedDitherUrl = null;
+    return null;
+  }
 
   const img = ctx.createImageData(size, size);
   const data = img.data;
@@ -150,15 +156,287 @@ export function buildBlueNoiseDataUrl(): string | null {
   }
   ctx.putImageData(img, 0, 0);
   try {
-    return `url("${canvas.toDataURL('image/png')}")`;
+    cachedDitherUrl = `url("${canvas.toDataURL('image/png')}")`;
   } catch {
-    return null;
+    cachedDitherUrl = null;
+  }
+  return cachedDitherUrl;
+}
+
+/**
+ * Schedules the blue-noise dither PNG generation off the cold-boot critical path.
+ */
+export function applyBlueNoiseDither(rootEl: HTMLElement): void {
+  const apply = (): void => {
+    const tile = buildBlueNoiseDataUrl();
+    if (tile) {
+      rootEl.style.setProperty('--eye-dither-bg', tile);
+    }
+  };
+  const ric = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+    .requestIdleCallback;
+  if (typeof ric === 'function') {
+    ric(apply, { timeout: 600 });
+  } else {
+    setTimeout(apply, 120);
   }
 }
 
-export function applyBlueNoiseDither(rootEl: HTMLElement): void {
-  const tile = buildBlueNoiseDataUrl();
-  if (tile) {
-    rootEl.style.setProperty('--eye-dither-bg', tile);
+const INTERNAL_LEAK_LINE_RE =
+  /^\s*(?:Zylo Engine canon lock:|.*(?:bmap_empty_harness|bmap_empty_app|deep_immersive).*)\s*$/i;
+
+/**
+ * Defensive display sanitizer: removes accidental internal engine identifier lines
+ * (`bmap_empty_harness`, `deep_immersive`, `Zylo Engine canon lock:`) before rendering.
+ */
+export function sanitizeVisibleProse(input: string): string {
+  if (!input) return '';
+  const stripped = input
+    .replace(/\r\n/g, '\n')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '');
+  const lines = stripped.split('\n');
+  const kept = lines.filter((line) => !INTERNAL_LEAK_LINE_RE.test(line));
+  return kept.join('\n').replace(/^\n+/, '').trimEnd();
+}
+
+export interface SafeMarkdownOptions {
+  readonly wordTokens?: boolean;
+  readonly smart?: boolean;
+}
+
+function appendTextWithOptionalTokens(
+  parent: Node,
+  rawText: string,
+  wordTokens: boolean,
+  smart: boolean,
+): void {
+  const text = smart ? smartPunctuation(rawText) : rawText;
+  if (!wordTokens) {
+    parent.appendChild(document.createTextNode(text));
+    return;
+  }
+  const parts = text.split(/(\s+)/);
+  for (const part of parts) {
+    if (!part) continue;
+    if (/^\s+$/.test(part)) {
+      parent.appendChild(document.createTextNode(part));
+      continue;
+    }
+    const cleanWord = part.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9'’-]+$/g, '') || part;
+    const span = document.createElement('span');
+    span.className = 'm2-word-tok';
+    span.dataset['word'] = cleanWord;
+    span.textContent = part;
+    parent.appendChild(span);
   }
 }
+
+/**
+ * Parses inline markdown (`code`, `***bold italic***`, `**bold**`, `*italic*`, `_italic_`)
+ * strictly into DOM nodes (zero `innerHTML`, zero XSS surface).
+ */
+function appendInlineMarkdown(
+  parent: Node,
+  text: string,
+  opts: Required<SafeMarkdownOptions>,
+): void {
+  const inlineRe =
+    /(`[^`\n]+`|\*\*\*[^*\n]+?\*\*\*|\*\*[^*\n]+?\*\*|__[^_\n]+?__|\*[^*\n]+?\*|(?<![A-Za-z0-9])_[^_\n]+?_(?![A-Za-z0-9]))/g;
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+  while ((m = inlineRe.exec(text)) !== null) {
+    if (m.index > lastIdx) {
+      appendTextWithOptionalTokens(parent, text.slice(lastIdx, m.index), opts.wordTokens, opts.smart);
+    }
+    const tok = m[0];
+    if (tok.startsWith('`') && tok.endsWith('`')) {
+      const code = document.createElement('code');
+      code.className = 'm2-md-code';
+      code.textContent = tok.slice(1, -1);
+      parent.appendChild(code);
+    } else if (tok.startsWith('***') && tok.endsWith('***')) {
+      const strong = document.createElement('strong');
+      const em = document.createElement('em');
+      appendTextWithOptionalTokens(em, tok.slice(3, -3), opts.wordTokens, opts.smart);
+      strong.appendChild(em);
+      parent.appendChild(strong);
+    } else if ((tok.startsWith('**') && tok.endsWith('**')) || (tok.startsWith('__') && tok.endsWith('__'))) {
+      const strong = document.createElement('strong');
+      appendTextWithOptionalTokens(strong, tok.slice(2, -2), opts.wordTokens, opts.smart);
+      parent.appendChild(strong);
+    } else {
+      const em = document.createElement('em');
+      appendTextWithOptionalTokens(em, tok.slice(1, -1), opts.wordTokens, opts.smart);
+      parent.appendChild(em);
+    }
+    lastIdx = inlineRe.lastIndex;
+  }
+  if (lastIdx < text.length) {
+    appendTextWithOptionalTokens(parent, text.slice(lastIdx), opts.wordTokens, opts.smart);
+  }
+}
+
+/**
+ * Zero-dependency XSS-safe block + inline Markdown DOM renderer.
+ * Supports fenced code blocks (with Copy button), headings, blockquotes,
+ * unordered/ordered lists, horizontal rules, and inline emphasis/code.
+ */
+export function renderSafeMarkdownDom(
+  container: HTMLElement,
+  rawInput: string,
+  options: SafeMarkdownOptions = {},
+): void {
+  const opts: Required<SafeMarkdownOptions> = {
+    wordTokens: Boolean(options.wordTokens),
+    smart: options.smart !== false,
+  };
+  container.textContent = '';
+  const cleaned = sanitizeVisibleProse(rawInput);
+  if (!cleaned) return;
+
+  const lines = cleaned.split('\n');
+  let i = 0;
+  let paragraphBuf: string[] = [];
+
+  const flushParagraph = (): void => {
+    if (paragraphBuf.length === 0) return;
+    const p = document.createElement('p');
+    p.className = 'm2-md-p';
+    paragraphBuf.forEach((line, idx) => {
+      if (idx > 0) p.appendChild(document.createElement('br'));
+      appendInlineMarkdown(p, line, opts);
+    });
+    container.appendChild(p);
+    paragraphBuf = [];
+  };
+
+  while (i < lines.length) {
+    const line = lines[i] ?? '';
+
+    // Fenced code block
+    const fence = line.match(/^\s*```([A-Za-z0-9_+-]*)\s*$/);
+    if (fence) {
+      flushParagraph();
+      const lang = fence[1] || 'text';
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i] ?? '')) {
+        codeLines.push(lines[i] ?? '');
+        i += 1;
+      }
+      if (i < lines.length) i += 1; // skip closing fence
+
+      const wrap = document.createElement('div');
+      wrap.className = 'm2-md-codeblock';
+      const bar = document.createElement('div');
+      bar.className = 'm2-md-codehead';
+      const langLbl = document.createElement('span');
+      langLbl.className = 'm2-md-codelang';
+      langLbl.textContent = lang;
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'm2-md-copy';
+      copyBtn.textContent = 'Copy';
+      const codeText = codeLines.join('\n');
+      copyBtn.addEventListener('click', () => {
+        const nav = globalThis.navigator as { clipboard?: { writeText?: (t: string) => Promise<void> } } | undefined;
+        if (nav?.clipboard?.writeText) {
+          void nav.clipboard.writeText(codeText).then(() => {
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400);
+          }).catch(() => {
+            copyBtn.textContent = 'Unavailable';
+            setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400);
+          });
+        }
+      });
+      bar.append(langLbl, copyBtn);
+      const pre = document.createElement('pre');
+      pre.className = 'm2-md-pre';
+      const codeEl = document.createElement('code');
+      codeEl.textContent = codeText;
+      pre.appendChild(codeEl);
+      wrap.append(bar, pre);
+      container.appendChild(wrap);
+      continue;
+    }
+
+    if (!line.trim()) {
+      flushParagraph();
+      i += 1;
+      continue;
+    }
+
+    if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      flushParagraph();
+      const hr = document.createElement('hr');
+      hr.className = 'm2-md-hr';
+      container.appendChild(hr);
+      i += 1;
+      continue;
+    }
+
+    const heading = line.match(/^\s*(#{1,3})\s+(.+)$/);
+    if (heading) {
+      flushParagraph();
+      const level = Math.min(3, heading[1]!.length) as 1 | 2 | 3;
+      const h = document.createElement(`h${level + 2}`);
+      h.className = `m2-md-h m2-md-h${level}`;
+      appendInlineMarkdown(h, heading[2]!.trim(), opts);
+      container.appendChild(h);
+      i += 1;
+      continue;
+    }
+
+    if (/^\s*>\s?/.test(line)) {
+      flushParagraph();
+      const bq = document.createElement('blockquote');
+      bq.className = 'm2-md-quote';
+      const quoteLines: string[] = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i] ?? '')) {
+        quoteLines.push((lines[i] ?? '').replace(/^\s*>\s?/, ''));
+        i += 1;
+      }
+      quoteLines.forEach((ql, idx) => {
+        if (idx > 0) bq.appendChild(document.createElement('br'));
+        appendInlineMarkdown(bq, ql, opts);
+      });
+      container.appendChild(bq);
+      continue;
+    }
+
+    if (/^\s*[-*•]\s+/.test(line)) {
+      flushParagraph();
+      const ul = document.createElement('ul');
+      ul.className = 'm2-md-list';
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i] ?? '')) {
+        const li = document.createElement('li');
+        appendInlineMarkdown(li, (lines[i] ?? '').replace(/^\s*[-*•]\s+/, ''), opts);
+        ul.appendChild(li);
+        i += 1;
+      }
+      container.appendChild(ul);
+      continue;
+    }
+
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      flushParagraph();
+      const ol = document.createElement('ol');
+      ol.className = 'm2-md-list is-ordered';
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i] ?? '')) {
+        const li = document.createElement('li');
+        appendInlineMarkdown(li, (lines[i] ?? '').replace(/^\s*\d+[.)]\s+/, ''), opts);
+        ol.appendChild(li);
+        i += 1;
+      }
+      container.appendChild(ol);
+      continue;
+    }
+
+    paragraphBuf.push(line);
+    i += 1;
+  }
+  flushParagraph();
+}
+

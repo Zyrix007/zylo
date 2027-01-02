@@ -125,6 +125,39 @@ struct LanRegisterArg<'a> {
     port: u16,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiteRtLoadArg<'a> {
+    model_path: &'a str,
+    backend: &'a str,
+    max_num_tokens: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiteRtFileArg<'a> {
+    file_name: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiteRtStreamIdArg<'a> {
+    stream_id: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiteRtGenerateArg<'a> {
+    stream_id: &'a str,
+    system_prompt: &'a str,
+    user_prompt: &'a str,
+    temperature: f64,
+    top_k: i32,
+    seed: i32,
+    max_output_tokens: i32,
+    enable_thinking: bool,
+}
+
 fn haptic_kind_str(kind: &HapticKind) -> &'static str {
     match kind {
         HapticKind::Selection => "selection",
@@ -515,6 +548,198 @@ impl<R: Runtime> ZyloNativeBridge<R> {
                 return;
             };
             let _ = handle.run_mobile_plugin::<serde_json::Value>("stopForegroundStream", ());
+        }
+    }
+
+    pub fn litert_status(&self) -> serde_json::Value {
+        #[cfg(target_os = "android")]
+        {
+            if let Some(handle) = &self.handle {
+                if let Ok(val) = handle.run_mobile_plugin::<serde_json::Value>("litertStatus", ()) {
+                    return val;
+                }
+            }
+        }
+        json!({
+            "available": false,
+            "runtime": "litertlm-android",
+            "version": "0.21.0",
+            "loaded": false,
+            "modelPath": serde_json::Value::Null,
+            "modelName": serde_json::Value::Null,
+            "backend": "gpu",
+            "busy": false,
+            "modelsDir": "",
+            "freeBytes": 0
+        })
+    }
+
+    pub fn litert_list_models(&self) -> serde_json::Value {
+        #[cfg(target_os = "android")]
+        {
+            if let Some(handle) = &self.handle {
+                if let Ok(val) = handle.run_mobile_plugin::<serde_json::Value>("litertListModels", ()) {
+                    return val;
+                }
+            }
+        }
+        json!({ "models": [], "freeBytes": 0, "modelsDir": "" })
+    }
+
+    pub fn litert_pick_model(&self) -> Result<serde_json::Value, String> {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return Err("LITERT_UNAVAILABLE".into());
+            };
+            return handle
+                .run_mobile_plugin("litertPickModel", ())
+                .map_err(|e| e.to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        Err("LITERT_ANDROID_ONLY".into())
+    }
+
+    pub fn litert_cancel_import(&self) {
+        #[cfg(target_os = "android")]
+        {
+            if let Some(handle) = &self.handle {
+                let _ = handle.run_mobile_plugin::<serde_json::Value>("litertCancelImport", ());
+            }
+        }
+    }
+
+    pub fn litert_load_model(
+        &self,
+        model_path: &str,
+        backend: &str,
+        max_num_tokens: u32,
+    ) -> Result<serde_json::Value, String> {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return Err("LITERT_UNAVAILABLE".into());
+            };
+            return handle
+                .run_mobile_plugin(
+                    "litertLoadModel",
+                    LiteRtLoadArg {
+                        model_path,
+                        backend,
+                        max_num_tokens,
+                    },
+                )
+                .map_err(|e| e.to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (model_path, backend, max_num_tokens);
+            Err("LITERT_ANDROID_ONLY".into())
+        }
+    }
+
+    pub fn litert_unload_model(&self) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        {
+            if let Some(handle) = &self.handle {
+                let _: serde_json::Value = handle
+                    .run_mobile_plugin("litertUnloadModel", ())
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn litert_delete_model(&self, file_name: &str) -> Result<bool, String> {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return Err("LITERT_UNAVAILABLE".into());
+            };
+            let reply: BoolReply = handle
+                .run_mobile_plugin("litertDeleteModel", LiteRtFileArg { file_name })
+                .map_err(|e| e.to_string())?;
+            return Ok(reply.ok);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = file_name;
+            Ok(false)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn litert_generate_stream(
+        &self,
+        stream_id: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+        top_k: i32,
+        seed: i32,
+        max_output_tokens: i32,
+        enable_thinking: bool,
+    ) -> Result<String, String> {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return Err("LITERT_UNAVAILABLE".into());
+            };
+            let reply: serde_json::Value = handle
+                .run_mobile_plugin(
+                    "litertGenerateStream",
+                    LiteRtGenerateArg {
+                        stream_id,
+                        system_prompt,
+                        user_prompt,
+                        temperature,
+                        top_k,
+                        seed,
+                        max_output_tokens,
+                        enable_thinking,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            return Ok(reply
+                .get("streamId")
+                .and_then(|v| v.as_str())
+                .unwrap_or(stream_id)
+                .to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (
+                stream_id,
+                system_prompt,
+                user_prompt,
+                temperature,
+                top_k,
+                seed,
+                max_output_tokens,
+                enable_thinking,
+            );
+            Err("LITERT_ANDROID_ONLY".into())
+        }
+    }
+
+    pub fn litert_cancel_stream(&self, stream_id: &str) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let Some(handle) = &self.handle else {
+                return false;
+            };
+            return handle
+                .run_mobile_plugin::<BoolReply>(
+                    "litertCancelStream",
+                    LiteRtStreamIdArg { stream_id },
+                )
+                .map(|r| r.ok)
+                .unwrap_or(false);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = stream_id;
+            false
         }
     }
 }

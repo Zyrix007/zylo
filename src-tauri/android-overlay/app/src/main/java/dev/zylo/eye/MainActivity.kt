@@ -45,10 +45,12 @@ class MainActivity : TauriActivity() {
     private var safDocsLauncher: ActivityResultLauncher<Intent>? = null
     private var safTreeLauncher: ActivityResultLauncher<Intent>? = null
     private var safExportLauncher: ActivityResultLauncher<Intent>? = null
+    private var safModelLauncher: ActivityResultLauncher<Intent>? = null
 
     private var pendingDocsCallback: ((List<Uri>) -> Unit)? = null
     private var pendingTreeCallback: ((Uri?) -> Unit)? = null
     private var pendingExportCallback: ((Uri?) -> Unit)? = null
+    private var pendingModelCallback: ((Uri?) -> Unit)? = null
 
     private fun showCrashOnScreen(throwable: Throwable, prefix: String) {
         runOnUiThread {
@@ -147,6 +149,17 @@ class MainActivity : TauriActivity() {
             pendingExportCallback = null
             if (cb == null) return@registerForActivityResult
             val uri = if (res.resultCode == RESULT_OK) res.data?.data else null
+            cb(uri)
+        }
+
+        safModelLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            val cb = pendingModelCallback
+            pendingModelCallback = null
+            if (cb == null) return@registerForActivityResult
+            val uri = if (res.resultCode == RESULT_OK) res.data?.data else null
+            if (uri != null && res.data != null) {
+                tryTakePersistableRead(uri, res.data!!.flags)
+            }
             cb(uri)
         }
 
@@ -313,6 +326,29 @@ class MainActivity : TauriActivity() {
                 }
             } catch (_: Throwable) {
                 pendingExportCallback = null
+                callback(null)
+            }
+        }
+    }
+
+    fun launchSafModel(callback: (Uri?) -> Unit) {
+        runOnUiThread {
+            pendingModelCallback = callback
+            try {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
+                val launcher = safModelLauncher
+                if (launcher != null) {
+                    launcher.launch(intent)
+                } else {
+                    pendingModelCallback = null
+                    callback(null)
+                }
+            } catch (_: Throwable) {
+                pendingModelCallback = null
                 callback(null)
             }
         }

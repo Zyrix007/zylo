@@ -90,16 +90,35 @@ export function createToastController(hostEl: HTMLElement): ToastController {
     closeBtn.addEventListener('click', dismiss);
     el.appendChild(closeBtn);
 
-    // Swipe down to dismiss
+    // Swipe up to dismiss (top-anchored HUD toast clears composer, actions, and IME)
     let startY = 0;
     let dragging = false;
+    let paused = false;
+    const ms = opts.durationMs ?? (opts.action ? 5200 : 3200);
+    const armTimer = (delay = ms): void => {
+      clearTimer();
+      if (!paused) timer = setTimeout(dismiss, delay);
+    };
+    const onPause = (): void => {
+      paused = true;
+      clearTimer();
+    };
+    const onResume = (): void => {
+      paused = false;
+      armTimer(2200);
+    };
+    el.addEventListener('pointerenter', onPause);
+    el.addEventListener('pointerleave', onResume);
+    el.addEventListener('focusin', onPause);
+    el.addEventListener('focusout', onResume);
     el.addEventListener('pointerdown', (ev: PointerEvent) => {
       startY = ev.clientY;
       dragging = true;
+      onPause();
     }, { passive: true });
     el.addEventListener('pointermove', (ev: PointerEvent) => {
       if (!dragging) return;
-      const dy = Math.max(0, ev.clientY - startY);
+      const dy = Math.min(0, ev.clientY - startY);
       if (!opts.reducedMotion) {
         el.style.transform = `translate3d(-50%, ${dy}px, 0)`;
       }
@@ -108,11 +127,17 @@ export function createToastController(hostEl: HTMLElement): ToastController {
       if (!dragging) return;
       dragging = false;
       const dy = ev.clientY - startY;
-      if (dy > 36) {
+      if (dy < -32) {
         dismiss();
       } else {
         el.style.transform = '';
+        onResume();
       }
+    }, { passive: true });
+    el.addEventListener('pointercancel', () => {
+      dragging = false;
+      el.style.transform = '';
+      onResume();
     }, { passive: true });
 
     hostEl.appendChild(el);
@@ -128,8 +153,7 @@ export function createToastController(hostEl: HTMLElement): ToastController {
       if (activeEl === el) el.dataset['open'] = 'true';
     });
 
-    const ms = opts.durationMs ?? (opts.action ? 5200 : 3200);
-    timer = setTimeout(dismiss, ms);
+    armTimer(ms);
   };
 
   return {

@@ -11,13 +11,15 @@
 
 export const ONBOARDING_COPY = Object.freeze({
   privacy_loyalty: 'Nobody else sees these worlds. Only you, and the ledger.',
-  fork_prompt: 'Select launch track.',
+  fork_prompt: 'Choose how Zylo introduces itself and which workspace opens first.',
   clinical_label: 'Clinical',
   guided_label: 'Guided Watcher',
+  clinical_hint: 'Single brief overview. Immediate entry.',
+  guided_hint: 'Three quiet steps walking through storage, models, and replay.',
   clinical_screen: Object.freeze({
     title: 'Zylo',
-    line_1: 'Local-first narrative ledger. Zero bundled stories or models.',
-    line_2: 'Attach a ledger, probe a local endpoint, or inspect zero-token replay.',
+    line_1: 'Local-first interactive ledger. Zero bundled stories, zero accounts, zero tracking.',
+    line_2: 'Pick an on-device model file, connect an API key, or inspect the zero-token preview scene.',
     line_3: 'Nobody else sees these worlds. Only you, and the ledger.',
     cta_enter: 'Open Workspace',
   }),
@@ -26,25 +28,29 @@ export const ONBOARDING_COPY = Object.freeze({
       step: 1,
       node_id: 'hub',
       title: 'The Ledger',
-      body: 'Base state remains immutable. Active shifts write to the overlay ledger.',
+      body: 'Base state remains immutable. Every choice and shift appends cleanly to your local overlay.',
     }),
     Object.freeze({
       step: 2,
       node_id: 'bridge',
-      title: 'The Endpoint',
-      body: 'Models connect over loopback or gateway. Connection is verified by probe before claim.',
+      title: 'The Engine',
+      body: 'Run a .litertlm or .task file directly on this device, connect home Wi-Fi, or enter a cloud API.',
     }),
     Object.freeze({
       step: 3,
       node_id: 'replay',
       title: 'Zero-Token Replay',
-      body: 'Inspect stored events and dry-run payloads locally without spending tokens.',
+      body: 'Inspect stored events, checkpoints, and dry-run payloads locally without spending tokens.',
     }),
   ]),
   guided_next: 'Next',
   guided_finish: 'Open Workspace',
+  mode_story_app: 'Story App',
   mode_pure_harness: 'Pure Harness',
   mode_workshop_bridge: 'Workshop Bridge',
+  tone_observer: 'Calm Observer Labels',
+  tone_plain: 'Plain Everyday Labels',
+  tone_note: 'Switch naming style anytime in Settings.',
 });
 
 export const BYOM_PROBE_COPY = Object.freeze({

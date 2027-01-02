@@ -342,6 +342,146 @@ impl PackManager {
     }
 }
 
+/// Streams a `.litertlm` or `.task` model file into `models_dir` with atomic `.part` rename
+/// and optional 64-char SHA-256 digest verification. Rejects non-HTTPS URLs (except loopback for tests).
+pub async fn download_model_file<F>(
+    models_dir: PathBuf,
+    source_url: &str,
+    file_name: Option<&str>,
+    expected_sha256: Option<&str>,
+    emit: F,
+) -> Result<serde_json::Value, String>
+where
+    F: Fn(serde_json::Value) + Send + Sync,
+{
+    let clean_url = source_url.trim();
+    let parsed = reqwest::Url::parse(clean_url).map_err(|e| format!("INVALID_URL: {e}"))?;
+    let host = parsed.host_str().unwrap_or("");
+    if NeedleTelemetryGuard::is_outbound_host_denied(host) {
+        return Err("TELEMETRY_HOST_BLOCKED: outbound host is denied".into());
+    }
+    if parsed.scheme() != "https"
+        && !(parsed.scheme() == "http" && is_loopback_url(parsed.as_str()))
+    {
+        return Err("INSECURE_URL: model downloads require HTTPS.".into());
+    }
+
+    let derived_name = file_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| {
+            parsed
+                .path_segments()
+                .and_then(|mut segs| segs.next_back())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("model.litertlm")
+                .to_string()
+        });
+    let safe_name: String = derived_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('.')
+        .to_string();
+    let lower = safe_name.to_ascii_lowercase();
+    if !(lower.ends_with(".litertlm") || lower.ends_with(".task")) {
+        return Err("INVALID_EXTENSION: model URL must point to a .litertlm or .task file.".into());
+    }
+
+    let expected_opt = expected_sha256
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+    if let Some(ref exp) = expected_opt {
+        if !is_valid_sha256_hex(exp) {
+            return Err("INVALID_SHA256: provide a 64-character hex digest or leave blank.".into());
+        }
+    }
+
+    tokio::fs::create_dir_all(&models_dir)
+        .await
+        .map_err(|e| format!("MKDIR_FAILED: {e}"))?;
+    let part_path = models_dir.join(format!("{safe_name}.part"));
+    let final_path = models_dir.join(&safe_name);
+
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("CLIENT_ERROR: {e}"))?;
+    let resp = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|e| format!("DOWNLOAD_FAILED: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP_{}: download failed.", resp.status().as_u16()));
+    }
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = tokio::fs::File::create(&part_path)
+        .await
+        .map_err(|e| format!("CREATE_FAILED: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut copied: u64 = 0;
+    let mut last_emit = std::time::Instant::now();
+    let mut stream = resp.bytes_stream();
+
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| format!("STREAM_FAILED: {e}"))?;
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("WRITE_FAILED: {e}"))?;
+        if expected_opt.is_some() {
+            hasher.update(&chunk);
+        }
+        copied += chunk.len() as u64;
+        if last_emit.elapsed() >= Duration::from_millis(200) {
+            last_emit = std::time::Instant::now();
+            emit(serde_json::json!({
+                "fileName": safe_name,
+                "copiedBytes": copied,
+                "totalBytes": total,
+                "stage": "downloading",
+            }));
+        }
+    }
+    file.flush()
+        .await
+        .map_err(|e| format!("FLUSH_FAILED: {e}"))?;
+    drop(file);
+
+    if let Some(exp) = expected_opt {
+        let got = hex_encode(&hasher.finalize());
+        if got != exp {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err("SHA256_MISMATCH: downloaded model digest did not match.".into());
+        }
+    }
+
+    tokio::fs::rename(&part_path, &final_path)
+        .await
+        .map_err(|e| format!("RENAME_FAILED: {e}"))?;
+    emit(serde_json::json!({
+        "fileName": safe_name,
+        "copiedBytes": copied,
+        "totalBytes": copied,
+        "stage": "ready",
+        "message": format!("Downloaded {safe_name}."),
+    }));
+
+    Ok(serde_json::json!({
+        "fileName": safe_name,
+        "path": final_path.to_string_lossy(),
+        "sizeBytes": copied,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,4 +564,70 @@ mod tests {
         let listed = mgr.list();
         assert!(!listed.iter().find(|p| p.id == "pack_tts_kitten_en").unwrap().installed);
     }
+
+    #[tokio::test]
+    async fn downloads_litertlm_model_validates_extension_and_sha256() {
+        let tmp = tempfile::tempdir().unwrap();
+        let models_dir = tmp.path().join("models");
+
+        // Rejects unsupported extension before network call
+        let bad_ext = download_model_file(
+            models_dir.clone(),
+            "https://example.com/weights.bin",
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(bad_ext.contains("INVALID_EXTENSION"));
+
+        // Rejects non-HTTPS non-loopback URL
+        let insecure = download_model_file(
+            models_dir.clone(),
+            "http://example.com/model.litertlm",
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(insecure.contains("INSECURE_URL"));
+
+        let payload = b"litertlm-mock-bytes-1234";
+        let good_sha = sha256_hex(payload);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload_copy = payload.to_vec();
+        tokio::spawn(async move {
+            for _ in 0..2 {
+                if let Ok((mut sock, _)) = listener.accept().await {
+                    let mut buf = [0u8; 512];
+                    let _ = sock.read(&mut buf).await;
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload_copy.len()
+                    );
+                    let _ = sock.write_all(hdr.as_bytes()).await;
+                    let _ = sock.write_all(&payload_copy).await;
+                }
+            }
+        });
+
+        let url = format!("http://{addr}/gemma-test.litertlm");
+        let bad_sha = "f".repeat(64);
+        let err = download_model_file(models_dir.clone(), &url, None, Some(&bad_sha), |_| {})
+            .await
+            .unwrap_err();
+        assert!(err.contains("SHA256_MISMATCH"));
+        assert!(!models_dir.join("gemma-test.litertlm.part").exists());
+
+        let ok = download_model_file(models_dir.clone(), &url, None, Some(&good_sha), |_| {})
+            .await
+            .unwrap();
+        assert_eq!(ok["fileName"], "gemma-test.litertlm");
+        assert_eq!(ok["sizeBytes"], payload.len() as u64);
+        assert!(models_dir.join("gemma-test.litertlm").is_file());
+    }
 }
+

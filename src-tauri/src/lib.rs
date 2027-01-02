@@ -478,10 +478,122 @@ async fn packs_remove(
 async fn engine_hook_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
         "hookId": state.engine_slot.id(),
-        "localInferenceBundled": false,
+        "localInferenceBundled": cfg!(target_os = "android"),
         "panvkBundled": false,
         "needleTelemetryEnv": NeedleTelemetryGuard::enforced_env_pairs(),
     }))
+}
+
+// --- Built-In Native LiteRT-LM 0.21.0 Local AI Runtime ---
+
+#[command]
+async fn litert_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    Ok(app.zylo_native().litert_status())
+}
+
+#[command]
+async fn litert_list_models(app: AppHandle) -> Result<serde_json::Value, String> {
+    Ok(app.zylo_native().litert_list_models())
+}
+
+#[command]
+async fn litert_pick_model(app: AppHandle) -> Result<serde_json::Value, String> {
+    app.zylo_native().litert_pick_model()
+}
+
+#[command]
+async fn litert_cancel_import(app: AppHandle) -> Result<(), String> {
+    app.zylo_native().litert_cancel_import();
+    Ok(())
+}
+
+#[command]
+async fn litert_load_model(
+    model_path: String,
+    backend: Option<String>,
+    max_num_tokens: Option<u32>,
+    app: AppHandle,
+) -> Result<serde_json::Value, String> {
+    app.zylo_native().litert_load_model(
+        &model_path,
+        backend.as_deref().unwrap_or("gpu"),
+        max_num_tokens.unwrap_or(4096),
+    )
+}
+
+#[command]
+async fn litert_unload_model(app: AppHandle) -> Result<(), String> {
+    app.zylo_native().litert_unload_model()
+}
+
+#[command]
+async fn litert_delete_model(file_name: String, app: AppHandle) -> Result<bool, String> {
+    app.zylo_native().litert_delete_model(&file_name)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[command]
+async fn litert_generate_stream(
+    system_prompt: Option<String>,
+    user_prompt: String,
+    temperature: Option<f64>,
+    top_k: Option<i32>,
+    seed: Option<i32>,
+    max_output_tokens: Option<i32>,
+    enable_thinking: Option<bool>,
+    app: AppHandle,
+) -> Result<String, String> {
+    let stream_id = format!("litert_{}", uuid::Uuid::new_v4().simple());
+    app.zylo_native()
+        .start_foreground_stream("Zylo local model", "Generating on device.");
+    let res = app.zylo_native().litert_generate_stream(
+        &stream_id,
+        system_prompt.as_deref().unwrap_or(""),
+        &user_prompt,
+        temperature.unwrap_or(0.7),
+        top_k.unwrap_or(40),
+        seed.unwrap_or(42),
+        max_output_tokens.unwrap_or(1024),
+        enable_thinking.unwrap_or(false),
+    );
+    if res.is_err() {
+        app.zylo_native().stop_foreground_stream();
+    }
+    res
+}
+
+#[command]
+async fn litert_cancel_stream(stream_id: String, app: AppHandle) -> Result<bool, String> {
+    let ok = app.zylo_native().litert_cancel_stream(&stream_id);
+    app.zylo_native().stop_foreground_stream();
+    Ok(ok)
+}
+
+#[command]
+async fn litert_download_model(
+    source_url: String,
+    file_name: Option<String>,
+    expected_sha256: Option<String>,
+    app: AppHandle,
+) -> Result<serde_json::Value, String> {
+    let base_dir = if let Some(p) = app.zylo_native().get_files_dir() {
+        p
+    } else {
+        app.path()
+            .app_local_data_dir()
+            .map_err(|e| format!("DATA_DIR_UNAVAILABLE: {e}"))?
+    };
+    let app_emit = app.clone();
+    zylo_caretaker_core::download_model_file(
+        base_dir.join("models"),
+        &source_url,
+        file_name.as_deref(),
+        expected_sha256.as_deref(),
+        move |ev| {
+            let _ = app_emit.emit("zylo://litert-progress", ev);
+        },
+    )
+    .await
 }
 
 #[command]
@@ -880,6 +992,16 @@ pub fn run() {
             packs_install,
             packs_remove,
             engine_hook_status,
+            litert_status,
+            litert_list_models,
+            litert_pick_model,
+            litert_cancel_import,
+            litert_load_model,
+            litert_unload_model,
+            litert_delete_model,
+            litert_generate_stream,
+            litert_cancel_stream,
+            litert_download_model,
             tts_stream_scene,
             tts_stop,
             sync_status,

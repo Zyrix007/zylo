@@ -17,3 +17,15 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+
+# Keep Google LiteRT-LM & LiteRT JNI entrypoints and Gson DTOs intact under R8
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-keep class org.tensorflow.lite.** { *; }
+-keep class com.google.gson.** { *; }
+-keep class kotlinx.coroutines.** { *; }
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+-dontwarn com.google.ai.edge.litertlm.**
+-dontwarn com.google.ai.edge.litert.**
+-dontwarn org.tensorflow.lite.**
+

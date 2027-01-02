@@ -13,7 +13,9 @@ export type M2RouteId =
   | 'packs'
   | 'sync'
   | 'diagnostics'
-  | 'cast';
+  | 'cast'
+  | 'terminal'
+  | 'workshop';
 
 export interface M2Prefs {
   playSerif: boolean;
@@ -52,6 +54,7 @@ export interface M2ViewContext {
   readonly popRoute: () => void;
   readonly openPalette: () => void;
   readonly openOnboarding?: () => void;
+  readonly openExitRitual?: () => void;
   readonly recenterMotion?: () => void;
   readonly label: (plain: string) => string;
   readonly toast: (msg: string, opts?: ShowToastOptions) => void;
@@ -64,6 +67,7 @@ export interface M2ViewContext {
   readonly appendSystemTurn: (meta: string, body: string) => void;
   readonly refreshHeader: () => void;
   readonly openPreviewTts?: () => void;
+  readonly getActiveModelLabel?: () => string;
   readonly getRendererStatus: () => {
     mode: string;
     detail: string;

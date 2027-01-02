@@ -225,6 +225,58 @@ export interface TtsChunkEvent {
   readonly done: boolean;
 }
 
+export interface LiteRtStatus {
+  readonly available: boolean;
+  readonly runtime: string;
+  readonly version: string;
+  readonly loaded: boolean;
+  readonly modelPath: string | null;
+  readonly modelName: string | null;
+  readonly backend: 'gpu' | 'cpu' | string;
+  readonly busy: boolean;
+  readonly modelsDir: string;
+  readonly freeBytes: number;
+  readonly loadMs?: number;
+  readonly fallbackUsed?: boolean;
+}
+
+export interface LiteRtModelEntry {
+  readonly fileName: string;
+  readonly path: string;
+  readonly sizeBytes: number;
+  readonly active: boolean;
+}
+
+export interface LiteRtListResult {
+  readonly models: readonly LiteRtModelEntry[];
+  readonly freeBytes: number;
+  readonly modelsDir: string;
+}
+
+export interface LiteRtProgressEvent {
+  readonly fileName: string;
+  readonly copiedBytes: number;
+  readonly totalBytes: number;
+  readonly stage: 'copying' | 'downloading' | 'verifying' | 'ready' | 'canceled' | 'error';
+  readonly message?: string;
+}
+
+export interface LiteRtGenerateRequest {
+  readonly systemPrompt?: string;
+  readonly userPrompt: string;
+  readonly temperature?: number;
+  readonly topK?: number;
+  readonly seed?: number;
+  readonly maxOutputTokens?: number;
+  readonly enableThinking?: boolean;
+}
+
+export interface LiteRtDownloadOptions {
+  readonly sourceUrl: string;
+  readonly fileName?: string;
+  readonly expectedSha256?: string;
+}
+
 export interface TauriInvokeLike {
   invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
   listen?(event: string, handler: (event: { payload: unknown }) => void): Promise<() => void>;
@@ -378,6 +430,17 @@ export interface NativeBridge {
   onLanPeer(cb: (peer: LanPeerEvent) => void): () => void;
   wikiFetchExtract(apiUrl: string, query: string): Promise<WikiFetchResult>;
   wikiCadenceHint(tier: string, host?: string): Promise<WikiCadenceHint>;
+  litertStatus(): Promise<LiteRtStatus>;
+  litertListModels(): Promise<LiteRtListResult>;
+  litertPickModel(): Promise<LiteRtModelEntry | null>;
+  litertCancelImport(): Promise<void>;
+  litertLoadModel(modelPath: string, backend?: 'gpu' | 'cpu', maxNumTokens?: number): Promise<LiteRtStatus>;
+  litertUnloadModel(): Promise<void>;
+  litertDeleteModel(fileName: string): Promise<boolean>;
+  litertGenerateStream(req: LiteRtGenerateRequest): Promise<string>;
+  litertCancelStream(streamId: string): Promise<boolean>;
+  litertDownloadModel(opts: LiteRtDownloadOptions): Promise<LiteRtModelEntry>;
+  onLiteRtProgress(cb: (ev: LiteRtProgressEvent) => void): () => void;
   readonly hasInstalledTtsPack: () => boolean;
 }
 
@@ -1237,6 +1300,131 @@ export function createNativeBridge(options: NativeBridgeOptions = {}): NativeBri
         }
       }
       return suggestWikiCadenceLocal(tier, host);
+    },
+
+    async litertStatus(): Promise<LiteRtStatus> {
+      if (tauri) {
+        try {
+          const st = await tauri.invoke<LiteRtStatus>('litert_status');
+          if (st && typeof st.available === 'boolean') return st;
+        } catch {
+          // Fall through.
+        }
+      }
+      return {
+        available: false,
+        runtime: 'litertlm-android',
+        version: '0.21.0',
+        loaded: false,
+        modelPath: null,
+        modelName: null,
+        backend: 'gpu',
+        busy: false,
+        modelsDir: '',
+        freeBytes: 0,
+      };
+    },
+
+    async litertListModels(): Promise<LiteRtListResult> {
+      if (tauri) {
+        try {
+          const res = await tauri.invoke<LiteRtListResult>('litert_list_models');
+          if (res && Array.isArray(res.models)) return res;
+        } catch {
+          // Fall through.
+        }
+      }
+      return { models: [], freeBytes: 0, modelsDir: '' };
+    },
+
+    async litertPickModel(): Promise<LiteRtModelEntry | null> {
+      if (!tauri) return null;
+      return tauri.invoke<LiteRtModelEntry>('litert_pick_model');
+    },
+
+    async litertCancelImport(): Promise<void> {
+      if (!tauri) return;
+      try {
+        await tauri.invoke('litert_cancel_import');
+      } catch {
+        // Ignore.
+      }
+    },
+
+    async litertLoadModel(
+      modelPath: string,
+      backend: 'gpu' | 'cpu' = 'gpu',
+      maxNumTokens = 4096,
+    ): Promise<LiteRtStatus> {
+      if (!tauri) {
+        throw new Error('On-device LiteRT-LM requires the Android app.');
+      }
+      return tauri.invoke<LiteRtStatus>('litert_load_model', {
+        modelPath,
+        backend,
+        maxNumTokens,
+      });
+    },
+
+    async litertUnloadModel(): Promise<void> {
+      if (!tauri) return;
+      try {
+        await tauri.invoke('litert_unload_model');
+      } catch {
+        // Ignore.
+      }
+    },
+
+    async litertDeleteModel(fileName: string): Promise<boolean> {
+      if (!tauri) return false;
+      try {
+        return Boolean(await tauri.invoke<boolean>('litert_delete_model', { fileName }));
+      } catch {
+        return false;
+      }
+    },
+
+    async litertGenerateStream(req: LiteRtGenerateRequest): Promise<string> {
+      if (!tauri) {
+        throw new Error('On-device LiteRT-LM requires the Android app.');
+      }
+      return tauri.invoke<string>('litert_generate_stream', {
+        systemPrompt: req.systemPrompt ?? '',
+        userPrompt: req.userPrompt,
+        temperature: req.temperature ?? 0.7,
+        topK: req.topK ?? 40,
+        seed: req.seed ?? 42,
+        maxOutputTokens: req.maxOutputTokens ?? 1024,
+        enableThinking: req.enableThinking ?? false,
+      });
+    },
+
+    async litertCancelStream(streamId: string): Promise<boolean> {
+      if (!tauri) return false;
+      try {
+        return Boolean(await tauri.invoke<boolean>('litert_cancel_stream', { streamId }));
+      } catch {
+        return false;
+      }
+    },
+
+    async litertDownloadModel(opts: LiteRtDownloadOptions): Promise<LiteRtModelEntry> {
+      if (!tauri) {
+        throw new Error('Model downloads require the Android app.');
+      }
+      return tauri.invoke<LiteRtModelEntry>('litert_download_model', {
+        sourceUrl: opts.sourceUrl,
+        ...(opts.fileName ? { fileName: opts.fileName } : {}),
+        ...(opts.expectedSha256 ? { expectedSha256: opts.expectedSha256 } : {}),
+      });
+    },
+
+    onLiteRtProgress(cb): () => void {
+      return createSafeUnlisten(tauri, 'zylo://litert-progress', (payload) => {
+        if (payload && typeof payload === 'object' && 'stage' in payload) {
+          cb(payload as LiteRtProgressEvent);
+        }
+      });
     },
 
     hasInstalledTtsPack(): boolean {

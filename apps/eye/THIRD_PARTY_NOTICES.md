@@ -141,3 +141,21 @@ Note: No third-party source code files from the table above are copied verbatim 
 - **Animate UI / React Bits (`MIT` + Commons Clause)**: Rejected — non-OSI Commons Clause restriction.
 - **Unlicensed repositories / snippets**: Rejected — no redistribution grant.
 - **`@google/genai` / Genie 4 live world streaming**: Excluded — requires paid cloud streaming SDK.
+
+---
+
+## 4. Native Android Local AI Runtime (Linked via Gradle, Zero Bundled Weights)
+
+The Android APK (`src-tauri/scripts/configure-android-project.mjs`) links Google's official LiteRT-LM runtime directly from Google Maven (`https://dl.google.com/dl/android/maven2`) so users can run their own `.litertlm` / `.task` model files on-device with zero external server required. **Zero model weights or story files are bundled in the APK.**
+
+| Maven Artifact | Version | SPDX License | Purpose |
+| --- | --- | --- | --- |
+| `com.google.ai.edge.litertlm:litertlm-android` | `0.21.0` | `Apache-2.0` | Official on-device LLM inference engine (`liblitertlm_jni.so`, `libLiteRt.so`) |
+| `com.google.ai.edge.litert:litert-ynnpack` | `2.5.0` | `Apache-2.0` | CPU delegate backend (transitive) |
+| `com.google.ai.edge.litert:litert-gpu` | `2.5.0` | `Apache-2.0` | GPU OpenCL/GL accelerator (`libLiteRtClGlAccelerator.so`, transitive) |
+| `com.google.code.gson:gson` | `2.14.0` | `Apache-2.0` | JSON serialization (transitive) |
+| `org.jetbrains.kotlin:kotlin-reflect` | `2.4.0` | `Apache-2.0` | Kotlin reflection metadata support (transitive) |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-android` | `1.11.0` | `Apache-2.0` | Android coroutine runtime (transitive) |
+
+All three native `arm64-v8a` shared objects (`liblitertlm_jni.so`, `libLiteRt.so`, `libLiteRtClGlAccelerator.so`) are empirically verified at `0x4000` (16 KB) ELF LOAD alignment.
+

@@ -124,7 +124,9 @@ describe('M2 OS-Native Redesign — Tauri v2 bridge, edge-back physics, and CSS 
     assert.ok(shellTs.includes('createHubPulseOverlay'), 'shell-v2.ts must mount hub-pulse overlay');
     assert.ok(css.includes('.m2-wire-pulse.is-gold') && css.includes('.m2-wire-pulse.is-cyan'), 'CSS must define simultaneous gold + cyan pulses');
     assert.ok(css.includes('.m2-wake-iris'), 'CSS must define cold-boot optical iris overlay');
-    assert.ok(css.includes('mix-blend-mode: screen'), 'Hub field must use screen blend lift to pop white wires');
+    assert.ok(!css.includes('mix-blend-mode: screen'), 'Ambient stage must not use offscreen mix-blend-mode: screen');
+    assert.ok(!css.includes('feTurbulence'), 'Grain veil must not run CPU feTurbulence SVG filter');
+    assert.ok(/\.m2-toast\s*\{[^}]*top:\s*calc\(var\(--inset-top\)\s*\+\s*70px\)/.test(css), 'Toast must anchor below topbar');
     assert.ok(modelsTs.includes('formatSpecLabel') && modelsTs.includes('formatEndpointStatus'), 'models.ts must format raw internal IDs and enums');
     assert.ok(!modelsTs.includes('`Compatibility seals · ${ctx.session.getBlindSpecRef()}`'), 'models.ts must not render raw mem_decision-* ref');
 

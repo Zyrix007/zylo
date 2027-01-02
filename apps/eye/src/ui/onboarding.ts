@@ -14,10 +14,21 @@ export interface OnboardingState {
   readonly track: EyeOnboardingTrack | null;
   readonly guidedStep: number;
   readonly pureHarness: boolean;
+  readonly launchTarget: 'hub' | 'terminal' | 'workshop';
+  readonly observerLexicon: boolean;
 }
 
-export function createInitialOnboardingState(pureHarness = true): OnboardingState {
-  return { track: null, guidedStep: 1, pureHarness };
+export function createInitialOnboardingState(
+  pureHarness = true,
+  observerLexicon = true,
+): OnboardingState {
+  return {
+    track: null,
+    guidedStep: 1,
+    pureHarness,
+    launchTarget: 'hub',
+    observerLexicon,
+  };
 }
 
 export function getGuidedStepDescriptor(stepNumber: number) {
@@ -39,17 +50,24 @@ export function advanceOnboardingState(state: OnboardingState): { next: Onboardi
 }
 
 export interface OnboardingCallbacks {
-  readonly onComplete: (result: { readonly track: EyeOnboardingTrack; readonly pureHarness: boolean }) => void;
+  readonly onComplete: (result: {
+    readonly track: EyeOnboardingTrack;
+    readonly pureHarness: boolean;
+    readonly observerLexicon: boolean;
+    readonly launchTarget: 'hub' | 'terminal' | 'workshop';
+  }) => void;
   readonly onHighlightNode?: (nodeId: string | null) => void;
   readonly onPreviewAperture?: (openAmount: number) => void;
+  readonly onToneChange?: (observerLexicon: boolean) => void;
 }
 
 export function mountOnboardingView(
   host: HTMLElement,
   initialPureHarness: boolean,
   callbacks: OnboardingCallbacks,
+  initialObserverLexicon = true,
 ): () => void {
-  let state = createInitialOnboardingState(initialPureHarness);
+  let state = createInitialOnboardingState(initialPureHarness, initialObserverLexicon);
 
   const panel = document.createElement('section');
   panel.className = 'eye-onboarding';
@@ -72,11 +90,87 @@ export function mountOnboardingView(
           : 'eye-btn';
     b.textContent = label;
     b.dataset['active'] = active ? 'true' : 'false';
+    b.setAttribute('aria-pressed', String(active));
     b.addEventListener('click', () => {
       triggerHaptic('tap');
       onClick();
     });
     return b;
+  };
+
+  const renderToggles = (): HTMLElement => {
+    const wrap = document.createElement('div');
+    wrap.className = 'eye-onboard-toggles';
+
+    const modeRow = document.createElement('div');
+    modeRow.className = 'eye-mode-toggle';
+    modeRow.setAttribute('role', 'group');
+    modeRow.setAttribute('aria-label', 'Starting mode');
+    modeRow.append(
+      makeBtn(
+        ONBOARDING_COPY.mode_story_app,
+        () => {
+          state = { ...state, pureHarness: false, launchTarget: 'hub' };
+          render();
+        },
+        'default',
+        state.launchTarget === 'hub',
+      ),
+      makeBtn(
+        ONBOARDING_COPY.mode_pure_harness,
+        () => {
+          state = { ...state, pureHarness: true, launchTarget: 'terminal' };
+          render();
+        },
+        'default',
+        state.launchTarget === 'terminal',
+      ),
+      makeBtn(
+        ONBOARDING_COPY.mode_workshop_bridge,
+        () => {
+          state = { ...state, pureHarness: false, launchTarget: 'workshop' };
+          render();
+        },
+        'default',
+        state.launchTarget === 'workshop',
+      ),
+    );
+
+    const toneRow = document.createElement('div');
+    toneRow.className = 'eye-mode-toggle';
+    toneRow.setAttribute('role', 'group');
+    toneRow.setAttribute('aria-label', 'Label naming style');
+    toneRow.append(
+      makeBtn(
+        ONBOARDING_COPY.tone_observer,
+        () => {
+          state = { ...state, observerLexicon: true };
+          callbacks.onToneChange?.(true);
+          render();
+        },
+        'default',
+        state.observerLexicon,
+      ),
+      makeBtn(
+        ONBOARDING_COPY.tone_plain,
+        () => {
+          state = { ...state, observerLexicon: false };
+          callbacks.onToneChange?.(false);
+          render();
+        },
+        'default',
+        !state.observerLexicon,
+      ),
+    );
+
+    const toneNote = document.createElement('p');
+    toneNote.className = 'eye-onboard-subnote';
+    toneNote.textContent = state.observerLexicon
+      ? 'Chamber, Indexes, Chronicle, Calibrate. Quiet instrument terms.'
+      : 'Stage, Worlds, Ledger, Settings. Plain everyday terms.';
+
+    wrap.append(modeRow, toneRow, toneNote);
+    return wrap;
   };
 
   const render = (): void => {
@@ -92,37 +186,14 @@ export function mountOnboardingView(
     privacy.className = 'eye-privacy-line';
     privacy.textContent = ONBOARDING_COPY.privacy_loyalty;
 
-    const modeRow = document.createElement('div');
-    modeRow.className = 'eye-mode-toggle';
-    modeRow.appendChild(
-      makeBtn(
-        ONBOARDING_COPY.mode_pure_harness,
-        () => {
-          state = { ...state, pureHarness: true };
-          render();
-        },
-        'default',
-        state.pureHarness,
-      ),
-    );
-    modeRow.appendChild(
-      makeBtn(
-        ONBOARDING_COPY.mode_workshop_bridge,
-        () => {
-          state = { ...state, pureHarness: false };
-          render();
-        },
-        'default',
-        !state.pureHarness,
-      ),
-    );
+    const toggles = renderToggles();
 
     if (state.track === null) {
       callbacks.onPreviewAperture?.(0);
 
       const eyebrow = document.createElement('span');
       eyebrow.className = 'eye-boot-eyebrow';
-      eyebrow.textContent = 'Local workspace';
+      eyebrow.textContent = state.observerLexicon ? 'Local chamber' : 'Local workspace';
 
       const title = document.createElement('h1');
       title.className = 'eye-boot-title';
@@ -157,7 +228,11 @@ export function mountOnboardingView(
         }),
       );
 
-      bottomCluster.append(row, modeRow, privacy);
+      const hint = document.createElement('p');
+      hint.className = 'eye-onboard-subnote';
+      hint.textContent = `${ONBOARDING_COPY.clinical_label}: ${ONBOARDING_COPY.clinical_hint} ${ONBOARDING_COPY.guided_label}: ${ONBOARDING_COPY.guided_hint}`;
+
+      bottomCluster.append(row, hint, toggles, privacy);
       panel.append(topCluster, bottomCluster);
       return;
     }
@@ -188,7 +263,12 @@ export function mountOnboardingView(
           ONBOARDING_COPY.clinical_screen.cta_enter,
           () => {
             triggerHaptic('portal');
-            callbacks.onComplete({ track: 'clinical', pureHarness: state.pureHarness });
+            callbacks.onComplete({
+              track: 'clinical',
+              pureHarness: state.pureHarness,
+              observerLexicon: state.observerLexicon,
+              launchTarget: state.launchTarget,
+            });
           },
           'primary',
         ),
@@ -205,7 +285,7 @@ export function mountOnboardingView(
         ),
       );
 
-      bottomCluster.append(actions, modeRow, privacy);
+      bottomCluster.append(actions, toggles, privacy);
       panel.append(topCluster, bottomCluster);
       return;
     }
@@ -238,7 +318,12 @@ export function mountOnboardingView(
           const res = advanceOnboardingState(state);
           if (res.completed) {
             triggerHaptic('portal');
-            callbacks.onComplete({ track: 'guided', pureHarness: state.pureHarness });
+            callbacks.onComplete({
+              track: 'guided',
+              pureHarness: state.pureHarness,
+              observerLexicon: state.observerLexicon,
+              launchTarget: state.launchTarget,
+            });
           } else {
             state = res.next;
             render();
@@ -264,7 +349,7 @@ export function mountOnboardingView(
       ),
     );
 
-    bottomCluster.append(actions, privacy);
+    bottomCluster.append(actions, toggles, privacy);
     panel.append(topCluster, bottomCluster);
   };
 

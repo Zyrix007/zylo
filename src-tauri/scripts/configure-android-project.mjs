@@ -31,8 +31,13 @@ function patchGradle(gradlePath) {
   txt = txt.replace(/targetSdk\s*=\s*\d+/, 'targetSdk = 36');
   txt = txt.replace(/minSdk\s*=\s*\d+/, 'minSdk = 24');
 
+  // Pin release identity versionName alongside tauri.conf.json
+  if (/versionName\s*=\s*"[^"]*"/.test(txt)) {
+    txt = txt.replace(/versionName\s*=\s*"[^"]*"/, 'versionName = "1.0.0-rc.1"');
+  }
+
   // Ensure uncompressed 16 KB-aligned native libs + no Google encrypted dependency block
-  // Enable R8 minification & resource shrinking for release with explicit Tauri/plugin keep rules
+  // Enable R8 minification & resource shrinking for release with explicit Tauri/plugin/LiteRT keep rules
   const marker = '// ZYLO_M2_PACKAGING';
   if (!txt.includes(marker)) {
     const extra = `
@@ -62,7 +67,7 @@ android {
     txt += extra;
   }
   fs.writeFileSync(gradlePath, txt, 'utf8');
-  console.log(`Patched ${gradlePath} (compileSdk=36, targetSdk=36, minSdk=24, useLegacyPackaging=false, r8=true)`);
+  console.log(`Patched ${gradlePath} (compileSdk=36, targetSdk=36, minSdk=24, versionName=1.0.0-rc.1, useLegacyPackaging=false, r8=true)`);
 }
 
 function ensureAppDeps(gradlePath) {
@@ -71,6 +76,7 @@ function ensureAppDeps(gradlePath) {
     'implementation("androidx.activity:activity-ktx:1.9.3")',
     'implementation("androidx.core:core-ktx:1.15.0")',
     'implementation("androidx.core:core-splashscreen:1.0.1")',
+    'implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")',
   ];
   const depsIdx = txt.indexOf('dependencies {');
   if (depsIdx === -1) return;
@@ -85,7 +91,7 @@ function ensureAppDeps(gradlePath) {
     const insertAt = depsIdx + 'dependencies {'.length;
     txt = txt.slice(0, insertAt) + '\n' + additions + txt.slice(insertAt);
     fs.writeFileSync(gradlePath, txt, 'utf8');
-    console.log(`Added AndroidX deps to ${gradlePath}`);
+    console.log(`Added AndroidX + LiteRT-LM 0.21.0 deps to ${gradlePath}`);
   }
 }
 

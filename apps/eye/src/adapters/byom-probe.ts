@@ -68,38 +68,71 @@ function normalizeBaseUrl(raw: string): { url: URL; modelsUrl: string } {
   return { url: parsed, modelsUrl };
 }
 
-function inferRuntime(url: URL, hint?: SseRuntimeProfileId): SseRuntimeProfileId {
-  if (hint) return hint;
-  const port = url.port;
-  if (port === '8000') return 'litert_lm';
-  if (port === '11434') return 'ollama';
-  if (port === '8080') return 'llama_cpp';
-  return 'openai_ofm';
+/**
+ * Infers the default runtime adapter profile from an endpoint URL.
+ * Always picks `openai_ofm` for `https://` cloud endpoints unless explicitly overridden.
+ */
+export function inferRuntimeFromUrl(rawUrl: string): SseRuntimeProfileId {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return 'openai_ofm';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return 'openai_ofm';
+    const port = parsed.port;
+    if (port === '8000') return 'litert_lm';
+    if (port === '11434') return 'ollama';
+    if (port === '8080') return 'llama_cpp';
+    return 'openai_ofm';
+  } catch {
+    if (/^https:\/\//i.test(trimmed)) return 'openai_ofm';
+    if (/:8000(\/|$)/.test(trimmed)) return 'litert_lm';
+    if (/:11434(\/|$)/.test(trimmed)) return 'ollama';
+    if (/:8080(\/|$)/.test(trimmed)) return 'llama_cpp';
+    return 'openai_ofm';
+  }
 }
 
-function parseModelIds(body: unknown): string[] {
-  if (typeof body !== 'object' || body === null) return [];
-  const rec = body as Record<string, unknown>;
-  const data = rec['data'];
-  if (Array.isArray(data)) {
-    return data
-      .map((item) => (typeof item === 'object' && item !== null ? (item as Record<string, unknown>)['id'] : null))
-      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+function inferRuntime(url: URL, hint?: SseRuntimeProfileId): SseRuntimeProfileId {
+  if (hint) return hint;
+  return inferRuntimeFromUrl(url.href);
+}
+
+export function parseModelIds(body: unknown): string[] {
+  let parsed: unknown = body;
+  if (typeof body === 'string') {
+    const trimmed = body.trim();
+    if (!trimmed) return [];
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
   }
-  const models = rec['models'];
-  if (Array.isArray(models)) {
-    return models
-      .map((item) => {
-        if (typeof item === 'string') return item;
-        if (typeof item === 'object' && item !== null) {
-          const r = item as Record<string, unknown>;
-          return typeof r['name'] === 'string' ? r['name'] : typeof r['id'] === 'string' ? r['id'] : null;
-        }
-        return null;
-      })
-      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+  const seen = new Set<string>();
+  const push = (raw: unknown): void => {
+    if (typeof raw === 'string') {
+      const clean = raw.trim();
+      if (clean) seen.add(clean);
+    }
+  };
+  const visitList = (arr: readonly unknown[]): void => {
+    for (const item of arr) {
+      if (typeof item === 'string') {
+        push(item);
+      } else if (typeof item === 'object' && item !== null) {
+        const r = item as Record<string, unknown>;
+        push(r['id'] ?? r['name'] ?? r['model']);
+      }
+    }
+  };
+  if (Array.isArray(parsed)) {
+    visitList(parsed);
+  } else if (typeof parsed === 'object' && parsed !== null) {
+    const rec = parsed as Record<string, unknown>;
+    if (Array.isArray(rec['data'])) visitList(rec['data']);
+    if (Array.isArray(rec['models'])) visitList(rec['models']);
   }
-  return [];
+  return [...seen].sort((a, b) => a.localeCompare(b));
 }
 
 /**

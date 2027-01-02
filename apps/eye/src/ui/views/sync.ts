@@ -112,6 +112,20 @@ export function mountSyncView(ctx: M2ViewContext): M2MountedView {
     form.className = 'm2-form-pad';
 
     if (!st.connected) {
+      const disclosure = document.createElement('p');
+      disclosure.className = 'm2-muted';
+      disclosure.textContent =
+        'No built-in GitHub OAuth client_id is embedded in this release. Your worlds stay strictly local unless you supply your own GitHub OAuth App client_id (Device Flow enabled, zero secret required).';
+
+      const adv = document.createElement('details');
+      adv.className = 'm2-details';
+      const advSum = document.createElement('summary');
+      advSum.className = 'm2-details-summary';
+      advSum.textContent = 'Connect your own GitHub OAuth App (advanced)';
+
+      const advBody = document.createElement('div');
+      advBody.className = 'm2-stack-xs';
+
       const clientInput = document.createElement('input');
       clientInput.type = 'text';
       clientInput.className = 'm2-input';
@@ -131,16 +145,18 @@ export function mountSyncView(ctx: M2ViewContext): M2MountedView {
       const ghBtn = document.createElement('button');
       ghBtn.type = 'button';
       ghBtn.className = 'm2-btn m2-btn-primary';
-      ghBtn.textContent = 'Sign in with GitHub';
+      ghBtn.textContent = 'Start GitHub Device Flow';
       ghBtn.addEventListener('click', () => {
         savedClientId = clientInput.value.trim();
         savedRepo = repoInput.value.trim() || 'zylo-private-ledger';
+        if (!savedClientId) {
+          ctx.toast('Enter your GitHub OAuth App client_id first.');
+          return;
+        }
         ctx.bridge.haptic('medium');
         void (async () => {
-          if (savedClientId) {
-            await ctx.bridge.syncGithubConfigure(savedClientId, savedRepo);
-          }
-          const ch = await ctx.bridge.syncGithubDeviceStart(savedClientId || undefined);
+          await ctx.bridge.syncGithubConfigure(savedClientId, savedRepo);
+          const ch = await ctx.bridge.syncGithubDeviceStart(savedClientId);
           deviceBox.innerHTML = '';
           deviceBox.hidden = false;
           if (ch.supported && ch.userCode) {
@@ -175,14 +191,16 @@ export function mountSyncView(ctx: M2ViewContext): M2MountedView {
             const msg = document.createElement('p');
             msg.className = 'm2-muted';
             msg.textContent = ctx.bridge.isNative
-              ? 'Provide a GitHub OAuth App client_id above with Device Flow enabled. Zero client_secret is embedded.'
-              : 'GitHub OAuth Device Flow requires the Tauri v2 Android shell. Zero server secret is embedded in Zylo.';
+              ? 'Verify that Device Flow is enabled on your GitHub OAuth App.'
+              : 'GitHub OAuth Device Flow requires the Android app. Zero server secret is embedded in Zylo.';
             deviceBox.appendChild(msg);
           }
         })();
       });
       btnRow.appendChild(ghBtn);
-      form.append(clientInput, repoInput, btnRow);
+      advBody.append(clientInput, repoInput, btnRow);
+      adv.append(advSum, advBody);
+      form.append(disclosure, adv);
     } else {
       const btnRow = document.createElement('div');
       btnRow.className = 'm2-btn-row';

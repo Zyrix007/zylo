@@ -77,6 +77,7 @@ import {
 import { probeEyeHardware, type EyeHardwareCapabilities } from './hardware.js';
 import { probeByomEndpoint, type ByomProbeResult } from './byom-probe.js';
 import {
+  StreamingThinkStripper,
   streamRuntimeTurn,
   type SseRuntimeProfileId,
   type StreamStateEvent,
@@ -154,7 +155,7 @@ export interface EyeHardwareRecommendation {
 
 export interface EyeHardwarePanelData {
   readonly capabilities: EyeHardwareCapabilities;
-  readonly estimate_only: true;
+  readonly estimate_only: boolean;
   readonly recommendations: readonly EyeHardwareRecommendation[];
 }
 
@@ -255,6 +256,10 @@ export class EyeSession {
   lastStreamState: StreamStateEvent | null = null;
   activeEndpointKey: string | null = null;
   activeVaultKeyRef: string | null = null;
+  selectedModelId: string | null = null;
+  localEngineBackend: 'gpu' | 'cpu' = 'gpu';
+  localEngineThinking = false;
+  useBuiltInLiteRt = false;
   modelProfiles: EyeModelProfile[] = [];
   activeProfileId: string | null = null;
   wikiBinding: WikiBindingState | null = null;
@@ -267,6 +272,7 @@ export class EyeSession {
 
   private activeAbort: AbortController | null = null;
   private activeNativeStreamId: string | null = null;
+  private activeLiteRtStreamId: string | null = null;
   private lastNativeSeq = 0;
   private episodeCounter = 0;
   private snapshotCounter = 0;
@@ -289,7 +295,9 @@ export class EyeSession {
   static async create(opts: EyeSessionInitOptions = {}): Promise<EyeSession> {
     const bundle = await createEyeStoreBundle({
       ...(opts.pcm ? { pcm: opts.pcm } : {}),
-      preferredVectorBackend: opts.preferredVectorBackend ?? 'memory',
+      ...(opts.preferredVectorBackend !== undefined
+        ? { preferredVectorBackend: opts.preferredVectorBackend }
+        : {}),
     });
     const session = new EyeSession(bundle, opts);
     if (Object.keys(session.baseMap.nodes).length > 0) {
@@ -861,6 +869,11 @@ export class EyeSession {
 
   cancelActiveStream(): boolean {
     let didCancel = false;
+    if (this.activeLiteRtStreamId && this.nativeBridge) {
+      void this.nativeBridge.litertCancelStream(this.activeLiteRtStreamId);
+      this.activeLiteRtStreamId = null;
+      didCancel = true;
+    }
     if (this.activeNativeStreamId && this.nativeBridge) {
       void this.nativeBridge.sseAbort(this.activeNativeStreamId);
       this.activeNativeStreamId = null;
@@ -885,11 +898,243 @@ export class EyeSession {
     return missed.length;
   }
 
+  private shouldInjectStoryContext(): boolean {
+    if (this.pureHarness) return false;
+    if (this.baseMap.base_map_id.startsWith('bmap_empty')) return false;
+    return Object.keys(this.baseMap.nodes).length > 0;
+  }
+
+  async runLiteRtLocalTurn(options: {
+    promptText: string;
+    systemPrompt?: string;
+    enableThinking?: boolean;
+    temperature?: number;
+    maxOutputTokens?: number;
+    onState?: (ev: StreamStateEvent) => void;
+    onVisibleDelta?: (delta: string) => void;
+  }): Promise<StreamTurnResult> {
+    if (!this.nativeBridge?.isNative) {
+      return {
+        ok: false,
+        phase: 'error',
+        runtime: 'litert_lm',
+        text: '',
+        raw_text: '',
+        thinking: { text: '', strippedCount: 0, unclosedStripped: false, thinkingCharsRemoved: 0 },
+        elapsed_ms: 0,
+        ttfb_ms: null,
+        chunks_received: 0,
+        frames_received: 0,
+        error_code: 'FETCH_ERROR',
+        error_message: 'Built-in LiteRT-LM runtime requires the Android app.',
+      };
+    }
+
+    this.cancelActiveStream();
+    const ctrl = new AbortController();
+    this.activeAbort = ctrl;
+    const startedAt = Date.now();
+    let ttfbMs: number | null = null;
+    let chunksReceived = 0;
+    let framesReceived = 0;
+    let rawText = '';
+    const thinkStripper = new StreamingThinkStripper();
+
+    const sysContext =
+      options.systemPrompt !== undefined
+        ? options.systemPrompt
+        : this.shouldInjectStoryContext()
+          ? composeTurnSystemContext({
+              baseMapId: this.baseMap.base_map_id,
+              stage: this.manifest.stage,
+              gravity: this.manifest.gravity,
+              ladder: this.getActiveTier(),
+              taskClass: 'story_turn',
+              pacing: this.habit7Pacing,
+              suggestionBox: this.suggestionBox,
+              characterProfiles: this.characterRegistry,
+              activeCharacterIds: this.activeCharacterIds,
+            }).systemContext
+          : '';
+
+    const emitState = (phase: StreamStateEvent['phase'], detail?: string): void => {
+      const ev: StreamStateEvent = {
+        phase,
+        elapsed_ms: Date.now() - startedAt,
+        ttfb_ms: ttfbMs,
+        chunks_received: chunksReceived,
+        thinking_active: phase === 'thinking',
+        ...(detail ? { detail } : {}),
+      };
+      this.lastStreamState = ev;
+      options.onState?.(ev);
+    };
+
+    emitState('connecting', 'Starting local engine');
+
+    let streamId: string | null = null;
+    let settled = false;
+    const pendingChunks: Array<{ streamId: string; seq: number; kind: string; data: string }> = [];
+    const seenSeq = new Set<number>();
+
+    let resolveDone: ((res: { kind: string; data: string }) => void) | null = null;
+    const donePromise = new Promise<{ kind: string; data: string }>((resolve) => {
+      resolveDone = resolve;
+    });
+
+    const processChunk = (ev: { streamId: string; seq: number; kind: string; data: string }): void => {
+      if (settled) return;
+      if (!streamId) {
+        pendingChunks.push(ev);
+        return;
+      }
+      if (ev.streamId !== streamId) return;
+      if (seenSeq.has(ev.seq)) return;
+      seenSeq.add(ev.seq);
+
+      if (ev.kind === 'data') {
+        if (ev.data === '[DONE]') return;
+        framesReceived += 1;
+        let delta = '';
+        let reasoning = '';
+        try {
+          const parsed = JSON.parse(ev.data) as {
+            choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
+          };
+          delta = parsed.choices?.[0]?.delta?.content ?? '';
+          reasoning = parsed.choices?.[0]?.delta?.reasoning_content ?? '';
+        } catch {
+          delta = ev.data;
+        }
+        if (reasoning) {
+          emitState('thinking', 'Reasoning locally');
+        }
+        if (delta) {
+          if (ttfbMs === null) ttfbMs = Date.now() - startedAt;
+          chunksReceived += 1;
+          rawText += delta;
+          const visible = thinkStripper.push(delta);
+          if (visible) {
+            emitState('streaming', 'Streaming on device');
+            options.onVisibleDelta?.(visible);
+          }
+        }
+      } else if (ev.kind === 'done' || ev.kind === 'aborted' || ev.kind === 'error') {
+        settled = true;
+        resolveDone?.({ kind: ev.kind, data: ev.data });
+      }
+    };
+
+    const unlisten = this.nativeBridge.onSseChunk((ev) => processChunk(ev));
+    const onAbort = (): void => {
+      if (streamId) {
+        void this.nativeBridge?.litertCancelStream(streamId);
+      }
+      if (!settled) {
+        settled = true;
+        resolveDone?.({ kind: 'aborted', data: 'Stopped by user.' });
+      }
+    };
+    ctrl.signal.addEventListener('abort', onAbort, { once: true });
+
+    try {
+      streamId = await this.nativeBridge.litertGenerateStream({
+        systemPrompt: sysContext,
+        userPrompt: options.promptText,
+        temperature: options.temperature ?? 0.7,
+        topK: 40,
+        seed: 42,
+        maxOutputTokens: options.maxOutputTokens ?? 1024,
+        enableThinking: options.enableThinking ?? this.localEngineThinking,
+      });
+      this.activeLiteRtStreamId = streamId;
+      emitState('prefill', 'Preparing local context');
+      const queued = pendingChunks.splice(0);
+      for (const q of queued) processChunk(q);
+
+      const terminal = await donePromise;
+      const thinking = thinkStripper.finalize();
+      if (terminal.kind === 'done') {
+        this.currentTurn += 1;
+        emitState('complete', 'Complete');
+        return {
+          ok: true,
+          phase: 'complete',
+          runtime: 'litert_lm',
+          text: thinking.text,
+          raw_text: rawText,
+          thinking,
+          elapsed_ms: Date.now() - startedAt,
+          ttfb_ms: ttfbMs,
+          chunks_received: chunksReceived,
+          frames_received: framesReceived,
+          error_code: null,
+          error_message: null,
+        };
+      }
+      if (terminal.kind === 'aborted') {
+        emitState('aborted', terminal.data || 'Stopped');
+        return {
+          ok: false,
+          phase: 'aborted',
+          runtime: 'litert_lm',
+          text: '',
+          raw_text: rawText,
+          thinking,
+          elapsed_ms: Date.now() - startedAt,
+          ttfb_ms: ttfbMs,
+          chunks_received: chunksReceived,
+          frames_received: framesReceived,
+          error_code: 'ABORTED',
+          error_message: terminal.data || 'Stopped by user.',
+        };
+      }
+      emitState('error', terminal.data || 'Local engine error');
+      return {
+        ok: false,
+        phase: 'error',
+        runtime: 'litert_lm',
+        text: '',
+        raw_text: rawText,
+        thinking,
+        elapsed_ms: Date.now() - startedAt,
+        ttfb_ms: ttfbMs,
+        chunks_received: chunksReceived,
+        frames_received: framesReceived,
+        error_code: 'FETCH_ERROR',
+        error_message: terminal.data || 'Local engine error.',
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      emitState('error', msg);
+      return {
+        ok: false,
+        phase: 'error',
+        runtime: 'litert_lm',
+        text: '',
+        raw_text: rawText,
+        thinking: thinkStripper.finalize(),
+        elapsed_ms: Date.now() - startedAt,
+        ttfb_ms: ttfbMs,
+        chunks_received: chunksReceived,
+        frames_received: framesReceived,
+        error_code: 'FETCH_ERROR',
+        error_message: msg,
+      };
+    } finally {
+      unlisten();
+      ctrl.signal.removeEventListener('abort', onAbort);
+      if (this.activeAbort === ctrl) this.activeAbort = null;
+      this.activeLiteRtStreamId = null;
+    }
+  }
+
   async runLiveStreamTurn(options: {
     url: string;
     runtime: SseRuntimeProfileId;
     model: string;
     promptText: string;
+    systemPromptOverride?: string;
     apiKey?: string;
     vaultKeyRef?: string;
     timeoutMs?: number;
@@ -900,27 +1145,33 @@ export class EyeSession {
     this.cancelActiveStream();
     const ctrl = new AbortController();
     this.activeAbort = ctrl;
-    const composed = composeTurnSystemContext({
-      baseMapId: this.baseMap.base_map_id,
-      stage: this.manifest.stage,
-      gravity: this.manifest.gravity,
-      ladder: this.getActiveTier(),
-      taskClass: 'story_turn',
-      pacing: this.habit7Pacing,
-      suggestionBox: this.suggestionBox,
-      characterProfiles: this.characterRegistry,
-      activeCharacterIds: this.activeCharacterIds,
-    });
-    const dry = await this.runDryRunTurn(options.promptText);
+    const injectStory = options.systemPromptOverride === undefined && this.shouldInjectStoryContext();
+    const systemContext =
+      options.systemPromptOverride !== undefined
+        ? options.systemPromptOverride
+        : injectStory
+          ? composeTurnSystemContext({
+              baseMapId: this.baseMap.base_map_id,
+              stage: this.manifest.stage,
+              gravity: this.manifest.gravity,
+              ladder: this.getActiveTier(),
+              taskClass: 'story_turn',
+              pacing: this.habit7Pacing,
+              suggestionBox: this.suggestionBox,
+              characterProfiles: this.characterRegistry,
+              activeCharacterIds: this.activeCharacterIds,
+            }).systemContext
+          : '';
+    const dry = injectStory ? await this.runDryRunTurn(options.promptText) : null;
     const keyRef = options.vaultKeyRef ?? this.activeVaultKeyRef ?? undefined;
     try {
       const res = await streamRuntimeTurn({
         url: options.url,
         runtime: options.runtime,
         model: options.model,
-        systemContext: composed.systemContext,
+        systemContext,
         userPrompt: options.promptText,
-        vectorHits: dry.vector_context.hits,
+        vectorHits: dry?.vector_context.hits ?? [],
         ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : this.activeEndpointKey ? { apiKey: this.activeEndpointKey } : {}),
         ...(keyRef ? { vaultKeyRef: keyRef } : {}),
         ...(this.nativeBridge ? { nativeBridge: this.nativeBridge } : {}),
@@ -948,9 +1199,9 @@ export class EyeSession {
     }
   }
 
-  // --- Hardware / Model Recommender Panel (estimate-only in WebView) ---
+  // --- Hardware / Model Recommender Panel (real native RAM when provided) ---
 
-  getHardwarePanelData(overrideHw?: EyeHardwareCapabilities): EyeHardwarePanelData {
+  getHardwarePanelData(overrideHw?: EyeHardwareCapabilities, nativeMeasured = false): EyeHardwarePanelData {
     const cap = overrideHw ?? probeEyeHardware();
     const ram = cap.device_memory_gb ?? 0;
     const recommendations: EyeHardwareRecommendation[] = [
@@ -959,33 +1210,26 @@ export class EyeSession {
         lane: 'standard',
         min_memory_gb: 4,
         compatible: ram === 0 ? false : ram >= 4,
-        note: 'Baseline local lane when memory >= 4 GB.',
+        note: 'Fast on-device LiteRT-LM baseline when memory >= 4 GB.',
       },
       {
-        label: 'Compact Local (2B-3B Q4, Permissive)',
-        lane: 'permissive',
-        min_memory_gb: 4,
-        compatible: ram === 0 ? false : ram >= 4,
-        note: 'Unfiltered local lane for dual-projection play.',
-      },
-      {
-        label: 'Mid Local (4B-8B Q4, Standard)',
-        lane: 'standard',
-        min_memory_gb: 6,
-        compatible: ram === 0 ? false : ram >= 6,
-        note: 'Recommended when memory >= 6 GB (Thinking OFF by default for 4B GPU).',
-      },
-      {
-        label: 'Mid Local (4B-8B Q4, Permissive)',
+        label: 'Mid Local (Gemma 4 E2B / 4B Q4)',
         lane: 'permissive',
         min_memory_gb: 6,
         compatible: ram === 0 ? false : ram >= 6,
-        note: 'Unfiltered mid-tier local lane.',
+        note: 'Recommended when memory >= 6 GB (thinking OFF by default for GPU speed).',
+      },
+      {
+        label: 'Flagship Local (Gemma 4 E4B / 8B Q4)',
+        lane: 'permissive',
+        min_memory_gb: 10,
+        compatible: ram === 0 ? false : ram >= 10,
+        note: 'Suitable for devices with >= 10 GB detected RAM via native probe.',
       },
     ];
     return {
       capabilities: cap,
-      estimate_only: true,
+      estimate_only: !nativeMeasured,
       recommendations,
     };
   }

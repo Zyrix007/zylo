@@ -127,5 +127,10 @@ describe('M2 OS-Native Redesign — Tauri v2 bridge, edge-back physics, and CSS 
     assert.ok(css.includes('mix-blend-mode: screen'), 'Hub field must use screen blend lift to pop white wires');
     assert.ok(modelsTs.includes('formatSpecLabel') && modelsTs.includes('formatEndpointStatus'), 'models.ts must format raw internal IDs and enums');
     assert.ok(!modelsTs.includes('`Compatibility seals · ${ctx.session.getBlindSpecRef()}`'), 'models.ts must not render raw mem_decision-* ref');
+
+    const worldsTs = fs.readFileSync(path.join(EYE_ROOT, 'src', 'ui', 'views', 'worlds.ts'), 'utf8');
+    assert.ok(worldsTs.includes('New World Slot') && worldsTs.includes('m2-world-vines'), 'worlds.ts must restore New World Slot and connecting branch thread');
+    assert.ok(worldsTs.includes("'Gallery'") && worldsTs.includes("'State'") && worldsTs.includes("'Timeline'"), 'worlds.ts must restore Gallery/State/Timeline strip');
+    assert.ok(css.includes('.m2-world-vines') && css.includes('.m2-world-card.is-right'), 'CSS must style staggered 2.5D museum plates and branch vines');
   });
 });

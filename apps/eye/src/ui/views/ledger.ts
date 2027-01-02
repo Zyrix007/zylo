@@ -90,9 +90,10 @@ export function mountLedgerView(ctx: M2ViewContext, initialTab: LedgerTab = 'che
     saveBtn.textContent = 'Save snapshot';
     saveBtn.addEventListener('click', () => {
       const snap = ctx.session.saveSnapshot();
+      const label = snap.snapshot_id.replace(/^snap_/i, 'checkpoint ');
       ctx.bridge.haptic('success');
       ctx.fireWireBurst('replay');
-      ctx.toast(`Saved ${snap.snapshot_id}.`);
+      ctx.toast(`Saved ${label}.`);
       render();
     });
     const closeBtn = document.createElement('button');

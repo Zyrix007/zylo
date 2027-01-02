@@ -247,6 +247,12 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
       const who = document.createElement('span');
       who.className = 'm2-turn-speaker';
       who.textContent = turn.speaker ?? (turn.kind === 'system' ? 'Ledger' : turn.kind === 'input' ? media.playerName : media.characterName);
+      if (turn.kind === 'narration' && idx === ctx.turns.length - 1) {
+        const pin = document.createElement('span');
+        pin.className = 'm2-speaker-dot';
+        pin.setAttribute('aria-hidden', 'true');
+        who.appendChild(pin);
+      }
       const meta = document.createElement('span');
       meta.className = `m2-turn-meta${turn.accent ? ' is-accent' : ''}`;
       meta.textContent = turn.meta;
@@ -265,10 +271,10 @@ export function mountStageView(ctx: M2ViewContext): M2MountedView {
           ['Reroll', () => ctx.dispatchPrompt('Generate an alternate beat from the same state.')],
           ['Branch', () => {
             try {
-              const id = `fork_${ctx.session.forks.length + 1}`;
-              ctx.session.createWhatIfFork(id);
+              const nextNum = ctx.session.forks.length + 1;
+              ctx.session.createWhatIfFork(`fork_${nextNum}`);
               ctx.bridge.haptic('success');
-              ctx.toast(`Created branch ${id}.`);
+              ctx.toast(`Created Branch ${nextNum}.`);
             } catch (err) {
               ctx.toast(err instanceof Error ? err.message : String(err));
             }

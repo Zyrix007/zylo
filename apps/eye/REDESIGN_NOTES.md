@@ -71,25 +71,34 @@ All visual upgrades live strictly in the shell/CSS/overlay layer (`0 B` diff on 
    - `ledger.ts` & `worlds.ts`: humanized `snap_001` → `Checkpoint 001`, `fork_1` → `Branch 1`, and dropped raw `character_id` from Cast subtitles.
    - `packs.ts`: resolved download progress label to the catalog pack title instead of raw `packId`.
 
+## Surgical Phase 1.8 Craft Restore (On Top of `492bd23`)
+
+- **Worlds (`apps/eye/src/ui/views/worlds.ts`, `apps/eye/styles/m2-native.css`):**
+  - Restored the tungsten-underlined `Gallery / State / Timeline` tab strip (`.m2-tab-rail` + `.m2-tab`, `>=56px`).
+  - Restored staggered 2-column 2.5D museum plates (`aspect-ratio: 3/4`, subtle `±6deg` cant flattening on center scroll / hover / focus-within, warm tungsten active border and pinpoint dot on active badges and the `• Active` filter pill).
+  - Restored the connecting white + warm-gold branch thread SVG (`.m2-world-vines` with synaptic junction rings and animated pulses, paused under reduced motion).
+  - Restored the honest `New World Slot` dashed plate in Empty-App mode (opens `Timeline` tab) alongside the 4 architectural showcase plates (`Meridian Relay`, `Outer-Sector Archive`, `Null-Spire`, `Kestrel Vault`) when `workbenchActive` is enabled.
+  - Wired `State` (`getWorldStateView` stats + cold-storage recall) and `Timeline` (vertical threaded trunk/branches + `Create what-if branch` + `Promote aftermath`).
+- **Stage & Ledger micro-touches:** Added the subtle warm-tungsten active speaker pinpoint dot beside the latest narration speaker in `stage.ts` (matching Phase 1.8), and humanized the remaining raw `fork_N` / `snap_N` toasts in `stage.ts` and `ledger.ts`.
+- Hub, cold-boot wake, dual gold+cyan pulses, white wires, bottom floating rail, and M2 plumbing remain untouched.
+
 ## Verification Ledger
 
 - **TypeScript:** `npx tsc -p apps/eye/tsconfig.json` and `npx tsc -p apps/eye/tsconfig.test.json` — **0 errors**
-- **Tests:** `49/49` passing (`8/8` suites, including expanded `m2-native.test.ts` guards for `hub-pulse`, simultaneous gold+cyan pulses, wake iris, screen-blend wire boost, and humanized `models.ts` copy)
-- **A4 Bundle-Graph Audit:** `0 violations` (`zylo-core:src:40`, `zylo-core:dist:40`, `bridge:src:15`, `bridge:dist:15`, `eye:src:47`, `eye:dist:47`; static assets `802,421 B / 1,048,576 B`)
+- **Tests:** `49/49` passing (`8/8` suites, including regression assertions for `Gallery/State/Timeline`, `New World Slot`, `.m2-world-vines`, and `.m2-world-card.is-right`)
+- **A4 Bundle-Graph Audit:** `0 violations` (`eye:src:47`, `eye:dist:47`; static assets `824,280 B / 1,048,576 B`)
 - **Frozen Diffs vs `d2741f2`:** `src/` `0 B`, `zylo-dev/src/ipc.ts` `0 B`, root `package.json` `0 B`, `apps/eye/src/graphics/` `0 B`
 - **Byte Ledger (level-9 gzip, `.d.ts`/`.map`/`scripts/`/`tests/` excluded):**
-  - Active served (`index.html` + `design-tokens.css` + `m2-native.css` + `assets/` + ES-traced JS from `./dist/ui/shell-v2.js`): **41 files | `551,440 B` (`538.52 KB`) raw | `157,573 B` (`153.88 KB`) gz** (`46.12 KB gz` headroom under `200 KB gz`)
-  - Active JS only (`shell-v2.js` traced): **37 files | `465,414 B` (`454.51 KB`) raw | `123,979 B` (`121.07 KB`) gz**
-  - Active CSS only (`design-tokens.css` + `m2-native.css`): **2 files | `64,306 B` (`62.80 KB`) raw | `12,672 B` (`12.38 KB`) gz** (`m2-native.css`: `2,450` lines vs legacy `eye.css`: `3,571` lines)
-- **Playwright Visual & DOM Audit** (SwiftShader CPU WebGL — **not** a substitute for real phone GPU fps):
-  - Mobile `390×844@2x` (`has_touch=True`): cold-boot wake start/mid/late/settled frames, Hub constellation (`10` silk wires, `10` gold pulses, `10` cyan pulses), Models and seals (`Blind mode v3`, `Endpoint · Unprobed`, `personal and props`, zero `mem_decision`), Stage (`Sandbox · 0 entries`, `pulseOpacityOffHub: 0`)
-  - Desktop `1440×900` (fine pointer): Hub constellation + reticle chromatic burst peak
+  - Active served (`index.html` + `design-tokens.css` + `m2-native.css` + `assets/` + ES-traced JS from `./dist/ui/shell-v2.js`): **41 files | `573,299 B` raw | `161,701 B` (`157.91 KB`) gz** (`42.09 KB gz` headroom under `200 KB gz`)
+  - Active CSS (`m2-native.css`): `2,612` lines (vs legacy `eye.css`: `3,571` lines)
+- **Playwright Visual & DOM Audit** (SwiftShader CPU WebGL — verify final feel on real phone GPU):
+  - Mobile `390×844@2x` (`has_touch=True`): Hub, cold-boot wake frames, Worlds `Gallery` (empty + showcase), `State`, `Timeline`, Stage preview (active speaker pinpoint), Models and seals
   - `0` console errors, `0` page errors, `0` horizontal overflow, `0` targets below `56px`, `0` keycaps visible on mobile Hub, `0` exclamation marks
 
 ## Side-by-Side Phone Checklist (`http://127.0.0.1:4173/apps/eye/`)
 
-1. **Cold-boot wake:** Force-reload on phone and confirm the dual gold+cyan horizontal ignition seam charges from center, the optical iris rotates cleanly without stretching, the center pin vanishes early, and the almond eyelid parts smoothly into the Hub with a chromatic shockwave (~0.95s; tap anywhere to skip).
-2. **White filament wire pop & dual pulse:** Confirm white WebGL2 + silk Bezier wires stand out cleanly against `#060709` obsidian (no milky grey wash), with warm gold and cool cyan pulses counter-traveling simultaneously along the graph and orbiting `Play`. Drag the field to verify 1:1 parallax tracking.
-3. **Reticle tap burst:** Tap the top-left Zylo eye reticle to trigger the twin gold+cyan expanding shockwave rings.
-4. **Copy & off-Hub rest:** Open `Models and seals` to confirm `Blind mode v3`, `Endpoint · Unprobed`, and `personal and props` (no raw `mem_decision-*` IDs). Open `Stage` (`Sandbox · 0 entries`) and confirm the Hub pulse layer fades out cleanly with paused animations.
-5. **Reduced motion:** Toggle `Reduced motion` in Settings and return to Hub — confirm pulses/iris stop moving while crisp static white wires and positioned plaques remain intact.
+1. **Cold-boot wake:** Force-reload on phone and confirm the dual gold+cyan horizontal ignition seam charges from center, the optical iris rotates cleanly without stretching, the center pin vanishes early, and the almond eyelid parts smoothly into the Hub (~0.95s; tap anywhere to skip).
+2. **White filament wire pop & dual pulse:** Confirm white WebGL2 + silk Bezier wires stand out cleanly against `#060709` obsidian, with warm gold and cool cyan pulses counter-traveling simultaneously along the graph and orbiting `Play`. Drag the field to verify 1:1 parallax tracking.
+3. **Worlds museum gallery:** Check `Gallery / State / Timeline` underlined strip, staggered 2.5D canted plates (`Empty Ledger` + `New World Slot` in Empty App mode; 4 plates in preview mode), gold/white connecting branch thread, and `• Active` filter pill.
+4. **Copy & off-Hub rest:** Open `Models and seals` (`Blind mode v3`, `Endpoint · Unprobed`, `personal and props`) and `Stage` (`Sandbox · 0 entries`, active speaker dot, Hub pulse paused).
+5. **Reduced motion:** Toggle `Reduced motion` in Settings and confirm pulses/iris stop moving and Worlds plates flatten cleanly while white wires and plaques remain intact.

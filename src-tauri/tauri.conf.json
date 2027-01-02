@@ -38,10 +38,8 @@
     "resources": [],
     "externalBin": [],
     "category": "DeveloperTool",
-    "shortDescription": "Zylo Eye — Living Narrative Instrument",
+    "shortDescription": "Zylo Eye \u2014 Living Narrative Instrument",
     "longDescription": "Self-contained Tauri v2 Android shell for the Zylo narrative engine."
   },
-  "plugins": {
-    "haptics": {}
-  }
+  "plugins": {}
 }
